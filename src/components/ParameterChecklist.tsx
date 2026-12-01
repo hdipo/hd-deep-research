@@ -4,12 +4,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Download,
   Info,
   ListChecks,
   X,
   XCircle,
 } from 'lucide-react';
 import { ParameterCheck, ParameterStatus } from '../types';
+import { downloadSectionRulesPdf } from '../utils/pdfExport';
 
 export interface BlueprintRule {
   category: string;
@@ -51,7 +53,7 @@ export const SECTION_DAILY_PARAMETERS: Record<ChecklistSection, BlueprintRule[]>
     { category: 'Safety', name: 'Liquidity & Slippage Safety', target: 'Daily turnover aur clean entry/exit safety' },
   ],
   news_desk: [
-    { category: 'News', name: 'After-Close Static Open-to-Close', target: 'Market close ke baad news par static call lock hota hai — Subha 09:15 AM Open Entry, 03:30 PM Close Exit' },
+    { category: 'News', name: 'After-Close Batch & 09:00 AM Freeze', target: '03:30 PM close se subah 09:00 AM tak verified corporate news Intraday calls lock hote hain (Entry 09:15 AM → Exit 03:30 PM); live market (09:00–03:30) me naye call band' },
     { category: 'News', name: 'Accuracy Ranking & 90-Day Record', target: 'Highest accuracy call #1 Top Pick sabse upar · 03:30 PM Close, T2 ya SL par auto CLOSED record' },
     { category: 'Technical', name: '20 & 50 EMA Uptrend Structure', target: 'Price 20 & 50 EMA ke upar strong uptrend me hona chahiye' },
     { category: 'Safety', name: 'Multi-Year Trend Guard (3Y)', target: '3-year weak laggards par 1-day news bounce reject' },
@@ -442,15 +444,36 @@ export const SectionRulesModal: React.FC<SectionRulesModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0B0F17] flex items-center justify-between gap-3 pb-safe shrink-0">
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">{footerNote}</span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[36px] px-4 rounded-xl bg-slate-900 dark:bg-blue-700 text-white text-xs font-semibold hover:opacity-90 transition-opacity shrink-0"
-          >
-            Got it
-          </button>
+        <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0B0F17] flex flex-wrap items-center justify-between gap-2.5 pb-safe shrink-0">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400 flex-1 min-w-[160px]">
+            {footerNote}
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                downloadSectionRulesPdf({
+                  sectionKey: section,
+                  title,
+                  subtitle,
+                  highlights: highlights.map((h) => ({ label: h.label, value: h.value })),
+                  rules,
+                  footerNote,
+                })
+              }
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 text-xs font-semibold transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Full Rules PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[36px] px-4 rounded-xl bg-slate-900 dark:bg-blue-700 text-white text-xs font-semibold hover:opacity-90 transition-opacity shrink-0"
+            >
+              Got it
+            </button>
+          </div>
         </div>
       </div>
     </div>

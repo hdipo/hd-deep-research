@@ -15,6 +15,8 @@ import {
   computeTrailingSlAfterT1,
   fetchChartMetrics,
   fmtCurrency,
+  getNewsCollectionWindowState,
+  isNoiseTickerHeadline,
   KAB_EXIT_RULE_EXACT,
   mapWithConcurrency,
   recheckNewsSetupsLive,
@@ -37,13 +39,19 @@ function readNewsStore(): NewsCallsStore {
       const raw = fs.readFileSync(NEWS_CALLS_FILE, 'utf-8');
       const parsed = JSON.parse(raw) as NewsCallsStore;
       if (parsed && Array.isArray(parsed.calls)) {
-        return parsed;
+        const cleaned = parsed.calls.filter((c) => {
+          if (!c || !c.symbol) return false;
+          // Drop legacy filler/market-wrap active calls that slipped in before strict corporate catalyst filter
+          if (!c.isClosed && isNoiseTickerHeadline(c.newsHeadline || '')) return false;
+          return true;
+        });
+        return { ...parsed, calls: cleaned };
       }
     }
   } catch {
     // Fall back cleanly to empty store
   }
-  return { version: 1, updatedAt: new Date().toISOString(), calls: [] };
+  return { version: 2, updatedAt: new Date().toISOString(), calls: [] };
 }
 
 function writeNewsStore(store: NewsCallsStore): void {
@@ -131,7 +139,41 @@ export function refreshNewsCallWithPrice(
   const pc = prevClose && prevClose > 0 ? prevClose : call.prevClose;
   const dc = typeof dayChangePct === 'number' && Number.isFinite(dayChangePct) ? dayChangePct : call.dayChangePct;
 
-  let callStatus: NewsCallStatus = call.callStatus || (marketWindow.marketSessionStatus === 'NEXT_MARKET_OPEN' ? 'UPCOMING_OPEN' : 'ACTIVE');
+  // STRICT PRE-OPEN GUARD: Before the session's 09:15 AM Market Open, NEVER trigger T1, T2, SL, or fake +% call profit!
+  const entryStartMs = Date.parse(marketWindow.entryWindowStartAt);
+  if (!Number.isNaN(entryStartMs) && nowMs < entryStartMs) {
+    return {
+      ...call,
+      accuracyScore: ensureNewsAccuracy(call),
+      tradingSessionDate: call.tradingSessionDate || marketWindow.tradingDateLabel,
+      currentPrice: p,
+      prevClose: pc,
+      dayChangePct: dc,
+      newsAgeHours,
+      impactStatus: 'STRONG_BUY_ACTIVE',
+      noEntryReason: '',
+      impactWindowLabel: marketWindow.statusHeadline,
+      marketSessionStatus: 'NEXT_MARKET_OPEN',
+      entryWindowStartAt: marketWindow.entryWindowStartAt,
+      entryWindowEndAt: marketWindow.entryWindowEndAt,
+      autoCloseAt: marketWindow.autoCloseAt,
+      entryWindowLabel: call.entryWindowLabel || marketWindow.entryWindowLabel,
+      callStatus: 'UPCOMING_OPEN',
+      isClosed: false,
+      entryPriceRef: entryRef,
+      t1HitAt: undefined,
+      t1HitDateLabel: undefined,
+      trailedSl: undefined,
+      closedAt: undefined,
+      closedPrice: undefined,
+      closedReason: undefined,
+      outcome: undefined,
+      liveReturnPct: 0,
+      liveCheckedAt: nowIso,
+    };
+  }
+
+  let callStatus: NewsCallStatus = call.callStatus || 'ACTIVE';
   let isClosed = false;
   let impactStatus = call.impactStatus;
   let noEntryReason = call.noEntryReason;
@@ -422,16 +464,20 @@ export async function getNewsCallsLedger(params: {
   const { liveCalls, closedCalls, recordSummary } = await refreshMarketCalls(market, []);
   const setups = [...liveCalls, ...closedCalls];
   const isEn = language === 'en';
-  const marketWindowNow = computeNewsMarketWindow(new Date().toISOString());
+  const windowState = getNewsCollectionWindowState();
 
   const marketNote =
-    liveCalls.length > 0
+    !windowState.isCollectionOpen
       ? isEn
-        ? `${liveCalls.length} static ranked News call${liveCalls.length > 1 ? 's' : ''} (NSE + BSE · #1 Top Accuracy first) · Entry 09:15 AM Open → Exit 03:30 PM Close · ${closedCalls.length} in Closed Record.`
-        : `${liveCalls.length} static ranked News call${liveCalls.length > 1 ? 's' : ''} (NSE + BSE · #1 Top Accuracy sabse upar) · Entry 09:15 AM Open → Exit 03:30 PM Close · ${closedCalls.length} Closed Record me.`
-      : isEn
-        ? `${marketWindowNow.isMarketOpenNow ? 'Market Open' : 'After-Close Ready'} (NSE + BSE) · 0 active News calls (${closedCalls.length} in Closed Record). Tap Scan to lock next 09:15 AM Open → 03:30 PM Close calls.`
-        : `${marketWindowNow.isMarketOpenNow ? 'Market Open' : 'After-Close Ready'} (NSE + BSE) · Abhi 0 live calls hain (${closedCalls.length} Closed Record me). Next 09:15 AM Open → 03:30 PM Close calls lock karne ke liye Scan dabaiye.`;
+        ? `09:00 AM Freeze Active (NSE + BSE) · ${liveCalls.length} locked Intraday call${liveCalls.length === 1 ? '' : 's'} tracking live (Entry 09:15 AM → Exit 03:30 PM). Next after-close news batch opens at ${windowState.nextCollectionLabel}.`
+        : `09:00 AM Freeze Active (NSE + BSE) · Market open me naye News calls band hain. ${liveCalls.length} subah ke static Intraday call${liveCalls.length === 1 ? '' : 's'} live track ho rahe hain (agla batch ${windowState.nextCollectionLabel} close ke baad).`
+      : liveCalls.length > 0
+        ? isEn
+          ? `After-Close Batch Open (03:30 PM → 09:00 AM) · ${liveCalls.length} ranked Intraday call${liveCalls.length === 1 ? '' : 's'} locked for ${windowState.targetSessionDateLabel} (#1 Top Pick first) · ${closedCalls.length} in Closed Record.`
+          : `After-Close Batch Open (03:30 PM → 09:00 AM) · ${windowState.targetSessionDateLabel} ke liye ${liveCalls.length} ranked Intraday call${liveCalls.length === 1 ? '' : 's'} lock hain (#1 Top Pick sabse upar) · ${closedCalls.length} Closed Record me.`
+        : isEn
+          ? `After-Close Batch Open (NSE + BSE · 03:30 PM → 09:00 AM) · 0 locked calls for ${windowState.targetSessionDateLabel} (${closedCalls.length} in Closed Record). Tap Scan to lock verified corporate news.`
+          : `After-Close Batch Open (NSE + BSE · 03:30 PM → 09:00 AM) · ${windowState.targetSessionDateLabel} ke liye abhi 0 calls lock hain (${closedCalls.length} Closed Record me). Verified news lock karne ke liye Scan dabaiye.`;
 
   return {
     scannedAt: new Date().toISOString(),
@@ -454,18 +500,59 @@ export async function scanAndPersistNewsCalls(params: {
   language: ResearchLanguage;
   symbolQuery?: string;
 }): Promise<NewsDeskScanResponse> {
+  const windowState = getNewsCollectionWindowState();
+  const isEn = params.language === 'en';
+  const hasTargetedSymbol = Boolean((params.symbolQuery || '').trim());
+
+  // STRICT 09:00 AM FREEZE: Between 09:00 AM and 03:30 PM on trading days, DO NOT add new broad News calls!
+  // Only track the morning's already-locked static Intraday calls live until 03:30 PM close.
+  if (!hasTargetedSymbol && !windowState.isCollectionOpen) {
+    const { liveCalls, closedCalls, recordSummary } = await refreshMarketCalls(params.market, []);
+    const freezeNote = isEn
+      ? `09:00 AM Freeze Active — No new News calls are added during live market (09:00 AM – 03:30 PM). ${liveCalls.length} morning locked Intraday call${liveCalls.length === 1 ? '' : 's'} tracking live; next after-close batch starts after 03:30 PM.`
+      : `09:00 AM Freeze Active — Market open hone ke baad (09:00 AM – 03:30 PM) koi naya News call nahi liya jata. Subah ke ${liveCalls.length} static Intraday call${liveCalls.length === 1 ? '' : 's'} live track ho rahe hain; agla batch 03:30 PM market close ke baad shuru hoga.`;
+
+    return {
+      scannedAt: new Date().toISOString(),
+      market: params.market,
+      language: params.language,
+      totalHeadlinesScanned: 0,
+      matchedStocksEvaluated: liveCalls.length + closedCalls.length,
+      activeStrongBuyCount: liveCalls.length,
+      expiredNoEntryCount: closedCalls.length,
+      marketNote: freezeNote,
+      setups: [...liveCalls, ...closedCalls],
+      liveCalls,
+      closedCalls,
+      recordSummary,
+    };
+  }
+
   const scanRes = await scanBreakingNewsLive(params);
 
-  // Persist every genuine high-conviction Strong Buy news call into our 90-day ledger
-  // (targeted stock checks that failed filter stay in immediate scan result without polluting broad ledger)
-  const recordable = params.symbolQuery
-    ? scanRes.setups.filter((s) => s.hdRating >= 7.0 && s.passCount >= 5)
-    : scanRes.setups;
+  // Persist only genuine fresh Strong Buy calls where Target 1 is strictly ABOVE currentPrice and levels are valid!
+  // Never persist pre-hit T1 or already-closed noise into the active morning batch.
+  const recordable = scanRes.setups.filter(
+    (s) =>
+      !s.isClosed &&
+      !isNoiseTickerHeadline(s.newsHeadline || '') &&
+      s.catalystType !== 'Market Catalyst' &&
+      s.impactStatus === 'STRONG_BUY_ACTIVE' &&
+      s.hdRating >= 7.0 &&
+      s.passCount >= 5 &&
+      s.levelsValid !== false &&
+      s.target1 > s.currentPrice &&
+      s.stopLoss < s.entryMin &&
+      s.entryMin <= s.entryMax &&
+      s.entryMax < s.target1 &&
+      s.target1 < s.target2
+  );
 
-  const { liveCalls, closedCalls, recordSummary } = await refreshMarketCalls(params.market, recordable);
+  // During 09:00 AM–03:30 PM freeze, even a targeted manual symbol check only shows preview without mutating locked ledger
+  const toPersist = windowState.isCollectionOpen ? recordable : [];
+  const { liveCalls, closedCalls, recordSummary } = await refreshMarketCalls(params.market, toPersist);
 
-  // If user searched a specific symbol, ensure that symbol's evaluated card is visible in setups
-  const combinedSetups = params.symbolQuery
+  const combinedSetups = hasTargetedSymbol
     ? [
         ...scanRes.setups,
         ...liveCalls.filter((c) => !scanRes.setups.some((s) => s.symbol === c.symbol)),

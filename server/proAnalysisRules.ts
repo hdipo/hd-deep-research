@@ -331,7 +331,7 @@ export function convertMarketCapToCrores(params: {
   sharesOutstanding?: number | null;
 }): { marketCapCr: number | null; crossCheckNote?: string } {
   const { rawMarketCap, currency, livePrice, sharesOutstanding } = params;
-  const isInr = !currency || currency.toUpperCase() === 'INR';
+  const isInr = !currency || currency === '₹' || currency.toUpperCase() === 'INR';
 
   const priceSharesCr =
     typeof livePrice === 'number' &&
@@ -979,6 +979,8 @@ function formatTime12h(hour24: number, minute: number): string {
 
 export interface NewsMarketWindowInfo {
   isMarketOpenNow: boolean;
+  isCollectionWindowOpen: boolean;
+  isAfterCloseOrPreMarket: boolean;
   marketSessionStatus: 'LIVE_MARKET_ENTRY' | 'NEXT_MARKET_OPEN' | 'SESSION_CLOSED';
   entryWindowStartAt: string;
   entryWindowEndAt: string;
@@ -991,6 +993,42 @@ export interface NewsMarketWindowInfo {
   statusHeadline: string;
 }
 
+const NEWS_PREMARKET_CUTOFF_MIN = 9 * 60; // 09:00 AM — new News calls freeze at 09:00 AM until 03:30 PM close
+
+export interface NewsCollectionWindowState {
+  isCollectionOpen: boolean; // true from 03:30 PM after close until 09:00 AM next morning (and weekends/holidays)
+  isMarketOpenNow: boolean; // true from 09:15 AM to 03:30 PM on trading days
+  targetSessionDateLabel: string;
+  nextCollectionLabel: string;
+}
+
+export function getNewsCollectionWindowState(nowMs: number = Date.now()): NewsCollectionWindowState {
+  const nowIst = getIstParts(nowMs);
+  const isTradingToday = isIndianTradingDay(nowIst.year, nowIst.month, nowIst.day);
+  const isMarketOpenNow =
+    isTradingToday &&
+    nowIst.minutesOfDay >= MARKET_OPEN_MIN &&
+    nowIst.minutesOfDay < MARKET_CLOSE_MIN;
+
+  // Freeze strictly between 09:00 AM and 03:30 PM on trading days — NO new News calls during live market!
+  const isFrozenWindow =
+    isTradingToday &&
+    nowIst.minutesOfDay >= NEWS_PREMARKET_CUTOFF_MIN &&
+    nowIst.minutesOfDay < MARKET_CLOSE_MIN;
+
+  const targetDay =
+    isTradingToday && nowIst.minutesOfDay < MARKET_CLOSE_MIN
+      ? { year: nowIst.year, month: nowIst.month, day: nowIst.day }
+      : nextTradingDayAfter(nowIst.year, nowIst.month, nowIst.day);
+
+  return {
+    isCollectionOpen: !isFrozenWindow,
+    isMarketOpenNow,
+    targetSessionDateLabel: formatShortDayDate(targetDay.year, targetDay.month, targetDay.day),
+    nextCollectionLabel: '03:30 PM',
+  };
+}
+
 export function computeNewsMarketWindow(
   publishedAtIso: string,
   nowMs: number = Date.now()
@@ -1000,23 +1038,24 @@ export function computeNewsMarketWindow(
 
   const pubIst = getIstParts(pubMs);
   const nowIst = getIstParts(nowMs);
-  const isMarketOpenNow =
-    isIndianTradingDay(nowIst.year, nowIst.month, nowIst.day) &&
-    nowIst.minutesOfDay >= MARKET_OPEN_MIN &&
-    nowIst.minutesOfDay <= MARKET_CLOSE_MIN;
+  const collectionState = getNewsCollectionWindowState(nowMs);
+  const isMarketOpenNow = collectionState.isMarketOpenNow;
 
-  // Strict After-Close -> Next-Morning Open (09:15 AM) Entry & Same-Day Market Close (03:30 PM) Exit:
-  // 1) Pre-market / overnight news on a trading day (< 09:15 AM) -> THAT SAME trading day 09:15 AM – 03:30 PM
-  // 2) After-close news (>= 15:30 PM), weekend/holiday news, OR intraday news -> NEXT open trading day 09:15 AM – 03:30 PM
-  //    (so already-locked morning calls NEVER shuffle or change mid-day!)
+  const isPubTradingDay = isIndianTradingDay(pubIst.year, pubIst.month, pubIst.day);
+  // True after-close (>= 15:30 PM), pre-market (< 09:00 AM), or weekend/holiday news
+  const isAfterCloseOrPreMarket =
+    !isPubTradingDay ||
+    pubIst.minutesOfDay < NEWS_PREMARKET_CUTOFF_MIN ||
+    pubIst.minutesOfDay >= MARKET_CLOSE_MIN;
+
+  // Strict After-Close (03:30 PM) -> Pre-Market (09:00 AM) -> Intraday Open-to-Close (09:15 AM – 03:30 PM):
+  // 1) Pre-market news on a trading day (< 09:00 AM) -> THAT SAME trading day 09:15 AM – 03:30 PM
+  // 2) After-close news (>= 15:30 PM), weekend/holiday news, or >= 09:00 AM -> NEXT open trading day 09:15 AM – 03:30 PM
   let sessionDay: { year: number; month: number; day: number };
   const startHour = 9;
   const startMin = 15;
 
-  if (
-    isIndianTradingDay(pubIst.year, pubIst.month, pubIst.day) &&
-    pubIst.minutesOfDay < MARKET_OPEN_MIN
-  ) {
+  if (isPubTradingDay && pubIst.minutesOfDay < NEWS_PREMARKET_CUTOFF_MIN) {
     sessionDay = { year: pubIst.year, month: pubIst.month, day: pubIst.day };
   } else {
     sessionDay = nextTradingDayAfter(pubIst.year, pubIst.month, pubIst.day);
@@ -1030,7 +1069,7 @@ export function computeNewsMarketWindow(
     startMin
   );
   const entryEndMs = istToUtcMs(sessionDay.year, sessionDay.month, sessionDay.day, 15, 30);
-  // Strict Open-to-Close discipline: auto-closes cleanly at 03:30 PM Market Close on sessionDay!
+  // Strict Intraday Open-to-Close discipline: auto-closes cleanly at 03:30 PM Market Close on sessionDay!
   const autoCloseMs = entryEndMs;
 
   const tradingDateLabel = formatShortDayDate(sessionDay.year, sessionDay.month, sessionDay.day);
@@ -1041,6 +1080,8 @@ export function computeNewsMarketWindow(
   if (nowMs >= autoCloseMs) {
     return {
       isMarketOpenNow,
+      isCollectionWindowOpen: collectionState.isCollectionOpen,
+      isAfterCloseOrPreMarket,
       marketSessionStatus: 'SESSION_CLOSED',
       entryWindowStartAt: new Date(entryStartMs).toISOString(),
       entryWindowEndAt: new Date(entryEndMs).toISOString(),
@@ -1057,6 +1098,8 @@ export function computeNewsMarketWindow(
   if (nowMs < entryStartMs) {
     return {
       isMarketOpenNow,
+      isCollectionWindowOpen: collectionState.isCollectionOpen,
+      isAfterCloseOrPreMarket,
       marketSessionStatus: 'NEXT_MARKET_OPEN',
       entryWindowStartAt: new Date(entryStartMs).toISOString(),
       entryWindowEndAt: new Date(entryEndMs).toISOString(),
@@ -1075,6 +1118,8 @@ export function computeNewsMarketWindow(
   const remaining = Math.max(0, (entryEndMs - nowMs) / (60 * 60 * 1000));
   return {
     isMarketOpenNow,
+    isCollectionWindowOpen: collectionState.isCollectionOpen,
+    isAfterCloseOrPreMarket,
     marketSessionStatus: 'LIVE_MARKET_ENTRY',
     entryWindowStartAt: new Date(entryStartMs).toISOString(),
     entryWindowEndAt: new Date(entryEndMs).toISOString(),

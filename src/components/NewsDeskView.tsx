@@ -32,6 +32,7 @@ import {
 import { RemoteAppConfig } from '../config/appConfig';
 import { resolveBackendApiBase } from '../utils/runtimeApi';
 import { authFetch } from '../utils/authSession';
+import { downloadNewsCallPdf } from '../utils/pdfExport';
 import { ParameterAuditList, SectionRulesModal } from './ParameterChecklist';
 
 interface NewsDeskViewProps {
@@ -93,7 +94,7 @@ function stripIstLabel(text?: string): string {
   return text.replace(/\s*IST\b/gi, '').trim();
 }
 
-const CACHE_KEY = 'hd_news_ledger_cache_v3_INDIA';
+const CACHE_KEY = 'hd_news_ledger_cache_v4_INDIA';
 
 function loadLedgerCache(): NewsDeskScanResponse | null {
   try {
@@ -144,11 +145,14 @@ function syncNewsCallWithClock(call: NewsCatalystSetup, nowMs: number): NewsCata
     };
   }
 
-  if (!Number.isNaN(startMs) && nowMs < startMs && call.callStatus !== 'TARGET_1_HIT') {
+  if (!Number.isNaN(startMs) && nowMs < startMs) {
     return {
       ...call,
       callStatus: 'UPCOMING_OPEN',
       marketSessionStatus: 'NEXT_MARKET_OPEN',
+      t1HitAt: undefined,
+      trailedSl: undefined,
+      liveReturnPct: 0,
     };
   }
 
@@ -244,7 +248,9 @@ function downloadNewsCallFile(call: NewsCatalystSetup) {
     `BREAKING NEWS`,
     `--------------------------------------`,
     `Headline    : ${call.newsHeadline}`,
-    `Source      : ${call.newsSource} (${fmtDateTimeClean(call.newsPublishedAt)})`,
+    `Source      : ${call.newsSource}`,
+    `News Time   : ${fmtDateTimeClean(call.newsPublishedAt)}`,
+    `Verified At : ${fmtDateTimeClean(call.calledAt || call.newsPublishedAt)}`,
     ...(call.newsUrl ? [`Link        : ${call.newsUrl}`] : []),
     ``,
     `PRICE LEVELS`,
@@ -760,20 +766,21 @@ export const NewsDeskView: React.FC<NewsDeskViewProps> = ({
                       <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
                         {call.companyName} · {call.exchange}
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                        {typeof call.accuracyScore === 'number' && (
-                          <>
-                            <span className="text-[11px] font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
-                              {call.accuracyScore}% Accuracy
-                            </span>
-                            <span className="text-slate-300 dark:text-slate-700">·</span>
-                          </>
-                        )}
-                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                          HD {call.hdRating.toFixed(1)}/10
-                        </span>
-                        <span className="text-slate-300 dark:text-slate-700">·</span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                          {typeof call.accuracyScore === 'number' && (
+                            <>
+                              <span className="text-[11px] font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
+                                {call.accuracyScore}% Accuracy
+                              </span>
+                              <span className="text-slate-300 dark:text-slate-700">·</span>
+                            </>
+                          )}
+                          <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                            HD {call.hdRating.toFixed(1)}/10
+                          </span>
+                        </div>
+                        <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800/80 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
                           {call.catalystType}
                         </span>
                       </div>
@@ -781,25 +788,32 @@ export const NewsDeskView: React.FC<NewsDeskViewProps> = ({
 
                     <div className="text-right shrink-0">
                       <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">
-                        {call.isClosed ? 'Exit' : 'Live'}
+                        {call.isClosed ? 'Exit' : status === 'UPCOMING_OPEN' ? 'Pre-Open' : 'Live'}
                       </div>
                       <div className="text-[19px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display tabular-nums leading-tight">
                         {fmtPrice(displayPrice, call.currency)}
                       </div>
-                      <div
-                        className={`mt-0.5 inline-flex items-center justify-end gap-0.5 text-xs font-bold tabular-nums ${
-                          isWin
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-red-600 dark:text-red-400'
-                        }`}
-                      >
-                        {isWin ? (
-                          <TrendingUp className="w-3.5 h-3.5" />
-                        ) : (
-                          <TrendingDown className="w-3.5 h-3.5" />
-                        )}
-                        <span>{fmtSignedPct(retPct)}</span>
-                      </div>
+                      {status === 'UPCOMING_OPEN' ? (
+                        <div className="mt-0.5 inline-flex items-center justify-end gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                          <Clock className="w-3 h-3" />
+                          <span>09:15 Open</span>
+                        </div>
+                      ) : (
+                        <div
+                          className={`mt-0.5 inline-flex items-center justify-end gap-0.5 text-xs font-bold tabular-nums ${
+                            isWin
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {isWin ? (
+                            <TrendingUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <TrendingDown className="w-3.5 h-3.5" />
+                          )}
+                          <span>{fmtSignedPct(retPct)}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -814,10 +828,24 @@ export const NewsDeskView: React.FC<NewsDeskViewProps> = ({
                     </span>
                   </div>
 
-                  {/* Row 3: Clean 2-line News Headline Preview */}
-                  <p className="text-xs font-medium text-slate-700 dark:text-slate-300 leading-snug line-clamp-2">
-                    {call.newsHeadline}
-                  </p>
+                  {/* Row 3: Clean 2-line News Headline Preview + Exact Verified Time */}
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium text-slate-700 dark:text-slate-300 leading-snug line-clamp-2">
+                      {call.newsHeadline}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                        <ShieldCheck className="w-3 h-3 shrink-0" />
+                        <span>Verified: {fmtDateTimeClean(call.calledAt || call.newsPublishedAt)}</span>
+                      </span>
+                      {call.newsSource && (
+                        <>
+                          <span className="text-slate-300 dark:text-slate-700">·</span>
+                          <span className="truncate">{call.newsSource}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 </button>
 
                 {/* Compact 2x2 Levels Box */}
@@ -1040,7 +1068,11 @@ export const NewsDeskView: React.FC<NewsDeskViewProps> = ({
                   <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/70 dark:border-slate-800">
                     <div>
                       <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        {selectedCall.isClosed ? 'Exit Price' : 'Live Market Price'}
+                        {selectedCall.isClosed
+                          ? 'Exit Price'
+                          : resolveDisplayStatus(selectedCall) === 'UPCOMING_OPEN'
+                            ? 'Pre-Open CMP'
+                            : 'Live Market Price'}
                       </div>
                       <div className="text-xl font-extrabold text-slate-900 dark:text-white font-display tabular-nums">
                         {fmtPrice(displayPrice, selectedCall.currency)}
@@ -1048,17 +1080,25 @@ export const NewsDeskView: React.FC<NewsDeskViewProps> = ({
                     </div>
                     <div className="text-right">
                       <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        Call Return
+                        {resolveDisplayStatus(selectedCall) === 'UPCOMING_OPEN'
+                          ? 'Session Status'
+                          : 'Call Return'}
                       </div>
-                      <div
-                        className={`text-base font-extrabold tabular-nums ${
-                          retPct >= 0
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-red-600 dark:text-red-400'
-                        }`}
-                      >
-                        {fmtSignedPct(retPct)}
-                      </div>
+                      {resolveDisplayStatus(selectedCall) === 'UPCOMING_OPEN' ? (
+                        <div className="text-sm font-extrabold text-amber-700 dark:text-amber-400 tabular-nums">
+                          Entry 09:15 AM
+                        </div>
+                      ) : (
+                        <div
+                          className={`text-base font-extrabold tabular-nums ${
+                            retPct >= 0
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {fmtSignedPct(retPct)}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1131,7 +1171,17 @@ export const NewsDeskView: React.FC<NewsDeskViewProps> = ({
                       Breaking News · {selectedCall.catalystType}
                     </span>
                     <span className="font-mono font-semibold normal-case text-slate-500 dark:text-slate-400">
-                      {selectedCall.newsSource} · {fmtDateTimeClean(selectedCall.newsPublishedAt)}
+                      {selectedCall.newsSource}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums">
+                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>Verified: {fmtDateTimeClean(selectedCall.calledAt || selectedCall.newsPublishedAt)}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                      <Clock className="w-3 h-3 shrink-0" />
+                      <span>News: {fmtDateTimeClean(selectedCall.newsPublishedAt)}</span>
                     </span>
                   </div>
                   <p className="text-[13.5px] font-semibold text-slate-900 dark:text-slate-100 leading-snug">
@@ -1233,14 +1283,24 @@ export const NewsDeskView: React.FC<NewsDeskViewProps> = ({
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => downloadNewsCallFile(selectedCall)}
-                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Save File (.txt)</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => downloadNewsCallPdf(selectedCall)}
+                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadNewsCallFile(selectedCall)}
+                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>.txt</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1257,13 +1317,13 @@ export const NewsDeskView: React.FC<NewsDeskViewProps> = ({
         onClose={() => setRulesModalOpen(false)}
         section="news_desk"
         title="News Static & Open-to-Close Rules"
-        subtitle="NSE + BSE unified after-close news calls — ek baar lock hone ke baad static rehte hain aur highest accuracy (#1 Top Pick) sabse upar dikhta hai."
+        subtitle="NSE + BSE unified after-close news batch (03:30 PM → 09:00 AM) — subah 09:00 AM par sab Intraday calls ranked (#1 Top Pick first) lock ho jate hain; live market me naye call nahi liye jate."
         highlights={[
-          { label: 'Session Plan', value: '09:15 Open → 03:30 Exit', tone: 'blue' },
+          { label: 'News Batch', value: '03:30 PM → 09:00 AM', tone: 'blue' },
+          { label: 'Live Freeze', value: 'No New Call 09:00–03:30', tone: 'amber' },
           { label: 'Ranking', value: '#1 Top Accuracy First', tone: 'emerald' },
-          { label: 'Static Lock', value: 'No Mid-Day Shuffle', tone: 'amber' },
         ]}
-        footerNote="Market close ke baad aayi news par agle open day 09:15 AM Entry aur 03:30 PM Close Exit milta hai; session complete hone par call auto CLOSED record me save ho jata hai."
+        footerNote="Market close (03:30 PM) ke baad subah 09:00 AM tak real corporate news par Intraday calls lock hote hain (Entry 09:15 AM → Exit 03:30 PM); market open me sirf subah ke locked calls live track hote hain."
       />
     </div>
   );

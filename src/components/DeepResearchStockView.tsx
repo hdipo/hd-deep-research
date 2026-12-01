@@ -32,6 +32,7 @@ import {
 import { RemoteAppConfig } from '../config/appConfig';
 import { resolveBackendApiBase } from '../utils/runtimeApi';
 import { authFetch } from '../utils/authSession';
+import { downloadDeepReportPdf } from '../utils/pdfExport';
 import { ParameterAuditList, SectionRulesModal } from './ParameterChecklist';
 
 interface DeepResearchStockViewProps {
@@ -785,11 +786,19 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
+                  onClick={() => downloadDeepReportPdf(activeReport)}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>PDF</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => downloadDeepReportFile(activeReport)}
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Save (.txt)</span>
+                  <span className="hidden sm:inline">.txt</span>
                 </button>
                 <button
                   type="button"

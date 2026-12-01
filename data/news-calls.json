@@ -1,0 +1,275 @@
+{
+  "version": 2,
+  "updatedAt": "2026-12-01T11:28:19.550Z",
+  "calls": [
+    {
+      "id": "news_NSE_ULTRACEMCO_1796124080132_snq4",
+      "symbol": "ULTRACEMCO",
+      "companyName": "UltraTech Cement Limited",
+      "exchange": "NSE",
+      "sector": "Cement & Building",
+      "currency": "₹",
+      "currentPrice": 12606,
+      "prevClose": 12817,
+      "dayChangePct": -1.65,
+      "asOfDate": "2026-12-01",
+      "hdRating": 8.43,
+      "accuracyScore": 75,
+      "passCount": 6,
+      "totalChecks": 8,
+      "impactStatus": "STRONG_BUY_ACTIVE",
+      "noEntryReason": "",
+      "newsHeadline": "UltraTech Cement ULTRACEMCO Q3 FY27 Board Meeting Date",
+      "newsSource": "Kalkine India",
+      "newsUrl": "https://news.google.com/rss/articles/CBMiwwFBVV95cUxOYmE0VXdrWVB2MVBWRGU2UEJ3QUZQdzVpLWpxUXY5czh3cV81MGVldGVpT2MwX2NETGlwdFd5Vlgya1ZJU2RFRTVGcTJBUExZamVieG1fSG9rUWZjZFlZZFNDQzY2bXNRUmw2VDVieVcwWDh4QTM5eDFWYkUtejZQc2dpWFBfREVPbjg0ZFEtbnhObUI5RjZKRUdyMnZxSFd6QnV0SG5BeFlzZVJVeWN4TkxxS1A3ZkVQbzBTMXoxMk1OVHM?oc=5",
+      "newsPublishedAt": "2026-12-01T06:11:00.000Z",
+      "newsAgeHours": 5.29,
+      "catalystType": "Strong Results",
+      "impactWindowLabel": "Open Entry: Wed, 02 Dec 09:15 AM · Close Exit 03:30 PM",
+      "tradingSessionDate": "Wed, 02 Dec",
+      "marketSessionStatus": "NEXT_MARKET_OPEN",
+      "entryWindowStartAt": "2026-12-02T03:45:00.000Z",
+      "entryWindowEndAt": "2026-12-02T10:00:00.000Z",
+      "autoCloseAt": "2026-12-02T10:00:00.000Z",
+      "entryWindowLabel": "Wed, 02 Dec · Entry 09:15 AM · Exit 03:30 PM",
+      "callStatus": "UPCOMING_OPEN",
+      "isClosed": false,
+      "calledAt": "2026-12-01T11:21:20.132Z",
+      "entryPriceRef": 12606,
+      "liveReturnPct": 0,
+      "actionLabel": "CMP Entry Allowed",
+      "levelsValid": true,
+      "entryMin": 12542.97,
+      "entryMax": 12669.03,
+      "stopLoss": 12031.78,
+      "target1": 13467.33,
+      "target2": 14328.66,
+      "riskReward": "1 : 2.5",
+      "holdingWindow": "Open 09:15 AM → Close 03:30 PM",
+      "expiryDays": 1,
+      "slLogic": "10D Swing Low (₹12,215) × 0.985 (min 1.5% below 10D low; ATR ₹250.86)",
+      "targetLogic": "T1: Entry_Mid + 1.5×Risk (₹13,467.33) · T2: max(52W High ₹13,110, Entry_Mid + 3×Risk) (₹14,328.66)",
+      "entryRule": "Session: Wed, 02 Dec · Entry 09:15 AM · Exit 03:30 PM. Subha 09:15 AM open par Zone ₹12,542.97–₹12,669.03 me entry lein (CMP Entry Allowed); ₹12,922.41 ke upar chase mat karein.",
+      "exitRule": "Exit at 03:30 PM Market Close (or earlier on T1/T2/SL). Strict SL ₹12,031.78 (10D Swing Low (₹12,215) × 0.985 (min 1.5% below 10D low; ATR ₹250.86)). Book 30% profit at Target 1 and trail Stoploss up by 50% towards Entry to lock gains. Target 1: ₹13,467.33 · Trailed SL: ₹12,318.89 · Target 2: ₹14,328.66.",
+      "rationale": "UltraTech Cement Ltd (NSE) me Strong Results news aayi hai (Wed, 02 Dec · Entry 09:15 AM · Exit 03:30 PM) — 75% accuracy, 6/8 checks pass (HD Rating 8.43/10).",
+      "parameters": [
+        {
+          "category": "News",
+          "name": "Market-Hours Catalyst Window",
+          "value": "Wed, 02 Dec · Entry 09:15 AM · Exit 03:30 PM · Strong Results",
+          "status": "pass",
+          "note": "Active trading session window (Kalkine India). Off-market hours count nahi hote."
+        },
+        {
+          "category": "News",
+          "name": "Entry Window & Priced-In Guard",
+          "value": "1D -1.65% · RSI 60.26",
+          "status": "pass",
+          "note": "Entry Window: Wed, 02 Dec · Entry 09:15 AM · Exit 03:30 PM — fresh upside available."
+        },
+        {
+          "category": "Technical",
+          "name": "20 & 50 EMA Uptrend Structure",
+          "value": "20E ₹12,315.22 · 50E ₹11,827.49",
+          "status": "pass",
+          "note": "Price 20 aur 50 EMA dono ke upar strong uptrend me hai."
+        },
+        {
+          "category": "Safety",
+          "name": "Multi-Year Trend Guard (3 Years)",
+          "value": "+34.76% · -3.84% vs Peak",
+          "status": "pass",
+          "note": "Long-term structural trend healthy hai."
+        },
+        {
+          "category": "Technical",
+          "name": "RSI (14) & Volume Surge",
+          "value": "RSI 60.26 · Vol 0.92x avg",
+          "status": "caution",
+          "note": "Volume ya RSI abhi neutral hai."
+        },
+        {
+          "category": "Technical",
+          "name": "MACD & Relative Strength",
+          "value": "MACD -10.39 · RS 1M -0.08%",
+          "status": "caution",
+          "note": "Momentum confirmation moderate hai."
+        },
+        {
+          "category": "Fundamental",
+          "name": "Fundamental Quality (ROE · PAT)",
+          "value": "ROE 11.5% · PAT +21.3% · D/E 0.38x",
+          "status": "pass",
+          "note": "Strong underlying fundamentals — news move sustainable ho sakta hai."
+        },
+        {
+          "category": "Safety",
+          "name": "Liquidity & Risk:Reward Safety",
+          "value": "₹342.6 Cr/d · R:R 1 : 2.5",
+          "status": "pass",
+          "note": "Smooth liquidity aur strict SL (₹12,031.78)."
+        }
+      ],
+      "angleScores": {
+        "technical": 6.8,
+        "priceAction": 8.3,
+        "fundamentals": 8.55,
+        "safety": 8.1,
+        "news": 8.8
+      },
+      "mtfLeverage": "4x MTF (Low Vol · ~25% Margin)",
+      "sources": [
+        {
+          "index": 1,
+          "title": "UltraTech Cement ULTRACEMCO Q3 FY27 Board Meeting Date",
+          "uri": "https://news.google.com/rss/articles/CBMiwwFBVV95cUxOYmE0VXdrWVB2MVBWRGU2UEJ3QUZQdzVpLWpxUXY5czh3cV81MGVldGVpT2MwX2NETGlwdFd5Vlgya1ZJU2RFRTVGcTJBUExZamVieG1fSG9rUWZjZFlZZFNDQzY2bXNRUmw2VDVieVcwWDh4QTM5eDFWYkUtejZQc2dpWFBfREVPbjg0ZFEtbnhObUI5RjZKRUdyMnZxSFd6QnV0SG5BeFlzZVJVeWN4TkxxS1A3ZkVQbzBTMXoxMk1OVHM?oc=5",
+          "domain": "kalkineindia"
+        },
+        {
+          "index": 2,
+          "title": "ULTRACEMCO Live NSE Chart",
+          "uri": "https://finance.yahoo.com/quote/ULTRACEMCO.NS/",
+          "domain": "finance.yahoo.com"
+        }
+      ],
+      "liveCheckedAt": "2026-12-01T11:28:19.550Z",
+      "rank": 1
+    },
+    {
+      "id": "news_NSE_SIEMENS_1796111152091_t6rk",
+      "symbol": "SIEMENS",
+      "companyName": "Siemens Limited",
+      "exchange": "NSE",
+      "sector": "Capital Goods",
+      "currency": "₹",
+      "currentPrice": 3708.6,
+      "prevClose": 3730,
+      "dayChangePct": -0.57,
+      "asOfDate": "2026-12-01",
+      "hdRating": 8.63,
+      "accuracyScore": 75,
+      "passCount": 6,
+      "totalChecks": 8,
+      "impactStatus": "NO_ENTRY_EFFECT_OVER",
+      "noEntryReason": "Closed — Tue, 01 Dec trading session complete (₹3,708.6).",
+      "newsHeadline": "Siemens Energy India Q4 FY26 results: Shares surge 6% on robust profit growth",
+      "newsSource": "Alice Blue",
+      "newsUrl": "https://news.google.com/rss/articles/CBMirAFBVV95cUxNX28xa1FJMW9LaW0tb0VRMnRXa0J4WUZ0M1N5dG42YWJSaXhHSy1qWFl0bVp4N2diMUVpRS1OZjJRUkVtRXRNMDRlNjdYXzNQMHc0dU5yaTRhVFlvRTlMMllIWFlORHpSc2FSaWpPbkVFdzZmSDQ1TkIzc2RIX3N4dW1SQWtta3dUYjB0cGhyWWpES2YtcGRaYUhXUXp3R3hWNG42blNkcEFJWDNC?oc=5",
+      "newsPublishedAt": "2026-11-30T12:53:30.000Z",
+      "newsAgeHours": 22.46,
+      "catalystType": "Strong Results",
+      "impactWindowLabel": "Closed · Tue, 01 Dec session ended",
+      "tradingSessionDate": "Tue, 01 Dec",
+      "marketSessionStatus": "SESSION_CLOSED",
+      "entryWindowStartAt": "2026-12-01T03:45:00.000Z",
+      "entryWindowEndAt": "2026-12-01T10:00:00.000Z",
+      "autoCloseAt": "2026-12-01T10:00:00.000Z",
+      "entryWindowLabel": "Tue, 01 Dec · Entry 09:15 AM · Exit 03:30 PM",
+      "callStatus": "CLOSED",
+      "isClosed": true,
+      "calledAt": "2026-12-01T07:45:52.091Z",
+      "entryPriceRef": 3697.8,
+      "liveReturnPct": 0.29,
+      "actionLabel": "CMP Entry Allowed",
+      "levelsValid": true,
+      "entryMin": 3679.31,
+      "entryMax": 3716.29,
+      "stopLoss": 3420.02,
+      "target1": 4114.47,
+      "target2": 4531.14,
+      "riskReward": "1 : 2.5",
+      "holdingWindow": "Open 09:15 AM → Close 03:30 PM",
+      "expiryDays": 1,
+      "slLogic": "10D Swing Low (₹3,472.1) × 0.985 (min 1.5% below 10D low; ATR ₹107.61)",
+      "targetLogic": "T1: Entry_Mid + 1.5×Risk (₹4,114.47) · T2: max(52W High ₹4,149.4, Entry_Mid + 3×Risk) (₹4,531.14)",
+      "entryRule": "Session: Tue, 01 Dec · Entry 09:15 AM · Exit 03:30 PM. Subha 09:15 AM open par Zone ₹3,679.31–₹3,716.29 me entry lein (CMP Entry Allowed); ₹3,818.64 ke upar chase mat karein.",
+      "exitRule": "Exit at 03:30 PM Market Close (or earlier on T1/T2/SL). Strict SL ₹3,420.02 (10D Swing Low (₹3,472.1) × 0.985 (min 1.5% below 10D low; ATR ₹107.61)). Book 30% profit at Target 1 and trail Stoploss up by 50% towards Entry to lock gains. Target 1: ₹4,114.47 · Trailed SL: ₹3,558.91 · Target 2: ₹4,531.14.",
+      "rationale": "Siemens Ltd (NSE) me Strong Results news aayi hai (Tue, 01 Dec · Entry 09:15 AM · Exit 03:30 PM) — 75% accuracy, 6/8 checks pass (HD Rating 8.63/10).",
+      "parameters": [
+        {
+          "category": "News",
+          "name": "Market-Hours Catalyst Window",
+          "value": "Tue, 01 Dec · Entry 09:15 AM · Exit 03:30 PM · Strong Results",
+          "status": "pass",
+          "note": "Active trading session window (Alice Blue). Off-market hours count nahi hote."
+        },
+        {
+          "category": "News",
+          "name": "Entry Window & Priced-In Guard",
+          "value": "1D -0.86% · RSI 57.84",
+          "status": "pass",
+          "note": "Entry Window: Tue, 01 Dec · Entry 09:15 AM · Exit 03:30 PM — fresh upside available."
+        },
+        {
+          "category": "Technical",
+          "name": "20 & 50 EMA Uptrend Structure",
+          "value": "20E ₹3,594.62 · 50E ₹3,625.78",
+          "status": "pass",
+          "note": "Price 20 aur 50 EMA dono ke upar strong uptrend me hai."
+        },
+        {
+          "category": "Safety",
+          "name": "Multi-Year Trend Guard (3 Years)",
+          "value": "+63.54% · -22.51% vs Peak",
+          "status": "pass",
+          "note": "Long-term structural trend healthy hai."
+        },
+        {
+          "category": "Technical",
+          "name": "RSI (14) & Volume Surge",
+          "value": "RSI 57.84 · Vol 0.81x avg",
+          "status": "caution",
+          "note": "Volume ya RSI abhi neutral hai."
+        },
+        {
+          "category": "Technical",
+          "name": "MACD & Relative Strength",
+          "value": "MACD +20.66 · RS 1M -3.15%",
+          "status": "caution",
+          "note": "Momentum confirmation moderate hai."
+        },
+        {
+          "category": "Fundamental",
+          "name": "Fundamental Quality (ROE · PAT)",
+          "value": "PAT +3.9% · D/E 0.02x",
+          "status": "pass",
+          "note": "Strong underlying fundamentals — news move sustainable ho sakta hai."
+        },
+        {
+          "category": "Safety",
+          "name": "Liquidity & Risk:Reward Safety",
+          "value": "₹100.1 Cr/d · R:R 1 : 2.5",
+          "status": "pass",
+          "note": "Smooth liquidity aur strict SL (₹3,420.02)."
+        }
+      ],
+      "angleScores": {
+        "technical": 8.7,
+        "priceAction": 7.5,
+        "fundamentals": 7.3,
+        "safety": 8.1,
+        "news": 8.8
+      },
+      "mtfLeverage": "3x MTF (Mod Vol · ~33% Margin)",
+      "sources": [
+        {
+          "index": 1,
+          "title": "Siemens Energy India Q4 FY26 results: Shares surge 6% on robust profit growth",
+          "uri": "https://news.google.com/rss/articles/CBMirAFBVV95cUxNX28xa1FJMW9LaW0tb0VRMnRXa0J4WUZ0M1N5dG42YWJSaXhHSy1qWFl0bVp4N2diMUVpRS1OZjJRUkVtRXRNMDRlNjdYXzNQMHc0dU5yaTRhVFlvRTlMMllIWFlORHpSc2FSaWpPbkVFdzZmSDQ1TkIzc2RIX3N4dW1SQWtta3dUYjB0cGhyWWpES2YtcGRaYUhXUXp3R3hWNG42blNkcEFJWDNC?oc=5",
+          "domain": "aliceblue"
+        },
+        {
+          "index": 2,
+          "title": "SIEMENS Live NSE Chart",
+          "uri": "https://finance.yahoo.com/quote/SIEMENS.NS/",
+          "domain": "finance.yahoo.com"
+        }
+      ],
+      "liveCheckedAt": "2026-12-01T11:21:17.109Z",
+      "closedAt": "2026-12-01T11:21:17.109Z",
+      "closedPrice": 3708.6,
+      "closedReason": "Closed — Tue, 01 Dec trading session complete (₹3,708.6).",
+      "outcome": "NEUTRAL"
+    }
+  ]
+}
