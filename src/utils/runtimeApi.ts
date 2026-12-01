@@ -1,4 +1,5 @@
 import { DEFAULT_SHARED_BACKEND_URL, RemoteAppConfig } from '../config/appConfig';
+import { authFetch } from './authSession';
 
 export function isBundledNativeApk(): boolean {
   if (typeof window === 'undefined') return false;
@@ -58,7 +59,7 @@ export async function fetchAppUpdateSync(
   branch: string
 ): Promise<AppUpdateSyncResponse | null> {
   if (!isBundledNativeApk()) {
-    const res = await fetch(
+    const res = await authFetch(
       `/api/github/sync?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(
         repo
       )}&branch=${encodeURIComponent(branch)}`

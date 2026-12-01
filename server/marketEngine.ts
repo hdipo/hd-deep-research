@@ -1,10 +1,17 @@
 import type {
+  ExchangeDataIntegrity,
   GroundingSource,
   LiveExitSignal,
   LiveRecheckUpdate,
+  NewsCatalystSetup,
+  NewsCatalystType,
+  NewsDeskScanResponse,
+  NewsImpactStatus,
+  NewsRecheckUpdate,
   ParameterCheck,
   ParameterStatus,
   ResearchLanguage,
+  SectionRiskSnapshot,
   StockDeepReport,
   StockNewsItem,
   SwingMarket,
@@ -12,6 +19,37 @@ import type {
   TradingSection,
   UniverseMode,
 } from '../src/types.ts';
+import {
+  BSE_SCRIP_CODE_MAP,
+  buildIndependentHorizonAnalyses,
+  buildSectorFundamentals,
+  buildTrendBreakdown,
+  computeCallAccuracyScore,
+  computeNewsMarketWindow,
+  computeProRiskLevels,
+  computeTrailingSlAfterT1,
+  convertMarketCapToCrores,
+  DATA_NOT_AVAILABLE,
+  detectStaleMarketData,
+  KAB_EXIT_RULE_EXACT,
+  resolveExchangeYahooCandidates,
+} from './proAnalysisRules.ts';
+
+export {
+  BSE_SCRIP_CODE_MAP,
+  buildIndependentHorizonAnalyses,
+  buildSectorFundamentals,
+  buildTrendBreakdown,
+  computeCallAccuracyScore,
+  computeNewsMarketWindow,
+  computeProRiskLevels,
+  computeTrailingSlAfterT1,
+  convertMarketCapToCrores,
+  DATA_NOT_AVAILABLE,
+  detectStaleMarketData,
+  KAB_EXIT_RULE_EXACT,
+  resolveExchangeYahooCandidates,
+};
 
 export interface UniverseStock {
   symbol: string;
@@ -142,19 +180,61 @@ export const NIFTY_1000_HIGH_BETA_UNIVERSE: UniverseStock[] = [
   { symbol: 'DOMS', name: 'DOMS Industries Ltd', sector: 'Consumer Stationery', mtf: false, roeHint: 'ROE ~22%, Zero Debt', growthHint: 'Brand expansion & capacity ramp' },
 ];
 
-export const US_LIQUID_UNIVERSE: UniverseStock[] = [
-  { symbol: 'NVDA', name: 'NVIDIA Corporation', sector: 'Semiconductors', mtf: true, roeHint: 'ROE > 80%, Net Cash', growthHint: 'AI data-center revenue surge' },
-  { symbol: 'MSFT', name: 'Microsoft Corporation', sector: 'Software & Cloud', mtf: true, roeHint: 'ROE ~35%, AAA Balance Sheet', growthHint: 'Azure & Copilot growth' },
-  { symbol: 'AAPL', name: 'Apple Inc.', sector: 'Consumer Tech', mtf: true, roeHint: 'High FCF & Services Margin', growthHint: 'Ecosystem & services compounding' },
-  { symbol: 'AMZN', name: 'Amazon.com Inc.', sector: 'Cloud & E-Commerce', mtf: true, roeHint: 'Expanding Operating Margins', growthHint: 'AWS & ads profit growth' },
-  { symbol: 'META', name: 'Meta Platforms Inc.', sector: 'Digital Ads & AI', mtf: true, roeHint: 'ROE ~32%, Net Cash', growthHint: 'Strong ad monetization & AI' },
-  { symbol: 'GOOGL', name: 'Alphabet Inc.', sector: 'Search & Cloud', mtf: true, roeHint: 'ROE ~30%, Net Cash', growthHint: 'Search + Cloud margin growth' },
-  { symbol: 'AVGO', name: 'Broadcom Inc.', sector: 'Semiconductors', mtf: true, roeHint: 'High FCF Margin', growthHint: 'Custom AI ASICs & VMware' },
-  { symbol: 'LLY', name: 'Eli Lilly and Company', sector: 'Healthcare / Pharma', mtf: true, roeHint: 'Strong Innovation Moat', growthHint: 'GLP-1 & oncology growth' },
-  { symbol: 'JPM', name: 'JPMorgan Chase & Co.', sector: 'Banking', mtf: true, roeHint: 'ROTCE ~20%, Fortress Balance', growthHint: 'Leading US bank profitability' },
-  { symbol: 'COST', name: 'Costco Wholesale Corp.', sector: 'Retail', mtf: true, roeHint: 'ROE ~30%, 90%+ Renewal', growthHint: 'Consistent membership compounding' },
-  { symbol: 'NFLX', name: 'Netflix Inc.', sector: 'Media & Streaming', mtf: true, roeHint: 'Expanding Operating Margin', growthHint: 'Ad tier & subscriber growth' },
-  { symbol: 'AMD', name: 'Advanced Micro Devices', sector: 'Semiconductors', mtf: true, roeHint: 'Low Debt, Strong Cash', growthHint: 'Data-center CPU & GPU share' },
+export const BSE_LIQUID_UNIVERSE: UniverseStock[] = [
+  { symbol: 'RELIANCE', name: 'Reliance Industries Ltd', sector: 'Energy & Telecom', mtf: true, roeHint: 'Steady O2C + Jio + Retail', growthHint: 'Jio tariff & retail expansion' },
+  { symbol: 'HDFCBANK', name: 'HDFC Bank Ltd', sector: 'Banking', mtf: true, roeHint: 'ROE ~16%, Best Asset Quality', growthHint: 'Deposit & credit growth recovery' },
+  { symbol: 'ICICIBANK', name: 'ICICI Bank Ltd', sector: 'Banking', mtf: true, roeHint: 'ROE ~18%, Low GNPA', growthHint: 'Consistent NII & fee growth' },
+  { symbol: 'SBIN', name: 'State Bank of India', sector: 'PSU Banking', mtf: true, roeHint: 'ROE ~17%, Strong CASA', growthHint: 'PSU banking leader' },
+  { symbol: 'AXISBANK', name: 'Axis Bank Ltd', sector: 'Banking', mtf: true, roeHint: 'ROE ~16%, Clean Book', growthHint: 'Retail & SME credit expansion' },
+  { symbol: 'KOTAKBANK', name: 'Kotak Mahindra Bank Ltd', sector: 'Banking', mtf: true, roeHint: 'High NIM & Capital', growthHint: 'Strong private franchise' },
+  { symbol: 'TCS', name: 'Tata Consultancy Services Ltd', sector: 'IT Services', mtf: true, roeHint: 'ROE > 45%, Zero Debt', growthHint: 'Strong cash flow & buybacks' },
+  { symbol: 'INFY', name: 'Infosys Ltd', sector: 'IT Services', mtf: true, roeHint: 'ROE ~32%, Zero Debt', growthHint: 'Large enterprise deal wins' },
+  { symbol: 'HCLTECH', name: 'HCL Technologies Ltd', sector: 'IT Services', mtf: true, roeHint: 'ROE ~24%, High Dividend', growthHint: 'Cloud & ER&D growth' },
+  { symbol: 'BHARTIARTL', name: 'Bharti Airtel Ltd', sector: 'Telecom', mtf: true, roeHint: 'Rising ARPU & FCF', growthHint: 'Strong India telecom duopoly' },
+  { symbol: 'LT', name: 'Larsen & Toubro Ltd', sector: 'Infrastructure & EPC', mtf: true, roeHint: 'Record Order Book', growthHint: 'Infra & defence execution' },
+  { symbol: 'M&M', name: 'Mahindra & Mahindra Ltd', sector: 'Auto & Farm', mtf: true, roeHint: 'ROE ~20%, SUV Leader', growthHint: 'SUV & tractor momentum' },
+  { symbol: 'EICHERMOT', name: 'Eicher Motors Ltd', sector: 'Auto', mtf: true, roeHint: 'ROE ~24%, Zero Debt', growthHint: 'Royal Enfield & VECV growth' },
+  { symbol: 'MARUTI', name: 'Maruti Suzuki India Ltd', sector: 'Auto', mtf: true, roeHint: 'Net Cash Balance Sheet', growthHint: 'SUV & hybrid mix upgrade' },
+  { symbol: 'BAJFINANCE', name: 'Bajaj Finance Ltd', sector: 'NBFC', mtf: true, roeHint: 'ROE ~21%, Strong AUM', growthHint: 'Consumer lending compounder' },
+  { symbol: 'SUNPHARMA', name: 'Sun Pharmaceutical Industries', sector: 'Pharma', mtf: true, roeHint: 'Specialty Pharma Leader', growthHint: 'Global specialty growth' },
+  { symbol: 'CIPLA', name: 'Cipla Ltd', sector: 'Pharma', mtf: true, roeHint: 'Net Cash, High Margins', growthHint: 'Respiratory & India Rx growth' },
+  { symbol: 'DRREDDY', name: 'Dr. Reddys Laboratories Ltd', sector: 'Pharma', mtf: true, roeHint: 'Strong ROCE, Net Cash', growthHint: 'US generics & India branded' },
+  { symbol: 'BEL', name: 'Bharat Electronics Ltd', sector: 'Defence Electronics', mtf: true, roeHint: 'ROE ~25%, Zero Debt', growthHint: 'Strong defence order pipeline' },
+  { symbol: 'HAL', name: 'Hindustan Aeronautics Ltd', sector: 'Aerospace & Defence', mtf: true, roeHint: 'ROE ~28%, Net Cash', growthHint: 'Tejas, helicopters & MRO' },
+  { symbol: 'SOLARINDS', name: 'Solar Industries India Ltd', sector: 'Defence & Explosives', mtf: true, roeHint: 'ROE ~28%, Low Debt', growthHint: 'High-margin defence orders' },
+  { symbol: 'TRENT', name: 'Trent Ltd', sector: 'Retail', mtf: true, roeHint: 'High ROCE, Fast Store Rollout', growthHint: 'Zudio & Westside expansion' },
+  { symbol: 'TITAN', name: 'Titan Company Ltd', sector: 'Consumer & Jewellery', mtf: true, roeHint: 'ROE ~30%, Strong Brand', growthHint: 'Tanishq & CaratLane growth' },
+  { symbol: 'DIXON', name: 'Dixon Technologies (India) Ltd', sector: 'Electronics EMS', mtf: true, roeHint: 'High ROCE, PLI Beneficiary', growthHint: 'Mobile & IT hardware ramp' },
+  { symbol: 'POLYCAB', name: 'Polycab India Ltd', sector: 'Cables & Wires', mtf: true, roeHint: 'ROE ~22%, Zero Debt', growthHint: 'Power infra & FMEG growth' },
+  { symbol: 'CUMMINSIND', name: 'Cummins India Ltd', sector: 'Capital Goods', mtf: true, roeHint: 'ROE ~25%, Zero Debt', growthHint: 'Data-center genset demand' },
+  { symbol: 'SIEMENS', name: 'Siemens Ltd', sector: 'Capital Goods', mtf: true, roeHint: 'Strong ROCE, Net Cash', growthHint: 'Rail, grid & automation' },
+  { symbol: 'ABB', name: 'ABB India Ltd', sector: 'Capital Goods', mtf: true, roeHint: 'ROE ~25%, Zero Debt', growthHint: 'Electrification & robotics' },
+  { symbol: 'CGPOWER', name: 'CG Power and Industrial Solutions', sector: 'Capital Goods', mtf: true, roeHint: 'ROE ~30%, Zero Debt', growthHint: 'Transformers, motors & OSAT' },
+  { symbol: 'NTPC', name: 'NTPC Ltd', sector: 'Power Generation', mtf: true, roeHint: 'Regulated ROE, Dividend', growthHint: 'Renewable & thermal capex' },
+  { symbol: 'POWERGRID', name: 'Power Grid Corp of India', sector: 'Power Transmission', mtf: true, roeHint: 'ROE ~18%, High Dividend', growthHint: 'Green energy grid expansion' },
+  { symbol: 'ADANIPORTS', name: 'Adani Ports and SEZ Ltd', sector: 'Ports & Logistics', mtf: true, roeHint: 'High EBITDA Margin', growthHint: 'Cargo volume expansion' },
+  { symbol: 'ULTRACEMCO', name: 'UltraTech Cement Ltd', sector: 'Cement', mtf: true, roeHint: 'Market Leader Scale', growthHint: 'Capacity expansion & pricing' },
+  { symbol: 'HINDALCO', name: 'Hindalco Industries Ltd', sector: 'Metals & Aluminium', mtf: true, roeHint: 'Novelis + Domestic Margin', growthHint: 'Downstream aluminium capex' },
+  { symbol: 'TATASTEEL', name: 'Tata Steel Ltd', sector: 'Metals & Steel', mtf: true, roeHint: 'India Margin Recovery', growthHint: 'Kalinganagar expansion' },
+  { symbol: 'JSWSTEEL', name: 'JSW Steel Ltd', sector: 'Metals & Steel', mtf: true, roeHint: 'Scale Capacity Leader', growthHint: 'Domestic steel demand' },
+  { symbol: 'COALINDIA', name: 'Coal India Ltd', sector: 'Mining & Energy', mtf: true, roeHint: 'High Dividend & Cash', growthHint: 'Steady power coal dispatches' },
+  { symbol: 'PERSISTENT', name: 'Persistent Systems Ltd', sector: 'Midcap IT', mtf: true, roeHint: 'ROE ~24%, Zero Debt', growthHint: 'Fastest growing IT compounder' },
+  { symbol: 'COFORGE', name: 'Coforge Ltd', sector: 'Midcap IT', mtf: true, roeHint: 'Strong Order Intake', growthHint: 'BFS & travel IT growth' },
+  { symbol: 'KPITTECH', name: 'KPIT Technologies Ltd', sector: 'Auto ER&D', mtf: true, roeHint: 'ROE ~28%, Zero Debt', growthHint: 'SDV & EV software deals' },
+  { symbol: 'TVSMOTOR', name: 'TVS Motor Company Ltd', sector: 'Auto', mtf: true, roeHint: 'High ROCE, EV Leader', growthHint: '2W premium & EV ramp' },
+  { symbol: 'BAJAJ-AUTO', name: 'Bajaj Auto Ltd', sector: 'Auto', mtf: true, roeHint: 'ROE ~28%, Zero Debt', growthHint: 'Exports, Chetak & CNG bikes' },
+  { symbol: 'ITC', name: 'ITC Ltd', sector: 'FMCG & Consumer', mtf: true, roeHint: 'ROE ~28%, High Dividend', growthHint: 'Steady FMCG & cash flows' },
+  { symbol: 'TORNTPHARM', name: 'Torrent Pharmaceuticals Ltd', sector: 'Pharma', mtf: true, roeHint: 'ROE ~24%, Chronic Focus', growthHint: 'High-margin branded generics' },
+  { symbol: 'LUPIN', name: 'Lupin Ltd', sector: 'Pharma', mtf: true, roeHint: 'Margin Expansion', growthHint: 'Complex US & India pharma' },
+  { symbol: 'DIVISLAB', name: 'Divis Laboratories Ltd', sector: 'Pharma API/CDMO', mtf: true, roeHint: 'Zero Debt, High Margin', growthHint: 'Custom synthesis recovery' },
+  { symbol: 'MAXHEALTH', name: 'Max Healthcare Institute Ltd', sector: 'Healthcare', mtf: true, roeHint: 'High ARPOB & ROCE', growthHint: 'Brownfield bed expansion' },
+  { symbol: 'APOLLOHOSP', name: 'Apollo Hospitals Enterprise', sector: 'Healthcare', mtf: true, roeHint: 'Healthcare Leader', growthHint: 'Hospital + 24/7 digital growth' },
+  { symbol: 'SHAKTIPUMP', name: 'Shakti Pumps (India) Ltd', sector: 'Solar Pumps & Capital Goods', mtf: false, roeHint: 'High ROE, Kusum Orders', growthHint: 'Solar pump order book surge' },
+  { symbol: 'PGEL', name: 'PG Electroplast Ltd', sector: 'Electronics EMS', mtf: false, roeHint: 'High Growth EMS', growthHint: 'Room AC & consumer electronics' },
+  { symbol: 'KAYNES', name: 'Kaynes Technology India Ltd', sector: 'Electronics EMS & OSAT', mtf: false, roeHint: 'High Order Visibility', growthHint: 'Industrial EMS & semiconductor' },
+  { symbol: 'TIINDIA', name: 'Tube Investments of India Ltd', sector: 'Engineering & EV', mtf: true, roeHint: 'Strong Murugappa Group', growthHint: 'Engineering & CG Power value' },
+  { symbol: 'KFINTECH', name: 'KFin Technologies Ltd', sector: 'Capital Markets Infra', mtf: false, roeHint: 'ROE ~25%, Zero Debt', growthHint: 'MF & global issuer RTA growth' },
+  { symbol: 'MCX', name: 'Multi Commodity Exchange', sector: 'Capital Markets', mtf: true, roeHint: 'High Operating Leverage', growthHint: 'Options & bullion volume surge' },
 ];
 
 export interface ChartMetrics {
@@ -197,22 +277,41 @@ export interface ChartMetrics {
   ret1M: number;
   ret3M: number;
   ret1Y: number;
+  ret3Y: number;
+  ret3YLabel: string;
+  multiYearHigh: number;
+  drawdownFromHighPct: number;
+  ema200SlopePct: number;
+  isMultiYearWeak: boolean;
+  isStale?: boolean;
+  staleWarning?: string;
   chartUrl: string;
 }
 
 export interface LiveFundamentals {
   roePct: number | null;
+  rocePct?: number | null;
   revenueGrowthPct: number | null;
   earningsGrowthPct: number | null;
   debtToEquityRatio: number | null; // e.g. 0.25 means 0.25x
   profitMarginPct: number | null;
+  operatingMarginPct?: number | null;
+  operatingCashflowCr?: number | null;
+  freeCashflowCr?: number | null;
+  returnOnAssetsPct?: number | null;
+  grossNpaPct?: number | null;
+  netNpaPct?: number | null;
+  capitalAdequacyPct?: number | null;
   trailingPe: number | null;
   forwardPe: number | null;
   trailingEps: number | null;
   forwardEps: number | null;
   priceToBook: number | null;
   bookValue: number | null;
-  marketCapCr: number | null; // INR Crores for NSE, USD Millions for US
+  sharesOutstanding?: number | null;
+  marketCapCr: number | null; // INR Crores for both NSE and BSE
+  apiCurrency?: string;
+  marketCapCrossCheckNote?: string;
   dividendYieldPct: number | null;
   beta: number | null;
   targetMeanPrice: number | null;
@@ -277,20 +376,26 @@ export async function fetchLiveFundamentals(
 ): Promise<LiveFundamentals | null> {
   const cleanSym = rawSymbol.trim().toUpperCase().replace(/\.(NS|BO)$/i, '');
   if (!cleanSym || cleanSym.startsWith('^')) return null;
-  const yahooSymbol = market === 'NSE' ? `${cleanSym}.NS` : cleanSym;
 
-  const cached = fundamentalsCache.get(yahooSymbol);
+  const candidates = resolveExchangeYahooCandidates(cleanSym, market);
+  if (candidates.length === 0) return null;
+  const cacheKey = `${market}:${cleanSym}`;
+
+  const cached = fundamentalsCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
     return cached.data;
   }
 
-  const attemptFetch = async (forceRefresh: boolean): Promise<{ status: number; data: LiveFundamentals | null }> => {
+  const attemptFetch = async (
+    targetYahooSymbol: string,
+    forceRefresh: boolean
+  ): Promise<{ status: number; data: LiveFundamentals | null }> => {
     const session = await getYahooCrumbSession(forceRefresh);
     if (!session) return { status: 0, data: null };
 
     const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(
-      yahooSymbol
-    )}?modules=financialData,defaultKeyStatistics,summaryDetail&crumb=${encodeURIComponent(session.crumb)}`;
+      targetYahooSymbol
+    )}?modules=financialData,defaultKeyStatistics,summaryDetail,price&crumb=${encodeURIComponent(session.crumb)}`;
 
     try {
       const res = await fetch(url, {
@@ -308,6 +413,11 @@ export async function fetchLiveFundamentals(
             financialData?: Record<string, { raw?: number }>;
             defaultKeyStatistics?: Record<string, { raw?: number }>;
             summaryDetail?: Record<string, { raw?: number }>;
+            price?: {
+              currency?: string;
+              regularMarketPrice?: { raw?: number };
+              marketCap?: { raw?: number };
+            };
           }>;
         };
       };
@@ -317,36 +427,57 @@ export async function fetchLiveFundamentals(
       const fin = r.financialData || {};
       const stats = r.defaultKeyStatistics || {};
       const sum = r.summaryDetail || {};
+      const priceMod = r.price || {};
 
       const num = (v?: { raw?: number }): number | null =>
         typeof v?.raw === 'number' && Number.isFinite(v.raw) ? v.raw : null;
 
       const roeRaw = num(fin.returnOnEquity);
+      const roaRaw = num(fin.returnOnAssets);
       const revGRaw = num(fin.revenueGrowth);
       const earnGRaw = num(fin.earningsGrowth);
       const dteRaw = num(fin.debtToEquity);
       const pmRaw = num(fin.profitMargins);
-      const mcapRaw = num(sum.marketCap);
+      const opmRaw = num(fin.operatingMargins);
+      const ocfRaw = num(fin.operatingCashflow);
+      const fcfRaw = num(fin.freeCashflow);
+      const mcapRaw = num(sum.marketCap) ?? num(priceMod.marketCap);
+      const sharesOutstanding = num(stats.sharesOutstanding);
+      const livePrice = num(priceMod.regularMarketPrice) ?? num(fin.currentPrice);
+      const apiCurrency = priceMod.currency || 'INR';
       const divRaw = num(sum.dividendYield);
+
+      const mcapChecked = convertMarketCapToCrores({
+        rawMarketCap: mcapRaw,
+        currency: apiCurrency,
+        livePrice,
+        sharesOutstanding,
+      });
 
       const data: LiveFundamentals = {
         roePct: roeRaw !== null ? round2(roeRaw * 100) : null,
+        rocePct: null,
         revenueGrowthPct: revGRaw !== null ? round2(revGRaw * 100) : null,
         earningsGrowthPct: earnGRaw !== null ? round2(earnGRaw * 100) : null,
         debtToEquityRatio: dteRaw !== null ? round2(dteRaw / 100) : null,
         profitMarginPct: pmRaw !== null ? round2(pmRaw * 100) : null,
+        operatingMarginPct: opmRaw !== null ? round2(opmRaw * 100) : null,
+        operatingCashflowCr: ocfRaw !== null ? round2(ocfRaw / 1e7) : null,
+        freeCashflowCr: fcfRaw !== null ? round2(fcfRaw / 1e7) : null,
+        returnOnAssetsPct: roaRaw !== null ? round2(roaRaw * 100) : null,
+        grossNpaPct: null,
+        netNpaPct: null,
+        capitalAdequacyPct: null,
         trailingPe: num(sum.trailingPE) !== null ? round2(num(sum.trailingPE) as number) : null,
         forwardPe: num(sum.forwardPE) !== null ? round2(num(sum.forwardPE) as number) : null,
         trailingEps: num(stats.trailingEps) !== null ? round2(num(stats.trailingEps) as number) : null,
         forwardEps: num(stats.forwardEps) !== null ? round2(num(stats.forwardEps) as number) : null,
         priceToBook: num(stats.priceToBook) !== null ? round2(num(stats.priceToBook) as number) : null,
         bookValue: num(stats.bookValue) !== null ? round2(num(stats.bookValue) as number) : null,
-        marketCapCr:
-          mcapRaw !== null
-            ? market === 'NSE'
-              ? round2(mcapRaw / 1e7)
-              : round2(mcapRaw / 1e6)
-            : null,
+        sharesOutstanding,
+        marketCapCr: mcapChecked.marketCapCr,
+        apiCurrency,
+        marketCapCrossCheckNote: mcapChecked.crossCheckNote,
         dividendYieldPct: divRaw !== null ? round2(divRaw * 100) : null,
         beta: num(stats.beta) !== null ? round2(num(stats.beta) as number) : null,
         targetMeanPrice: num(fin.targetMeanPrice) !== null ? round2(num(fin.targetMeanPrice) as number) : null,
@@ -358,16 +489,34 @@ export async function fetchLiveFundamentals(
     }
   };
 
-  let out = await attemptFetch(false);
-  if (out.status === 401 || out.status === 403) {
-    out = await attemptFetch(true);
+  // Strictly stay on requested exchange (.NS for NSE, .BO for BSE) — ZERO cross-exchange mixing
+  let finalData: LiveFundamentals | null = null;
+  for (const targetSym of candidates) {
+    let out = await attemptFetch(targetSym, false);
+    if (out.status === 401 || out.status === 403) {
+      out = await attemptFetch(targetSym, true);
+    }
+    if (
+      out.data &&
+      (out.data.roePct !== null ||
+        out.data.trailingPe !== null ||
+        out.data.marketCapCr !== null ||
+        out.data.priceToBook !== null)
+    ) {
+      finalData = out.data;
+      break;
+    }
   }
-  fundamentalsCache.set(yahooSymbol, { data: out.data, ts: Date.now() });
-  return out.data;
+
+  fundamentalsCache.set(cacheKey, { data: finalData, ts: Date.now() });
+  return finalData;
 }
 
-function isFinancialSector(sector: string): boolean {
-  return /(bank|nbfc|financ|broking|insurance|lending|housing)/i.test(sector);
+export function isFinancialSector(sector: string, companyName = ''): boolean {
+  const combined = `${sector} ${companyName}`;
+  return /(bank|small finance|\bsfb\b|nbfc|financ|broking|insurance|lending|housing|microfin|credit)/i.test(
+    combined
+  );
 }
 
 // Dynamic volatility + liquidity based MTF Leverage (no fixed "3x-4x" guesswork)
@@ -378,8 +527,18 @@ export function computeDynamicMtfLeverage(
 ): { label: string; leverageNum: number; eligible: boolean } {
   const minTurnover = m.currency === '₹' ? 25 : 50;
   const beta = f?.beta ?? 1.0;
-  if (!isCatalogMtf || m.avgTurnoverCr < minTurnover || m.atrPct > 5.0) {
-    return { label: 'Cash Only (High Vol / Low Liq)', leverageNum: 1, eligible: false };
+  if (m.isMultiYearWeak) {
+    const label = m.ret3Y <= -10 ? 'Cash Only (Multi-Year Weak)' : 'Cash Only (Active Downtrend)';
+    return { label, leverageNum: 1, eligible: false };
+  }
+  if (m.avgTurnoverCr < minTurnover) {
+    return { label: 'Cash Only (Low Liquidity)', leverageNum: 1, eligible: false };
+  }
+  if (m.atrPct > 5.0) {
+    return { label: 'Cash Only (High Volatility)', leverageNum: 1, eligible: false };
+  }
+  if (!isCatalogMtf) {
+    return { label: 'Cash Only (Not in MTF List)', leverageNum: 1, eligible: false };
   }
   if (m.atrPct <= 2.1 && m.avgTurnoverCr >= (m.currency === '₹' ? 80 : 150) && beta <= 1.25) {
     return { label: '4x MTF (Low Vol · ~25% Margin)', leverageNum: 4, eligible: true };
@@ -390,58 +549,113 @@ export function computeDynamicMtfLeverage(
   return { label: '2x MTF (High Vol · ~50% Margin)', leverageNum: 2, eligible: true };
 }
 
-// Multi-Model Fundamental Fair Value (Analyst Consensus + Growth-Calibrated Earnings P/E)
-function computeFundamentalFairValue(
+// Institutional Multi-Model Fundamental Fair Value (ROE-Justified P/B for Banks/NBFCs, Capped Growth P/E for Non-Financials + Analyst Consensus)
+export function computeFundamentalFairValue(
   m: ChartMetrics,
   f: LiveFundamentals | null,
-  sector: string
+  sector: string,
+  companyName = ''
 ): { fairValue: number; upsidePct: number; basisLabel: string } {
-  const isFin = isFinancialSector(sector);
+  const isFin = isFinancialSector(sector, companyName);
+  const isSmallcap =
+    f?.marketCapCr !== null &&
+    f?.marketCapCr !== undefined &&
+    (m.currency === '₹' ? f.marketCapCr < 5000 : f.marketCapCr < 2000);
   const analystFair =
     f && f.targetMeanPrice && f.targetMeanPrice > 0 && (f.analystCount ?? 0) >= 2
       ? f.targetMeanPrice
       : null;
 
-  let earningsFair: number | null = null;
+  let modelFair: number | null = null;
+  let modelLabel = 'Earnings Fair P/E';
+
   if (f) {
-    const eps = f.forwardEps && f.forwardEps > 0 ? f.forwardEps : f.trailingEps;
-    if (eps && eps > 0) {
-      const growth = Math.max(0, Math.min(35, f.earningsGrowthPct ?? f.revenueGrowthPct ?? 12));
-      const roeBoost = f.roePct && f.roePct >= 20 ? 4 : f.roePct && f.roePct >= 14 ? 2 : 0;
-      const fairPe = isFin
-        ? Math.max(12, Math.min(24, 13 + growth * 0.35 + roeBoost * 0.5))
-        : Math.max(15, Math.min(38, 16 + growth * 0.65 + roeBoost));
-      earningsFair = round2(eps * fairPe);
-    } else if (isFin && f.bookValue && f.bookValue > 0) {
-      const fairPb = f.roePct && f.roePct >= 16 ? 2.6 : 1.8;
-      earningsFair = round2(f.bookValue * fairPb);
+    if (isFin && f.bookValue && f.bookValue > 0) {
+      // Banks, SFBs & NBFCs are valued on ROE-justified Price-to-Book (Gordon Growth P/B), NOT industrial P/E!
+      const roe = f.roePct ?? 12;
+      let fairPb =
+        roe >= 19
+          ? 2.6
+          : roe >= 16
+            ? 2.0
+            : roe >= 13.5
+              ? 1.5
+              : roe >= 10.5
+                ? 1.05
+                : roe >= 8
+                  ? 0.85
+                  : 0.65;
+      if (isSmallcap) fairPb *= 0.9;
+      if (m.isMultiYearWeak) fairPb *= 0.88;
+      modelFair = round2(f.bookValue * fairPb);
+      modelLabel = `Bank ROE-Justified P/B (${fairPb.toFixed(2)}x BV)`;
+    } else {
+      const trailingEps = f.trailingEps && f.trailingEps > 0 ? f.trailingEps : null;
+      const forwardEps = f.forwardEps && f.forwardEps > 0 ? f.forwardEps : null;
+      // Guard against overly optimistic smallcap forward EPS estimates (cap at 1.25x trailing EPS)
+      const eps =
+        trailingEps && forwardEps
+          ? round2(Math.min(forwardEps, trailingEps * 1.25))
+          : trailingEps || forwardEps;
+
+      if (eps && eps > 0) {
+        const growth = Math.max(0, Math.min(35, f.earningsGrowthPct ?? f.revenueGrowthPct ?? 10));
+        const highQualityCompounder =
+          !isFin &&
+          !m.isMultiYearWeak &&
+          (f.roePct ?? 0) >= 24 &&
+          (f.debtToEquityRatio === null || f.debtToEquityRatio <= 0.25) &&
+          growth >= 20;
+        const roeBoost = f.roePct && f.roePct >= 25 ? 5 : f.roePct && f.roePct >= 20 ? 3.5 : f.roePct && f.roePct >= 14 ? 1.5 : 0;
+        let fairPe = isFin
+          ? Math.max(9, Math.min(16, 9.5 + growth * 0.18 + roeBoost * 0.4))
+          : Math.max(12, Math.min(highQualityCompounder ? 42 : 34, 14 + growth * 0.58 + roeBoost));
+        if (isSmallcap) fairPe *= 0.85;
+        if (m.isMultiYearWeak) fairPe *= 0.82;
+        modelFair = round2(eps * fairPe);
+        modelLabel = isFin ? `Bank Conservative P/E (${fairPe.toFixed(1)}x)` : `Earnings Fair P/E (${fairPe.toFixed(1)}x)`;
+      }
     }
+  }
+
+  // Prevent model outlier from distorting consensus
+  if (analystFair && modelFair) {
+    modelFair = round2(Math.min(modelFair, analystFair * 1.2));
   }
 
   let fairValue: number;
   let basisLabel: string;
 
-  if (analystFair && earningsFair) {
-    // Anchor 65% to live institutional analyst consensus + 35% to earnings-calibrated fair value
-    fairValue = round2(analystFair * 0.65 + earningsFair * 0.35);
-    basisLabel = `Consensus (${f?.analystCount} analysts) + Earnings Model`;
+  if (analystFair && modelFair) {
+    // When multi-year trend is weak, lean more heavily on conservative fundamental model; for widely covered healthy stocks (8+ analysts), trust consensus more
+    const analystWeight = m.isMultiYearWeak
+      ? 0.35
+      : (f?.analystCount ?? 0) >= 8
+        ? 0.75
+        : 0.6;
+    fairValue = round2(analystFair * analystWeight + modelFair * (1 - analystWeight));
+    basisLabel = `Consensus (${f?.analystCount} analysts) + ${modelLabel}`;
   } else if (analystFair) {
-    fairValue = round2(analystFair);
+    fairValue = round2(m.isMultiYearWeak ? analystFair * 0.85 : analystFair);
     basisLabel = `Analyst Consensus (${f?.analystCount} analysts)`;
-  } else if (earningsFair) {
-    fairValue = round2(earningsFair);
-    basisLabel = `Forward EPS × Growth Fair P/E`;
+  } else if (modelFair) {
+    fairValue = round2(modelFair);
+    basisLabel = modelLabel;
   } else {
-    // Only when exchange feed lacks earnings/analyst data completely
-    fairValue = round2(Math.max(m.ema200 * 1.05, m.currentPrice));
+    fairValue = round2(m.isMultiYearWeak ? m.currentPrice : Math.max(m.ema200 * 1.04, m.currentPrice));
     basisLabel = `200 EMA Technical Mean (No EPS feed)`;
+  }
+
+  // Sanity guard: never display runaway >65% fair-value claims on a multi-year weak stock
+  if (m.isMultiYearWeak && m.currentPrice > 0) {
+    fairValue = round2(Math.min(fairValue, m.currentPrice * 1.45));
   }
 
   const upsidePct = m.currentPrice > 0 ? round2(((fairValue - m.currentPrice) / m.currentPrice) * 100) : 0;
   return { fairValue, upsidePct, basisLabel };
 }
 
-function round2(n: number): number {
+export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
@@ -569,7 +783,7 @@ function calcAvgWeeklyMovePct(closes: number[]): number {
 
 const chartMetricsCache = new Map<string, { data: ChartMetrics | null; ts: number }>();
 
-async function mapWithConcurrency<T, R>(
+export async function mapWithConcurrency<T, R>(
   items: T[],
   limit: number,
   worker: (item: T, index: number) => Promise<R>
@@ -593,66 +807,88 @@ export async function fetchChartMetrics(
   bypassCache = false
 ): Promise<ChartMetrics | null> {
   const cleanSym = rawSymbol.trim().toUpperCase().replace(/\.(NS|BO)$/i, '');
-  const yahooSymbol =
-    cleanSym.startsWith('^')
-      ? cleanSym
-      : market === 'NSE'
-        ? `${cleanSym}.NS`
-        : cleanSym;
+  const candidates = resolveExchangeYahooCandidates(cleanSym, market);
+  if (candidates.length === 0) return null;
 
+  const cacheKey = `${market}:${cleanSym}`;
   if (!bypassCache) {
-    const cached = chartMetricsCache.get(yahooSymbol);
+    const cached = chartMetricsCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
       return cached.data;
     }
   }
 
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-    yahooSymbol
-  )}?range=1y&interval=1d`;
+  type YahooChartResult = {
+    meta?: {
+      symbol?: string;
+      shortName?: string;
+      longName?: string;
+      exchangeName?: string;
+      currency?: string;
+      regularMarketPrice?: number;
+      chartPreviousClose?: number;
+      previousClose?: number;
+      regularMarketChangePercent?: number;
+      regularMarketTime?: number;
+      fiftyTwoWeekHigh?: number;
+      fiftyTwoWeekLow?: number;
+    };
+    timestamp?: number[];
+    indicators?: {
+      quote?: Array<{
+        high?: Array<number | null>;
+        low?: Array<number | null>;
+        close?: Array<number | null>;
+        volume?: Array<number | null>;
+      }>;
+    };
+  };
+
+  const fetchRawChart = async (sym: string): Promise<YahooChartResult | null> => {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+      sym
+    )}?range=5y&interval=1d`;
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/1.0)' },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as { chart?: { result?: YahooChartResult[] } };
+      return json.chart?.result?.[0] || null;
+    } catch {
+      return null;
+    }
+  };
 
   try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/1.0)' },
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!res.ok) return null;
+    // Step 7: Strictly stay on requested exchange (.NS for NSE, .BO for BSE). ZERO cross-exchange mixing!
+    let result: YahooChartResult | null = null;
+    let yahooSymbol = candidates[0];
 
-    const json = (await res.json()) as {
-      chart?: {
-        result?: Array<{
-          meta?: {
-            symbol?: string;
-            shortName?: string;
-            longName?: string;
-            exchangeName?: string;
-            currency?: string;
-            regularMarketPrice?: number;
-            chartPreviousClose?: number;
-            previousClose?: number;
-            regularMarketChangePercent?: number;
-            regularMarketTime?: number;
-            fiftyTwoWeekHigh?: number;
-            fiftyTwoWeekLow?: number;
-          };
-          timestamp?: number[];
-          indicators?: {
-            quote?: Array<{
-              high?: Array<number | null>;
-              low?: Array<number | null>;
-              close?: Array<number | null>;
-              volume?: Array<number | null>;
-            }>;
-          };
-        }>;
-      };
-    };
+    for (const candidateSym of candidates) {
+      const fetched = await fetchRawChart(candidateSym);
+      if (fetched && (fetched.timestamp?.length || 0) >= 30) {
+        result = fetched;
+        yahooSymbol = candidateSym;
+        break;
+      }
+    }
 
-    const result = json.chart?.result?.[0];
+    const resolvedExchange: 'BSE' | 'NSE' =
+      market === 'BSE' || yahooSymbol.endsWith('.BO') ? 'BSE' : 'NSE';
+
     const meta = result?.meta;
     const timestamps = result?.timestamp || [];
     const quote = result?.indicators?.quote?.[0];
     if (!meta || !quote?.close || timestamps.length < 30) return null;
+
+    // Validate exchange consistency (never mix NSE into BSE or vice versa)
+    if (!cleanSym.startsWith('^')) {
+      const metaSym = (meta.symbol || yahooSymbol).toUpperCase();
+      if (market === 'BSE' && metaSym.endsWith('.NS')) return null;
+      if (market === 'NSE' && metaSym.endsWith('.BO')) return null;
+    }
 
     const closes: number[] = [];
     const highs: number[] = [];
@@ -663,10 +899,14 @@ export async function fetchChartMetrics(
     for (let i = 0; i < timestamps.length; i++) {
       const c = quote.close[i];
       if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
+      const hRaw = quote.high?.[i];
+      const lRaw = quote.low?.[i];
+      const h = typeof hRaw === 'number' && Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, c) : c;
+      const l = typeof lRaw === 'number' && Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, c) : c;
       closes.push(c);
-      highs.push(typeof quote.high?.[i] === 'number' ? (quote.high[i] as number) : c);
-      lows.push(typeof quote.low?.[i] === 'number' ? (quote.low[i] as number) : c);
-      volumes.push(typeof quote.volume?.[i] === 'number' ? (quote.volume[i] as number) : 0);
+      highs.push(h);
+      lows.push(l);
+      volumes.push(typeof quote.volume?.[i] === 'number' && Number.isFinite(quote.volume[i] as number) ? (quote.volume[i] as number) : 0);
       lastTs = timestamps[i];
     }
 
@@ -674,13 +914,22 @@ export async function fetchChartMetrics(
 
     const latestClose = closes[closes.length - 1];
     const prevBarClose = closes[closes.length - 2] || latestClose;
-    const currentPrice = round2(meta.regularMarketPrice || latestClose);
-    const prevClose = round2(
-      meta.previousClose ||
-        (Math.abs(currentPrice - latestClose) > 0.01 ? latestClose : prevBarClose)
-    );
+    const rawMarketPrice =
+      typeof meta.regularMarketPrice === 'number' && Number.isFinite(meta.regularMarketPrice) && meta.regularMarketPrice > 0
+        ? meta.regularMarketPrice
+        : latestClose;
+    const currentPrice = round2(rawMarketPrice);
+    if (!Number.isFinite(currentPrice) || currentPrice <= 0) return null;
+
+    const rawPrevClose =
+      typeof meta.previousClose === 'number' && Number.isFinite(meta.previousClose) && meta.previousClose > 0
+        ? meta.previousClose
+        : Math.abs(currentPrice - latestClose) > 0.01
+          ? latestClose
+          : prevBarClose;
+    const prevClose = round2(rawPrevClose > 0 ? rawPrevClose : currentPrice);
     const dayChangePct =
-      typeof meta.regularMarketChangePercent === 'number'
+      typeof meta.regularMarketChangePercent === 'number' && Number.isFinite(meta.regularMarketChangePercent)
         ? round2(meta.regularMarketChangePercent)
         : prevClose > 0
           ? round2(((currentPrice - prevClose) / prevClose) * 100)
@@ -718,7 +967,7 @@ export async function fetchChartMetrics(
     const volumeRatio = avgVolume20 > 0 ? round2(Math.max(latestVolume, avg3Vol) / avgVolume20) : 1;
 
     const currency: '₹' | '$' =
-      meta.currency === 'INR' || yahooSymbol.endsWith('.NS') || yahooSymbol.endsWith('.BO')
+      meta.currency === 'INR' || yahooSymbol.endsWith('.NS') || yahooSymbol.endsWith('.BO') || cleanSym.startsWith('^NSE') || cleanSym.startsWith('^BSE')
         ? '₹'
         : '$';
     const avgTurnoverCr =
@@ -734,8 +983,39 @@ export async function fetchChartMetrics(
     const low60 = round2(Math.min(...lows.slice(-60)));
     const high120 = round2(Math.max(...highs.slice(-120)));
     const low120 = round2(Math.min(...lows.slice(-120)));
-    const fiftyTwoWeekHigh = round2(meta.fiftyTwoWeekHigh || Math.max(...highs));
-    const fiftyTwoWeekLow = round2(meta.fiftyTwoWeekLow || Math.min(...lows));
+    const recentYearHighs = highs.slice(-252);
+    const recentYearLows = lows.slice(-252);
+    const fiftyTwoWeekHigh = round2(meta.fiftyTwoWeekHigh || Math.max(...recentYearHighs));
+    const fiftyTwoWeekLow = round2(meta.fiftyTwoWeekLow || Math.min(...recentYearLows));
+    const multiYearLookback = Math.min(highs.length, 756);
+    const multiYearHigh = round2(Math.max(...highs.slice(-multiYearLookback), fiftyTwoWeekHigh));
+    const drawdownFromHighPct =
+      multiYearHigh > 0 ? round2(((currentPrice - multiYearHigh) / multiYearHigh) * 100) : 0;
+
+    const ema200PrevIdx = Math.max(0, lastIdx - 60);
+    const ema200Prev = ema200Arr[ema200PrevIdx] || ema200;
+    const ema200SlopePct = ema200Prev > 0 ? round2(((ema200 - ema200Prev) / ema200Prev) * 100) : 0;
+
+    const ret1W = pctReturn(closes, 5);
+    const ret1M = pctReturn(closes, 21);
+    const ret3M = pctReturn(closes, 63);
+    const ret1Y = pctReturn(closes, Math.min(245, closes.length - 1));
+    const lookback3Y = Math.min(735, closes.length - 1);
+    const ret3Y = pctReturn(closes, lookback3Y);
+    const ret3YLabel =
+      closes.length >= 700
+        ? '3 Years'
+        : closes.length >= 460
+          ? '2+ Years'
+          : 'Since Listing';
+
+    const provenTurnaround = ret1Y >= 30 && ret3M >= 10 && currentPrice > ema50 && ema200SlopePct > 1.5;
+    const isMultiYearWeak =
+      !provenTurnaround &&
+      (ret3Y <= -12 ||
+        (drawdownFromHighPct <= -35 && ret1Y < 18) ||
+        (ret1Y <= -15 && ret3M <= 0 && currentPrice < ema200));
+
     const atrPct = currentPrice > 0 ? round2((atr14 / currentPrice) * 100) : 2.0;
     const avgWeeklyMovePct = calcAvgWeeklyMovePct(closes);
     const { pivotLows, pivotHighs } = extractPivotLevels(highs, lows, currentPrice);
@@ -743,12 +1023,13 @@ export async function fetchChartMetrics(
     const asOfDate = new Date((meta.regularMarketTime || lastTs) * 1000)
       .toISOString()
       .slice(0, 10);
+    const staleCheck = detectStaleMarketData(asOfDate);
 
     const metrics: ChartMetrics = {
       symbol: cleanSym,
       yahooSymbol,
-      companyName: meta.longName || meta.shortName || cleanSym,
-      exchange: currency === '₹' ? 'NSE' : meta.exchangeName || 'US',
+      companyName: meta.longName || meta.shortName || BSE_SCRIP_CODE_MAP[cleanSym]?.companyName || cleanSym,
+      exchange: resolvedExchange,
       currency,
       currentPrice,
       prevClose,
@@ -780,13 +1061,21 @@ export async function fetchChartMetrics(
       low120,
       pivotLows,
       pivotHighs,
-      ret1W: pctReturn(closes, 5),
-      ret1M: pctReturn(closes, 21),
-      ret3M: pctReturn(closes, 63),
-      ret1Y: pctReturn(closes, Math.min(245, closes.length - 1)),
+      ret1W,
+      ret1M,
+      ret3M,
+      ret1Y,
+      ret3Y,
+      ret3YLabel,
+      multiYearHigh,
+      drawdownFromHighPct,
+      ema200SlopePct,
+      isMultiYearWeak,
+      isStale: staleCheck.isStale,
+      staleWarning: staleCheck.staleWarning,
       chartUrl: `https://finance.yahoo.com/quote/${encodeURIComponent(yahooSymbol)}/`,
     };
-    chartMetricsCache.set(yahooSymbol, { data: metrics, ts: Date.now() });
+    chartMetricsCache.set(cacheKey, { data: metrics, ts: Date.now() });
     return metrics;
   } catch {
     return null;
@@ -800,26 +1089,56 @@ export async function resolveSymbolQuery(
   const clean = query.trim();
   if (!clean) return null;
 
-  // Check local Nifty 500, Nifty 1000 & US catalog first
+  const hasExplicitBo = /\.BO$/i.test(clean);
+  const hasExplicitNs = /\.NS$/i.test(clean);
   const upper = clean.toUpperCase().replace(/\.(NS|BO)$/i, '');
-  const localNse = [...NIFTY_500_UNIVERSE, ...NIFTY_1000_HIGH_BETA_UNIVERSE].find(
-    (s) => s.symbol === upper || s.name.toUpperCase().includes(upper)
-  );
-  if (localNse && market === 'NSE') {
-    return { symbol: localNse.symbol, companyName: localNse.name, sector: localNse.sector, market: 'NSE' };
-  }
-  const localUs = US_LIQUID_UNIVERSE.find(
-    (s) => s.symbol === upper || s.name.toUpperCase().includes(upper)
-  );
-  if (localUs) {
-    return { symbol: localUs.symbol, companyName: localUs.name, sector: localUs.sector, market: 'US' };
+  const isSixDigitBseCode = /^\d{6}$/.test(upper);
+
+  // 6-digit scrip codes (e.g. 500180) or explicit .BO belong strictly to BSE; explicit .NS belongs strictly to NSE
+  const explicitExchange: SwingMarket | null =
+    hasExplicitBo || isSixDigitBseCode ? 'BSE' : hasExplicitNs ? 'NSE' : null;
+  const preferredMarket: SwingMarket = explicitExchange || market;
+
+  if (isSixDigitBseCode && BSE_SCRIP_CODE_MAP[upper]) {
+    const mapped = BSE_SCRIP_CODE_MAP[upper];
+    return {
+      symbol: upper,
+      companyName: mapped.companyName,
+      sector: mapped.sector,
+      market: 'BSE',
+    };
   }
 
-  // Fallback to Yahoo Finance Search API for any stock name/symbol
+  // Unified NSE + BSE local catalog lookup (still preserving strict single-exchange .NS or .BO feed per stock!)
+  if (explicitExchange === 'BSE') {
+    const localBse = BSE_LIQUID_UNIVERSE.find(
+      (s) => s.symbol === upper || s.name.toUpperCase().includes(upper)
+    );
+    if (localBse) {
+      return { symbol: localBse.symbol, companyName: localBse.name, sector: localBse.sector, market: 'BSE' };
+    }
+  } else {
+    const localNse = [...NIFTY_500_UNIVERSE, ...NIFTY_1000_HIGH_BETA_UNIVERSE].find(
+      (s) => s.symbol === upper || s.name.toUpperCase().includes(upper)
+    );
+    if (localNse) {
+      return { symbol: localNse.symbol, companyName: localNse.name, sector: localNse.sector, market: 'NSE' };
+    }
+    if (!explicitExchange) {
+      const localBse = BSE_LIQUID_UNIVERSE.find(
+        (s) => s.symbol === upper || s.name.toUpperCase().includes(upper)
+      );
+      if (localBse) {
+        return { symbol: localBse.symbol, companyName: localBse.name, sector: localBse.sector, market: 'BSE' };
+      }
+    }
+  }
+
+  // Yahoo Finance Search API — respect explicit exchange; otherwise unify NSE (.NS primary) + BSE-only (.BO fallback)
   try {
     const searchUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
       clean
-    )}&quotesCount=6&newsCount=0`;
+    )}&quotesCount=10&newsCount=0`;
     const res = await fetch(searchUrl, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(5000),
@@ -836,50 +1155,69 @@ export async function resolveSymbolQuery(
         }>;
       };
       const quotes = (data.quotes || []).filter((q) => q.quoteType === 'EQUITY' && q.symbol);
+      const nsMatch = quotes.find((q) => q.symbol?.endsWith('.NS'));
+      const boMatch = quotes.find((q) => q.symbol?.endsWith('.BO'));
       const preferred =
-        market === 'NSE'
-          ? quotes.find((q) => q.symbol?.endsWith('.NS')) ||
-            quotes.find((q) => q.symbol?.endsWith('.BO')) ||
-            quotes[0]
-          : quotes.find((q) => !q.symbol?.includes('.')) || quotes[0];
+        explicitExchange === 'BSE'
+          ? boMatch
+          : explicitExchange === 'NSE'
+            ? nsMatch
+            : nsMatch || boMatch;
 
       if (preferred?.symbol) {
-        const isIndian = preferred.symbol.endsWith('.NS') || preferred.symbol.endsWith('.BO');
+        const resolvedMkt: SwingMarket = preferred.symbol.endsWith('.BO') ? 'BSE' : 'NSE';
         return {
-          symbol: preferred.symbol.replace(/\.(NS|BO)$/i, '').toUpperCase(),
+          symbol: isSixDigitBseCode
+            ? upper
+            : preferred.symbol.replace(/\.(NS|BO)$/i, '').toUpperCase(),
           companyName: preferred.longname || preferred.shortname || preferred.symbol,
           sector: preferred.sectorDisp || 'Equities',
-          market: isIndian ? 'NSE' : 'US',
+          market: resolvedMkt,
         };
       }
     }
   } catch {
-    // ignore search error and fall back to raw upper symbol
+    // ignore search error and fall back to raw upper symbol on preferred exchange
   }
 
   return {
     symbol: upper.replace(/[^A-Z0-9&-]/g, ''),
     companyName: clean,
     sector: 'Equities',
-    market,
+    market: preferredMarket,
   };
 }
 
 const SEVERE_RED_FLAG_WORDS = [
-  'sebi',
+  'sebi ban',
+  'sebi bars',
+  'sebi penalty',
+  'sebi fine',
+  'sebi probe',
+  'sebi action',
+  'sebi raid',
+  'sebi show cause',
+  'sebi suspends',
+  'sebi restricts',
   'fraud',
-  'raid',
+  'scam',
   'ed raid',
-  'penalty',
-  'ban',
-  'probe',
-  'default',
-  'lawsuit',
-  'show cause',
-  'pledge',
-  'insider',
-  'promoter sells',
-  'resigns',
+  'it raid',
+  'tax raid',
+  'cbi raid',
+  'show cause notice',
+  'loan default',
+  'payment default',
+  'insolvency',
+  'bankruptcy',
+  'forensic audit',
+  'promoter sells stake',
+  'auditor resigns',
+  'cfo resigns',
+  'ceo resigns',
+  'md resigns',
+  'trading suspended',
+  'delisting',
 ];
 
 const NEGATIVE_NEWS_WORDS = [
@@ -893,21 +1231,51 @@ const NEGATIVE_NEWS_WORDS = [
   'tumbles',
   'loss widens',
   'net loss',
-  'misses',
-  'weak',
+  'misses estimates',
   'profit drops',
   'profit falls',
-  'warning',
-  'fine',
+  'profit declines',
+  'revenue falls',
+  'regulatory penalty',
+  'imposed penalty',
+  'fined',
   'strike',
-  'halt',
-  'decline',
+  'plant halt',
+  'weak results',
+  'weak earnings',
+  'demand order',
+  'gst demand',
+  'tax demand',
+  'penalty order',
+  'show cause',
+  'tax notice',
+  'gst notice',
+  'adjudication order',
+  'attachment order',
 ];
 
 const POSITIVE_NEWS_WORDS = [
+  'clears',
+  'cleared',
+  'approves',
+  'approved',
+  'approval',
+  'nod',
+  'allows',
+  'launches',
   'order win',
-  'order',
+  'order book',
+  'order inflow',
+  'wins order',
+  'bags order',
+  'new order',
+  'mega order',
+  'work order',
+  'supply order',
+  'export order',
+  'defence order',
   'bagged',
+  'bags',
   'contract',
   'upgrade',
   'buy rating',
@@ -918,10 +1286,16 @@ const POSITIVE_NEWS_WORDS = [
   'profit up',
   'revenue rises',
   'surge',
+  'surges',
+  'jumps',
   'rally',
+  'rallies',
+  'soars',
   'record',
   'all-time high',
+  'all time high',
   '52-week high',
+  '52 week high',
   'breakout',
   'expansion',
   'capex',
@@ -930,12 +1304,23 @@ const POSITIVE_NEWS_WORDS = [
   'buyback',
   'bonus',
   'partnership',
-  'approval',
-  'nod',
   'stake buy',
   'strong',
   'gains',
 ];
+
+const BLOCKED_SOCIAL_NEWS_SOURCES = new Set([
+  'facebook',
+  'twitter',
+  'x',
+  'instagram',
+  'reddit',
+  'quora',
+  'youtube',
+  'telegram',
+  'pinterest',
+  'tiktok',
+]);
 
 export interface NewsSentimentSummary {
   items: StockNewsItem[];
@@ -973,13 +1358,10 @@ export async function fetchGoogleNews(
   }
 
   const q =
-    market === 'NSE'
-      ? `${symbol} ${companyName.split(' ')[0]} NSE stock`
-      : `${symbol} stock news`;
-  const rssUrl =
-    market === 'NSE'
-      ? `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-IN&gl=IN&ceid=IN:en`
-      : `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`;
+    market === 'BSE'
+      ? `${symbol} ${companyName.split(' ')[0]} BSE stock when:60d`
+      : `${symbol} ${companyName.split(' ')[0]} NSE stock when:60d`;
+  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-IN&gl=IN&ceid=IN:en`;
 
   const emptySummary: NewsSentimentSummary = {
     items: [],
@@ -1000,41 +1382,76 @@ export async function fetchGoogleNews(
     if (!res.ok) return emptySummary;
 
     const xml = await res.text();
-    const itemMatches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 5);
+    const rawMatches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 14);
+    const parsedRaw = rawMatches
+      .map((m) => {
+        const block = m[1];
+        const rawTitle = block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '';
+        const rawLink = block.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '';
+        const rawDate = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] || '';
+        const rawSource = block.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || 'News';
+
+        const title = decodeXml(rawTitle).replace(/\s+-\s+[^-]+$/, '');
+        const sourceName = decodeXml(rawSource);
+        const sourceKey = sourceName.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const link = decodeXml(rawLink);
+        const dateObj = rawDate ? new Date(rawDate) : new Date();
+        const ts = Number.isNaN(dateObj.getTime()) ? Date.now() : dateObj.getTime();
+        const ageDays = Math.max(0, (Date.now() - ts) / (24 * 60 * 60 * 1000));
+        return { title, sourceName, sourceKey, link, dateObj, ts, ageDays };
+      })
+      .filter(
+        (entry) =>
+          Boolean(entry.title) &&
+          !BLOCKED_SOCIAL_NEWS_SOURCES.has(entry.sourceKey) &&
+          entry.ageDays <= 90
+      )
+      .sort((a, b) => b.ts - a.ts)
+      .slice(0, 5);
+
     const items: StockNewsItem[] = [];
     const sources: GroundingSource[] = [];
     let hasNegativeRedFlag = false;
     let positiveCount = 0;
     let negativeCount = 0;
+    let recentNegativeCount = 0;
     let neutralCount = 0;
 
-    for (let i = 0; i < itemMatches.length; i++) {
-      const block = itemMatches[i][1];
-      const rawTitle = block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '';
-      const rawLink = block.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '';
-      const rawDate = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] || '';
-      const rawSource = block.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || 'News';
+    const matchesKeyword = (text: string, words: string[]) =>
+      words.some((w) => {
+        const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`\\b${escaped}\\b`, 'i').test(text);
+      });
 
-      const title = decodeXml(rawTitle).replace(/\s+-\s+[^-]+$/, '');
-      const sourceName = decodeXml(rawSource);
-      const link = decodeXml(rawLink);
-      const dateObj = rawDate ? new Date(rawDate) : new Date();
+    for (let i = 0; i < parsedRaw.length; i++) {
+      const { title, sourceName, link, dateObj, ageDays } = parsedRaw[i];
       const dateStr = Number.isNaN(dateObj.getTime())
         ? 'Recent'
         : dateObj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
-      const lower = title.toLowerCase();
       let sentiment: 'Positive' | 'Neutral' | 'Negative' = 'Neutral';
       let importance = 6;
-      const isSevere = SEVERE_RED_FLAG_WORDS.some((w) => lower.includes(w));
-      const isNegative = isSevere || NEGATIVE_NEWS_WORDS.some((w) => lower.includes(w));
-      const isPositive = !isSevere && POSITIVE_NEWS_WORDS.some((w) => lower.includes(w));
 
-      if (isNegative && !isPositive) {
+      const isSevere = matchesKeyword(title, SEVERE_RED_FLAG_WORDS);
+      const isNegative = isSevere || matchesKeyword(title, NEGATIVE_NEWS_WORDS);
+      const isPositive = !isSevere && matchesKeyword(title, POSITIVE_NEWS_WORDS);
+      const isRecentForAlert = ageDays <= 45;
+
+      if (isSevere) {
         sentiment = 'Negative';
-        importance = isSevere ? 9 : 8;
+        importance = 9;
         negativeCount++;
-        if (isSevere) hasNegativeRedFlag = true;
+        if (isRecentForAlert) {
+          recentNegativeCount++;
+          hasNegativeRedFlag = true;
+        }
+      } else if (isNegative && !isPositive) {
+        sentiment = 'Negative';
+        importance = 8;
+        negativeCount++;
+        if (isRecentForAlert) {
+          recentNegativeCount++;
+        }
       } else if (isPositive) {
         sentiment = 'Positive';
         importance = 7;
@@ -1043,38 +1460,38 @@ export async function fetchGoogleNews(
         neutralCount++;
       }
 
-      if (title) {
-        items.push({
+      items.push({
+        title,
+        date: dateStr,
+        summary: `${sourceName}: ${title}`,
+        importance,
+        sentiment,
+      });
+      if (link) {
+        sources.push({
+          index: i + 1,
           title,
-          date: dateStr,
-          summary: `${sourceName}: ${title}`,
-          importance,
-          sentiment,
+          uri: link,
+          domain: sourceName.toLowerCase().replace(/\s+/g, '') || 'news.google.com',
         });
-        if (link) {
-          sources.push({
-            index: i + 1,
-            title,
-            uri: link,
-            domain: sourceName.toLowerCase().replace(/\s+/g, '') || 'news.google.com',
-          });
-        }
       }
     }
 
-    // Multiple non-severe negative headlines also trigger caution red flag
-    if (negativeCount >= 2) hasNegativeRedFlag = true;
+    // Multiple recent (<=45d) negative headlines without offsetting positives trigger caution red flag
+    if (recentNegativeCount >= 2 && recentNegativeCount > positiveCount) {
+      hasNegativeRedFlag = true;
+    }
 
     // Quantitative headline sentiment score (3.5 to 9.2)
     let sentimentScore = items.length > 0 ? 6.8 : 6.5;
     sentimentScore += Math.min(2.2, positiveCount * 0.8);
-    sentimentScore -= negativeCount * 1.45;
+    sentimentScore -= negativeCount * 1.35;
     if (hasNegativeRedFlag) sentimentScore -= 0.7;
     sentimentScore = round2(Math.max(3.5, Math.min(9.2, sentimentScore)));
 
     const sentimentLabel: NewsSentimentSummary['sentimentLabel'] =
       hasNegativeRedFlag || negativeCount > positiveCount
-        ? negativeCount >= 2 || hasNegativeRedFlag
+        ? recentNegativeCount >= 2 || hasNegativeRedFlag
           ? 'Negative'
           : 'Caution'
         : positiveCount > 0 && negativeCount === 0
@@ -1098,7 +1515,7 @@ export async function fetchGoogleNews(
   }
 }
 
-function fmtCurrency(val: number, curr: '₹' | '$'): string {
+export function fmtCurrency(val: number, curr: '₹' | '$'): string {
   return `${curr}${val.toLocaleString(curr === '₹' ? 'en-IN' : 'en-US', {
     maximumFractionDigits: 2,
   })}`;
@@ -1107,340 +1524,12 @@ function fmtCurrency(val: number, curr: '₹' | '$'): string {
 export function buildSectionRiskLevels(
   m: ChartMetrics,
   section: TradingSection,
-  universe: UniverseMode = 'nifty500'
-): {
-  entryMin: number;
-  entryMax: number;
-  stopLoss: number;
-  target1: number;
-  target2: number;
-  riskReward: string;
-  holdingWindow: string;
-  expiryDays: number;
-  slLogic: string;
-  targetLogic: string;
-  expiryLogic: string;
-} {
-  const p = m.currentPrice;
-  const atr = Math.max(m.atr14, p * 0.008);
-  const isHighBeta = universe === 'nifty1000';
-
-  // Entry zone anchored to stock's own 20 EMA pullback & ATR intraday band
-  const entryMin = round2(
-    Math.min(p * 0.996, Math.max(m.ema20 * 0.992, p - atr * 0.55))
-  );
-  const entryMax = round2(p + atr * 0.25);
-  const mid = (entryMin + entryMax) / 2;
-
-  // =========================================================================
-  // 1. DATA-DRIVEN STOP LOSS: Anchor to THIS stock's real structural support + ATR noise buffer
-  // =========================================================================
-  interface SupportOption {
-    price: number;
-    label: string;
-  }
-
-  const supportCandidates: SupportOption[] = [];
-  if (section === 'mtf') {
-    if (m.low10 < entryMin) {
-      supportCandidates.push({ price: round2(m.low10 - atr * 0.3), label: `10D Swing Low ${fmtCurrency(m.low10, m.currency)}` });
-    }
-    if (m.ema20 < entryMin) {
-      supportCandidates.push({ price: round2(m.ema20 - atr * 0.45), label: `20 EMA ${fmtCurrency(m.ema20, m.currency)}` });
-    }
-    for (const pl of m.pivotLows.slice(0, 2)) {
-      supportCandidates.push({ price: round2(pl - atr * 0.25), label: `Pivot Support ${fmtCurrency(pl, m.currency)}` });
-    }
-  } else if (section === 'swing') {
-    for (const pl of m.pivotLows.slice(0, 3)) {
-      supportCandidates.push({ price: round2(pl - atr * 0.35), label: `Swing Pivot ${fmtCurrency(pl, m.currency)}` });
-    }
-    if (m.low20 < entryMin) {
-      supportCandidates.push({ price: round2(m.low20 - atr * 0.35), label: `20D Low ${fmtCurrency(m.low20, m.currency)}` });
-    }
-    if (m.ema20 < entryMin) {
-      supportCandidates.push({ price: round2(m.ema20 - atr * 0.65), label: `20 EMA ${fmtCurrency(m.ema20, m.currency)}` });
-    }
-    if (m.ema50 < entryMin) {
-      supportCandidates.push({ price: round2(m.ema50 - atr * 0.45), label: `50 EMA ${fmtCurrency(m.ema50, m.currency)}` });
-    }
-  } else if (section === 'short_term') {
-    if (m.ema50 < entryMin) {
-      supportCandidates.push({ price: round2(m.ema50 - atr * 0.75), label: `50 EMA ${fmtCurrency(m.ema50, m.currency)}` });
-    }
-    for (const pl of m.pivotLows.slice(0, 4)) {
-      supportCandidates.push({ price: round2(pl - atr * 0.45), label: `Structural Pivot ${fmtCurrency(pl, m.currency)}` });
-    }
-    if (m.low50 < entryMin) {
-      supportCandidates.push({ price: round2(m.low50 - atr * 0.4), label: `50D Demand Low ${fmtCurrency(m.low50, m.currency)}` });
-    }
-    if (m.low60 < entryMin) {
-      supportCandidates.push({ price: round2(m.low60 - atr * 0.4), label: `60D Base Low ${fmtCurrency(m.low60, m.currency)}` });
-    }
-  } else {
-    // long_term (> 1 Year): Major structural trend invalidation (200 EMA / 120D Demand Zone)
-    if (m.ema200 < entryMin) {
-      supportCandidates.push({ price: round2(m.ema200 - atr * 1.0), label: `200 EMA Major Support ${fmtCurrency(m.ema200, m.currency)}` });
-    }
-    if (m.low120 < entryMin) {
-      supportCandidates.push({ price: round2(m.low120 - atr * 0.75), label: `120D Demand Low ${fmtCurrency(m.low120, m.currency)}` });
-    }
-    for (const pl of m.pivotLows) {
-      supportCandidates.push({ price: round2(pl - atr * 0.75), label: `Major Swing Low ${fmtCurrency(pl, m.currency)}` });
-    }
-  }
-
-  // Volatility-calibrated noise floor & discipline ceiling derived directly from THIS stock's ATR%
-  const atrPctFrac = atr / mid;
-  let minRiskFrac = Math.max(0.03, atrPctFrac * 1.5);
-  let maxRiskFrac = Math.min(0.085, atrPctFrac * 3.4);
-  if (section === 'mtf') {
-    minRiskFrac = Math.max(0.022, atrPctFrac * 1.25);
-    maxRiskFrac = Math.min(isHighBeta ? 0.062 : 0.052, Math.max(minRiskFrac + 0.015, atrPctFrac * 2.4));
-  } else if (section === 'short_term') {
-    minRiskFrac = Math.max(0.045, atrPctFrac * 2.0);
-    maxRiskFrac = Math.min(isHighBeta ? 0.135 : 0.11, Math.max(minRiskFrac + 0.025, atrPctFrac * 4.6));
-  } else if (section === 'long_term') {
-    minRiskFrac = Math.max(0.1, atrPctFrac * 3.8);
-    maxRiskFrac = Math.min(isHighBeta ? 0.24 : 0.2, Math.max(minRiskFrac + 0.05, atrPctFrac * 8.5));
-  }
-
-  const slUpperBound = round2(mid * (1 - minRiskFrac)); // Tightest allowed SL (beyond daily noise)
-  const slLowerBound = round2(mid * (1 - maxRiskFrac)); // Widest disciplined SL
-
-  // Pick the closest valid real chart support sitting inside [slLowerBound, slUpperBound]
-  const validSupports = supportCandidates
-    .filter((c) => c.price <= slUpperBound && c.price >= slLowerBound)
-    .sort((a, b) => b.price - a.price);
-
-  let stopLoss: number;
-  let slLogic: string;
-  if (validSupports.length > 0) {
-    // For short_term/long_term prefer deeper clean structural support if multiple exist
-    const chosen =
-      (section === 'short_term' || section === 'long_term') && validSupports.length > 1
-        ? validSupports[1]
-        : validSupports[0];
-    stopLoss = chosen.price;
-    slLogic = `${chosen.label} − ATR buffer`;
-  } else {
-    const atrMult =
-      section === 'mtf' ? 1.5 : section === 'swing' ? 2.0 : section === 'short_term' ? 2.8 : 4.8;
-    const atrSl = round2(mid - atr * atrMult);
-    stopLoss = round2(Math.max(slLowerBound, Math.min(slUpperBound, atrSl)));
-    slLogic = `${atrMult}× Daily ATR (${m.atrPct.toFixed(1)}%/day) volatility stop`;
-  }
-
-  const risk = Math.max(mid - stopLoss, mid * 0.015);
-
-  // =========================================================================
-  // 2. DATA-DRIVEN TARGET 1 & TARGET 2: Real Overhead Resistances + Measured Base Move
-  // =========================================================================
-  interface TargetOption {
-    price: number;
-    label: string;
-  }
-
-  const base20 = Math.max(m.high20 - m.low20, atr * 3);
-  const base60 = Math.max(m.high60 - m.low60, atr * 5.5);
-  const base120 = Math.max(m.high120 - m.low120, atr * 9);
-
-  const overheadCandidates: TargetOption[] = [];
-  for (const ph of m.pivotHighs) {
-    if (ph > mid * 1.015) {
-      overheadCandidates.push({ price: ph, label: `Chart Resistance ${fmtCurrency(ph, m.currency)}` });
-    }
-  }
-  if (m.high20 > mid * 1.02) {
-    overheadCandidates.push({ price: m.high20, label: `20D High ${fmtCurrency(m.high20, m.currency)}` });
-  }
-  if (m.high60 > mid * 1.03) {
-    overheadCandidates.push({ price: m.high60, label: `60D High ${fmtCurrency(m.high60, m.currency)}` });
-  }
-  if (m.high120 > mid * 1.04) {
-    overheadCandidates.push({ price: m.high120, label: `120D High ${fmtCurrency(m.high120, m.currency)}` });
-  }
-  if (m.fiftyTwoWeekHigh > mid * 1.025) {
-    overheadCandidates.push({ price: m.fiftyTwoWeekHigh, label: `52W High ${fmtCurrency(m.fiftyTwoWeekHigh, m.currency)}` });
-  }
-
-  // Measured-move & Fibonacci extensions from THIS stock's real consolidation base
-  if (section === 'mtf') {
-    overheadCandidates.push({
-      price: round2(mid + base20 * 0.618),
-      label: `20D Base 0.618 Move`,
-    });
-    overheadCandidates.push({
-      price: round2(mid + base20 * 1.0),
-      label: `20D Range Breakout`,
-    });
-    overheadCandidates.push({
-      price: round2(mid + base20 * 1.272),
-      label: `20D Fib 1.272 Ext`,
-    });
-  } else if (section === 'swing') {
-    overheadCandidates.push({
-      price: round2(mid + base20 * 0.786),
-      label: `20D Base 0.786 Move`,
-    });
-    overheadCandidates.push({
-      price: round2(mid + base60 * 0.618),
-      label: `60D Base 0.618 Move`,
-    });
-    overheadCandidates.push({
-      price: round2(mid + base60 * 1.0),
-      label: `60D Base Measured Move`,
-    });
-  } else if (section === 'short_term') {
-    overheadCandidates.push({
-      price: round2(mid + base60 * 0.786),
-      label: `60D Base 0.786 Ext`,
-    });
-    overheadCandidates.push({
-      price: round2(mid + base60 * 1.272),
-      label: `60D Fib 1.272 Ext`,
-    });
-    overheadCandidates.push({
-      price: round2(mid + base120 * 1.0),
-      label: `120D Base Measured Move`,
-    });
-  } else {
-    // long_term (> 1 Year): 120D structural base + stock's own 1Y compounding rate
-    const annualizedPace = Math.max(0.22, Math.min(0.55, Math.max(m.ret1Y / 100, m.atrPct * 0.14)));
-    overheadCandidates.push({
-      price: round2(mid + base120 * 1.272),
-      label: `120D Fib 1.272 Structural`,
-    });
-    overheadCandidates.push({
-      price: round2(mid * (1 + annualizedPace)),
-      label: `1Y Structural Trend (+${Math.round(annualizedPace * 100)}%)`,
-    });
-    overheadCandidates.push({
-      price: round2(mid + base120 * 2.0),
-      label: `120D Double-Base Target`,
-    });
-    overheadCandidates.push({
-      price: round2(mid * (1 + annualizedPace * 1.65)),
-      label: `Multi-Year Compounding (+${Math.round(annualizedPace * 165)}%)`,
-    });
-  }
-
-  // Realistic reachability envelope for THIS stock's ATR within each section's exact time horizon
-  // (Prevents impossible "hava me" targets that a stock's volatility can never reach in time!)
-  let t1MinPrice: number;
-  let t1MaxPrice: number;
-  let t2MinPrice: number;
-  let t2MaxPrice: number;
-
-  if (section === 'mtf') {
-    // Max 14 calendar days (~10 trading sessions)
-    t1MinPrice = round2(mid + Math.max(risk * 1.2, atr * 1.9));
-    t1MaxPrice = round2(mid + Math.max(risk * 2.2, atr * 4.0));
-    t2MinPrice = round2(mid + Math.max(risk * 1.85, atr * 3.0));
-    t2MaxPrice = round2(mid + Math.max(risk * 3.0, atr * 5.6));
-  } else if (section === 'swing') {
-    // Strictly <= 1 Month (<= 30 calendar days, ~21 trading sessions)
-    t1MinPrice = round2(mid + Math.max(risk * 1.3, atr * 2.8));
-    t1MaxPrice = round2(mid + Math.max(risk * 2.4, atr * 6.0));
-    t2MinPrice = round2(mid + Math.max(risk * 2.0, atr * 4.5));
-    t2MaxPrice = round2(mid + Math.max(risk * 3.5, atr * 9.2));
-  } else if (section === 'short_term') {
-    // Strictly < 3 Months (32–88 calendar days, ~22–60 trading sessions)
-    t1MinPrice = round2(mid + Math.max(risk * 1.45, atr * 5.2));
-    t1MaxPrice = round2(mid + Math.max(risk * 2.8, atr * 13.0));
-    t2MinPrice = round2(mid + Math.max(risk * 2.2, atr * 8.5));
-    t2MaxPrice = round2(mid + Math.max(risk * 4.2, atr * 20.5));
-  } else {
-    // Strictly > 1 Year (>= 366 calendar days, ~255+ trading sessions)
-    t1MinPrice = round2(mid + Math.max(risk * 1.8, mid * 0.22));
-    t1MaxPrice = round2(mid + Math.max(risk * 3.2, mid * 0.48));
-    t2MinPrice = round2(mid + Math.max(risk * 2.8, mid * 0.4));
-    t2MaxPrice = round2(mid + Math.max(risk * 5.5, mid * 0.95));
-  }
-
-  const sortedTargets = [...overheadCandidates].sort((a, b) => a.price - b.price);
-  const t1Pick =
-    sortedTargets.find((t) => t.price >= t1MinPrice && t.price <= t1MaxPrice) || {
-      price: round2((t1MinPrice + Math.min(t1MaxPrice, t1MinPrice + atr * 2.5)) / 2),
-      label: `ATR Trend Projection`,
-    };
-
-  const t2Floor = Math.max(t2MinPrice, round2(t1Pick.price + Math.max(atr * 1.4, risk * 0.65)));
-  const t2Pick =
-    sortedTargets.find((t) => t.price >= t2Floor && t.price <= t2MaxPrice) || {
-      price: round2(Math.min(t2MaxPrice, Math.max(t2Floor, mid + risk * (section === 'long_term' ? 3.2 : 2.3)))),
-      label: `Measured Move Projection`,
-    };
-
-  const target1 = t1Pick.price;
-  const target2 = Math.max(t2Pick.price, round2(target1 + atr * 1.2));
-  // Blended R:R matching the actual exit rule (50% book at Target 1 + 50% trail to Target 2)
-  const blendedTarget = (target1 + target2) / 2;
-  const rr = risk > 0 ? ((blendedTarget - mid) / risk).toFixed(1) : '2.0';
-  const targetLogic = `T1: ${t1Pick.label} · T2: ${t2Pick.label}`;
-
-  // =========================================================================
-  // 3. DATA-DRIVEN CALL EXPIRY: Computed from THIS stock's real daily velocity & Target 2 distance
-  // Strictly respects: MTF <= 14d | Swing <= 1 Month (<=30d) | Short Term < 3 Months (<90d) | Long Term > 1 Year (>365d)
-  // =========================================================================
-  const trendEfficiency =
-    section === 'long_term'
-      ? 0.14
-      : m.macdHist > 0 && m.rsi14 >= 52 && m.rsi14 <= 72
-        ? 0.36
-        : 0.28;
-
-  const atrDailyNet = atr * trendEfficiency;
-  const weeklyDerivedDaily = (mid * (m.avgWeeklyMovePct / 100)) / 5 * 0.42;
-  const effectiveDailyMove = Math.max(atrDailyNet, weeklyDerivedDaily, mid * 0.0022);
-
-  // Trading days required to cover (target2 - mid) + 18% realistic consolidation buffer -> calendar days
-  const estTradingDays = Math.ceil(((target2 - mid) / effectiveDailyMove) * 1.18);
-  const rawCalendarDays = Math.round(estTradingDays * 1.45);
-
-  let expiryDays: number;
-  let holdingWindow: string;
-
-  if (section === 'mtf') {
-    expiryDays = Math.max(5, Math.min(14, rawCalendarDays));
-    holdingWindow = `~${expiryDays} Days (MTF ≤14d)`;
-  } else if (section === 'swing') {
-    // STRICT RULE: Swing must be within 1 month (<= 30 calendar days)
-    expiryDays = Math.max(7, Math.min(30, rawCalendarDays));
-    holdingWindow = `~${expiryDays} Days (Swing ≤1M)`;
-  } else if (section === 'short_term') {
-    // STRICT RULE: Short Term must be > 1 month and strictly < 3 months (32–88 calendar days)
-    expiryDays = Math.max(32, Math.min(88, rawCalendarDays));
-    const months = (expiryDays / 30).toFixed(1);
-    holdingWindow = `~${expiryDays} Days (${months}M · <3M)`;
-  } else {
-    // STRICT RULE: Long Term must be strictly > 1 year (370–730 calendar days, 13–24 months)
-    const annualPaceFrac = Math.max(0.18, Math.min(0.45, m.ret1Y > 12 ? m.ret1Y / 100 : m.atrPct * 0.12));
-    const targetMoveFrac = (target2 - mid) / mid;
-    const estYears = Math.max(1.05, Math.min(2.0, (targetMoveFrac / annualPaceFrac) * 1.15));
-    expiryDays = Math.max(370, Math.min(730, Math.round(estYears * 365)));
-    const months = Math.round(expiryDays / 30);
-    holdingWindow = `~${months} Months (>1 Yr)`;
-  }
-
-  const expiryLogic = `ATR ${m.atrPct.toFixed(1)}%/d · 5D Move ${m.avgWeeklyMovePct.toFixed(1)}% → ~${expiryDays}d to Target`;
-
-  return {
-    entryMin: Math.min(entryMin, entryMax),
-    entryMax: Math.max(entryMin, entryMax),
-    stopLoss,
-    target1,
-    target2,
-    riskReward: `1 : ${rr}`,
-    holdingWindow,
-    expiryDays,
-    slLogic,
-    targetLogic,
-    expiryLogic,
-  };
+  _universe: UniverseMode = 'nifty500'
+): SectionRiskSnapshot {
+  return computeProRiskLevels(m, section);
 }
 
-function evaluateCandidate(
+export function evaluateCandidate(
   stock: UniverseStock,
   m: ChartMetrics,
   benchRet1M: number,
@@ -1448,8 +1537,7 @@ function evaluateCandidate(
   section: TradingSection,
   market: SwingMarket,
   universe: UniverseMode = 'nifty500',
-  f?: LiveFundamentals | null,
-  news?: NewsSentimentSummary | null
+  f?: LiveFundamentals | null
 ): {
   score: number;
   passCount: number;
@@ -1459,106 +1547,186 @@ function evaluateCandidate(
     technical: number;
     priceAction: number;
     fundamentals: number;
-    news: number;
     safety: number;
   };
 } {
   const isNifty1000 = market === 'NSE' && universe === 'nifty1000';
-  const universeLabel = market === 'NSE' ? (isNifty1000 ? 'Nifty 1000 (High Risk)' : 'Nifty 500 (Low Risk)') : 'US Liquid';
+  const universeLabel =
+    market === 'NSE'
+      ? isNifty1000
+        ? 'Nifty 1000 (High Risk)'
+        : 'Nifty 500 (Low Risk)'
+      : 'BSE Liquid';
   const rs1M = round2(m.ret1M - benchRet1M);
   const rs3M = round2(m.ret3M - benchRet3M);
   const distFrom52High = m.fiftyTwoWeekHigh > 0 ? round2(((m.fiftyTwoWeekHigh - m.currentPrice) / m.fiftyTwoWeekHigh) * 100) : 15;
   const above20 = m.currentPrice >= m.ema20;
   const above50 = m.currentPrice >= m.ema50;
   const above200 = m.currentPrice >= m.ema200;
-  const goldenAlign = above50 && above200 && m.ema50 >= m.ema200 * 0.99;
-  const isFin = isFinancialSector(stock.sector);
+  const goldenAlign = above50 && above200 && m.ema50 >= m.ema200 * 0.99 && m.ema200SlopePct > -0.5;
+  const isFin = isFinancialSector(stock.sector, stock.name || m.companyName);
+  const isIlliquid = market === 'BSE' ? m.avgTurnoverCr < 1.5 : m.avgTurnoverCr < 5;
 
-  // Real Live Fundamental Diagnostics (never static 8.2 when live exchange fundamentals exist!)
-  const hasLiveGrowth = f && (f.revenueGrowthPct !== null || f.earningsGrowthPct !== null);
+  // Step 9: Sector-Specific Fundamental Filter (Banking ignores distorted Sales Growth; zero fabricated fallbacks!)
   const revG = f?.revenueGrowthPct ?? null;
   const earnG = f?.earningsGrowthPct ?? null;
-  const growthStatus: ParameterStatus = hasLiveGrowth
-    ? (earnG !== null && earnG >= 8) || (revG !== null && revG >= 10 && (earnG === null || earnG >= 0))
-      ? 'pass'
-      : (earnG !== null && earnG < -12) || (revG !== null && revG < -8)
-        ? 'fail'
+  const roePct = f?.roePct ?? null;
+  const pb = f?.priceToBook ?? null;
+  const dte = f?.debtToEquityRatio ?? null;
+  const pe = f?.trailingPe ?? null;
+
+  const hasLiveGrowth = isFin
+    ? Boolean(f && (earnG !== null || roePct !== null || pb !== null))
+    : Boolean(f && (revG !== null || earnG !== null));
+
+  const growthStatus: ParameterStatus = isFin
+    ? earnG !== null
+      ? earnG >= 8
+        ? 'pass'
+        : earnG < -10
+          ? 'fail'
+          : 'caution'
+      : roePct !== null
+        ? roePct >= 14 && (pb === null || pb <= 3.8)
+          ? 'pass'
+          : roePct < 8
+            ? 'fail'
+            : 'caution'
         : 'caution'
-    : 'caution';
-  const growthValueText = hasLiveGrowth
+    : hasLiveGrowth
+      ? (earnG !== null && earnG >= 8) || (revG !== null && revG >= 10 && (earnG === null || earnG >= 0))
+        ? 'pass'
+        : (earnG !== null && earnG < -12) || (revG !== null && revG < -8)
+          ? 'fail'
+          : 'caution'
+      : 'caution';
+
+  const growthValueText = isFin
     ? [
-        revG !== null ? `Rev ${revG >= 0 ? '+' : ''}${revG.toFixed(1)}%` : '',
+        earnG !== null ? `PAT ${earnG >= 0 ? '+' : ''}${earnG.toFixed(1)}%` : '',
+        roePct !== null ? `ROE ${roePct.toFixed(1)}%` : '',
+        pb !== null ? `P/B ${pb.toFixed(2)}x` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ') || DATA_NOT_AVAILABLE
+    : hasLiveGrowth
+      ? [
+          revG !== null ? `Sales ${revG >= 0 ? '+' : ''}${revG.toFixed(1)}%` : '',
+          earnG !== null ? `PAT ${earnG >= 0 ? '+' : ''}${earnG.toFixed(1)}%` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : DATA_NOT_AVAILABLE;
+
+  const growthNoteText = isFin
+    ? hasLiveGrowth
+      ? growthStatus === 'pass'
+        ? 'Banking/Finance filter: PAT Growth, ROE aur P/B healthy hai (raw Sales Growth ignored).'
+        : growthStatus === 'fail'
+          ? 'Banking earnings / ROE pressure dikh raha hai — NPA aur NIM verify karein.'
+          : 'Moderate banking growth — quarterly PAT, ROE & asset quality track karein.'
+      : `${DATA_NOT_AVAILABLE} — live bank filing verify karein (raw Sales Growth ignored).`
+    : hasLiveGrowth
+      ? growthStatus === 'pass'
+        ? 'Live quarterly sales & profit growth strong hai.'
+        : growthStatus === 'fail'
+          ? 'Live quarterly earnings slowdown / contraction dikh raha hai.'
+          : 'Moderate quarterly growth — next result track karein.'
+      : `${DATA_NOT_AVAILABLE} — latest quarterly results verify karein.`;
+
+  const hasLiveRoeOrPe = isFin
+    ? Boolean(f && (roePct !== null || pb !== null || earnG !== null))
+    : Boolean(f && (roePct !== null || dte !== null || pe !== null));
+
+  const debtBad = !isFin && dte !== null && dte > 1.5;
+  const debtGood = isFin || dte === null || dte <= 0.8;
+  const roeStatus: ParameterStatus = isFin
+    ? hasLiveRoeOrPe
+      ? (roePct !== null && roePct >= 14 && (pb === null || pb <= 4.0)) ||
+        (roePct === null && pb !== null && pb > 0 && pb <= 3.0 && (earnG === null || earnG >= 8))
+        ? 'pass'
+        : (roePct !== null && roePct < 8) || (pb !== null && pb > 5.5)
+          ? 'fail'
+          : 'caution'
+      : 'caution'
+    : hasLiveRoeOrPe
+      ? (roePct !== null && roePct >= 14 && debtGood) || (roePct === null && debtGood && pe !== null && pe > 0 && pe <= 55)
+        ? 'pass'
+        : (roePct !== null && roePct < 7) || debtBad
+          ? 'fail'
+          : 'caution'
+      : 'caution';
+
+  const roeValueText = isFin
+    ? [
+        roePct !== null ? `ROE ${roePct.toFixed(1)}%` : '',
+        pb !== null ? `P/B ${pb.toFixed(2)}x` : '',
         earnG !== null ? `PAT ${earnG >= 0 ? '+' : ''}${earnG.toFixed(1)}%` : '',
       ]
         .filter(Boolean)
-        .join(' · ')
-    : stock.growthHint;
-  const growthNoteText = hasLiveGrowth
-    ? growthStatus === 'pass'
-      ? 'Live quarterly sales & profit growth strong hai.'
-      : growthStatus === 'fail'
-        ? 'Live quarterly earnings slowdown / contraction dikh raha hai.'
-        : 'Moderate quarterly growth — next result track karein.'
-    : 'Live quarterly feed pending — latest results verify karein.';
+        .join(' · ') || DATA_NOT_AVAILABLE
+    : hasLiveRoeOrPe
+      ? [
+          roePct !== null ? `ROE ${roePct.toFixed(1)}%` : '',
+          dte !== null ? `D/E ${dte.toFixed(2)}x` : '',
+          pe !== null ? `P/E ${pe.toFixed(1)}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : DATA_NOT_AVAILABLE;
 
-  const hasLiveRoeOrPe = f && (f.roePct !== null || f.debtToEquityRatio !== null || f.trailingPe !== null);
-  const roePct = f?.roePct ?? null;
-  const dte = f?.debtToEquityRatio ?? null;
-  const pe = f?.trailingPe ?? null;
-  const debtBad = !isFin && dte !== null && dte > 1.5;
-  const debtGood = isFin || dte === null || dte <= 0.8;
-  const roeStatus: ParameterStatus = hasLiveRoeOrPe
-    ? (roePct !== null && roePct >= 14 && debtGood) || (roePct === null && debtGood && pe !== null && pe > 0 && pe <= 55)
-      ? 'pass'
-      : (roePct !== null && roePct < 7) || debtBad
-        ? 'fail'
-        : 'caution'
-    : 'caution';
-  const roeValueText = hasLiveRoeOrPe
-    ? [
-        roePct !== null ? `ROE ${roePct.toFixed(1)}%` : '',
-        !isFin && dte !== null ? `D/E ${dte.toFixed(2)}x` : '',
-        pe !== null ? `P/E ${pe.toFixed(1)}` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    : stock.roeHint;
   const roeNoteText = hasLiveRoeOrPe
     ? roeStatus === 'pass'
-      ? 'Live balance sheet quality aur capital efficiency healthy hai.'
+      ? isFin
+        ? 'Banking/Finance ROE, PAT aur Price/Book quality strong hai.'
+        : 'Live balance sheet quality aur capital efficiency healthy hai.'
       : roeStatus === 'fail'
-        ? 'Low ROE ya high debt-to-equity risk detect hua hai.'
+        ? isFin
+          ? 'Low ROE ya stretched P/B valuation detect hua hai.'
+          : 'Low ROE ya high debt-to-equity risk detect hua hai.'
         : 'Average ROE/valuation — risk sizing moderate rakhein.'
-    : 'Verify live ROE/Debt on screener before sizing up.';
+    : `${DATA_NOT_AVAILABLE} — verify live ROE & fundamentals before sizing up.`;
 
-  // Real quantitative Fundamental Score (3.5 to 9.6)
+  // Real quantitative Fundamental Score (3.5 to 9.6) — Banking prioritizes PAT, ROE & P/B (never raw Sales Growth!)
   let fundScore = 6.2;
   if (f) {
     let fs = 5.6;
     if (roePct !== null) {
-      if (roePct >= 22) fs += 1.6;
-      else if (roePct >= 15) fs += 1.1;
-      else if (roePct >= 10) fs += 0.4;
+      if (roePct >= 20) fs += 1.6;
+      else if (roePct >= 14) fs += 1.15;
+      else if (roePct >= 10) fs += 0.45;
       else if (roePct < 7) fs -= 1.2;
     }
     if (earnG !== null) {
-      if (earnG >= 20) fs += 1.1;
-      else if (earnG >= 8) fs += 0.6;
+      if (earnG >= 18) fs += 1.2;
+      else if (earnG >= 8) fs += 0.7;
       else if (earnG < -10) fs -= 1.2;
     }
-    if (revG !== null) {
-      if (revG >= 15) fs += 0.7;
-      else if (revG >= 6) fs += 0.35;
-      else if (revG < -5) fs -= 0.7;
-    }
-    if (!isFin && dte !== null) {
-      if (dte <= 0.4) fs += 0.6;
-      else if (dte <= 0.9) fs += 0.2;
-      else if (dte > 1.5) fs -= 1.1;
-    }
-    if (f.profitMarginPct !== null) {
-      if (f.profitMarginPct >= 15) fs += 0.4;
-      else if (f.profitMarginPct < 3) fs -= 0.6;
+    if (isFin) {
+      if (pb !== null && pb > 0) {
+        if (pb <= 2.6) fs += 0.9;
+        else if (pb <= 3.6) fs += 0.45;
+        else if (pb > 5.0) fs -= 0.9;
+      }
+      if (f.returnOnAssetsPct !== null && f.returnOnAssetsPct !== undefined) {
+        if (f.returnOnAssetsPct >= 1.5) fs += 0.5;
+        else if (f.returnOnAssetsPct < 0.7) fs -= 0.7;
+      }
+    } else {
+      if (revG !== null) {
+        if (revG >= 15) fs += 0.7;
+        else if (revG >= 6) fs += 0.35;
+        else if (revG < -5) fs -= 0.7;
+      }
+      if (dte !== null) {
+        if (dte <= 0.4) fs += 0.6;
+        else if (dte <= 0.9) fs += 0.2;
+        else if (dte > 1.5) fs -= 1.1;
+      }
+      if (f.profitMarginPct !== null) {
+        if (f.profitMarginPct >= 15) fs += 0.4;
+        else if (f.profitMarginPct < 3) fs -= 0.6;
+      }
     }
     fundScore = round2(Math.max(3.5, Math.min(9.6, fs)));
   }
@@ -1567,26 +1735,23 @@ function evaluateCandidate(
   const parameters: ParameterCheck[] = [];
 
   if (section === 'short_term') {
-    const minTurnover = market === 'NSE' ? (isNifty1000 ? 5 : 15) : 50;
+    const minTurnover = market === 'NSE' ? (isNifty1000 ? 5 : 15) : 3;
     const liqOk = m.avgTurnoverCr >= minTurnover;
     parameters.push({
       category: 'Safety',
       name: `${universeLabel} & Liquidity`,
-      value:
-        market === 'NSE'
-          ? `${isNifty1000 ? 'Nifty 1000' : 'Nifty 500'} · ₹${m.avgTurnoverCr.toFixed(0)} Cr/day`
-          : `Liquid US · $${m.avgTurnoverCr.toFixed(0)}M/day`,
+      value: `${market === 'NSE' ? (isNifty1000 ? 'Nifty 1000' : 'Nifty 500') : 'BSE Liquid'} · ₹${m.avgTurnoverCr.toFixed(1)} Cr/day`,
       status: liqOk ? 'pass' : 'caution',
       note: liqOk
         ? isNifty1000
           ? 'High-beta Nifty 1000 growth stock — fast move, strict SL zaroori.'
-          : 'Official Nifty 500 liquid stock — lower volatility, clean entry/exit.'
+          : 'Liquid institutional stock — clean entry/exit possible.'
         : 'Moderate turnover — limit order use karein.',
     });
 
     parameters.push({
       category: 'Fundamental',
-      name: 'Quarterly Sales & Profit',
+      name: isFin ? 'Banking PAT, ROE & P/B Quality' : 'Quarterly Sales & Profit',
       value: growthValueText,
       status: growthStatus,
       note: growthNoteText,
@@ -1658,58 +1823,58 @@ function evaluateCandidate(
       note: roeNoteText,
     });
 
-    const newsOk = news
-      ? !news.hasNegativeRedFlag && news.negativeCount <= news.positiveCount
-      : m.macdHist >= -0.5;
-    const newsStatus: ParameterStatus = news
-      ? news.hasNegativeRedFlag
-        ? 'fail'
-        : news.positiveCount > 0 && news.negativeCount === 0
-          ? 'pass'
-          : news.negativeCount > 0
-            ? 'caution'
-            : m.macdHist >= -0.5
-              ? 'pass'
-              : 'caution'
-      : newsOk
+    const stRiskStatus: ParameterStatus =
+      !m.isMultiYearWeak && m.macdHist >= -0.3 && m.atrPct <= 5.0
         ? 'pass'
-        : 'caution';
-    const newsValText = news && news.items.length > 0
-      ? `${news.sentimentLabel} (${news.positiveCount}+ / ${news.negativeCount}-) · ATR ${m.atrPct.toFixed(1)}%/d`
-      : `Clean News · MACD Hist ${m.macdHist >= 0 ? '+' : ''}${m.macdHist} · ATR ${m.atrPct.toFixed(1)}%/d`;
+        : m.isMultiYearWeak || m.atrPct > 6.5
+          ? 'fail'
+          : 'caution';
     parameters.push({
-      category: 'News',
-      name: 'Live News Sentiment & Risk:Reward',
-      value: newsValText,
-      status: newsStatus,
+      category: 'Safety',
+      name: 'MACD Momentum & Risk:Reward',
+      value: `MACD Hist ${m.macdHist >= 0 ? '+' : ''}${m.macdHist} · ATR ${m.atrPct.toFixed(1)}%/d`,
+      status: stRiskStatus,
       note:
-        news?.hasNegativeRedFlag
-          ? `Negative headline caution detect hui hai (${news.negativeCount} alert) — entry se pehle news verify karein.`
-          : news && news.positiveCount > 0
-            ? `${news.positiveCount} positive live catalyst headlines + chart support SL ke saath clean R:R.`
-            : 'No adverse news red flags · per-stock chart support SL & resistance targets.',
+        stRiskStatus === 'pass'
+          ? 'Positive momentum + controlled daily volatility ke saath clean chart support SL & R:R.'
+          : m.isMultiYearWeak
+            ? 'Multi-year weak trend — upside follow-through risk high.'
+            : 'Moderate momentum / volatility — strict SL & disciplined sizing rakhein.',
     });
   } else if (section === 'long_term') {
     // Dedicated 8-check LONG TERM (> 1 Year) Fundamental Compounder & Valuation Audit
-    const valuation = computeFundamentalFairValue(m, f ?? null, stock.sector);
+    const valuation = computeFundamentalFairValue(m, f ?? null, stock.sector, stock.name || m.companyName);
     const distAbove200Pct =
       m.ema200 > 0 ? round2(((m.currentPrice - m.ema200) / m.ema200) * 100) : 0;
 
-    // 1. Live Sales & Profit Compounding
-    const ltGrowthStatus: ParameterStatus = hasLiveGrowth
-      ? (earnG !== null && earnG >= 10) || (revG !== null && revG >= 10 && (earnG === null || earnG >= 0))
-        ? 'pass'
-        : (earnG !== null && earnG < -10) || (revG !== null && revG < -6)
-          ? 'fail'
-          : 'caution'
-      : 'caution';
+    // 1. Live Profit / Compounding (Banking ignores raw Sales Growth)
+    const ltGrowthStatus: ParameterStatus = isFin
+      ? earnG !== null
+        ? earnG >= 10
+          ? 'pass'
+          : earnG < -10
+            ? 'fail'
+            : 'caution'
+        : growthStatus
+      : hasLiveGrowth
+        ? (earnG !== null && earnG >= 10) || (revG !== null && revG >= 10 && (earnG === null || earnG >= 0))
+          ? 'pass'
+          : (earnG !== null && earnG < -10) || (revG !== null && revG < -6)
+            ? 'fail'
+            : 'caution'
+        : 'caution';
     parameters.push({
       category: 'Fundamental',
-      name: 'Sales & Profit Compounding',
+      name: isFin ? 'Banking PAT & P/B Compounding' : 'Sales & Profit Compounding',
       value: growthValueText,
       status: ltGrowthStatus,
-      note:
-        ltGrowthStatus === 'pass'
+      note: isFin
+        ? ltGrowthStatus === 'pass'
+          ? 'Banking/Finance PAT growth aur P/B healthy hai (raw Sales Growth ignored).'
+          : ltGrowthStatus === 'fail'
+            ? 'Banking earnings contraction dikh raha hai — NPA/NIM verify karein.'
+            : 'Moderate banking growth — quarterly PAT & asset quality track karein.'
+        : ltGrowthStatus === 'pass'
           ? 'Long-term wealth compounding ke liye strong sales & profit growth.'
           : ltGrowthStatus === 'fail'
             ? 'Earnings contraction dikh raha hai — long-term conviction weak.'
@@ -1719,7 +1884,7 @@ function evaluateCandidate(
     // 2. ROE Capital Efficiency (>= 15%)
     const ltRoeStatus: ParameterStatus =
       roePct !== null
-        ? roePct >= 15
+        ? roePct >= (isFin ? 14 : 15)
           ? 'pass'
           : roePct < 9
             ? 'fail'
@@ -1727,27 +1892,41 @@ function evaluateCandidate(
         : 'caution';
     parameters.push({
       category: 'Fundamental',
-      name: 'ROE Capital Efficiency (>= 15%)',
-      value: roePct !== null ? `ROE ${roePct.toFixed(1)}%` : stock.roeHint,
+      name: isFin ? 'Banking ROE & P/B Efficiency' : 'ROE Capital Efficiency (>= 15%)',
+      value:
+        roePct !== null
+          ? isFin && pb !== null
+            ? `ROE ${roePct.toFixed(1)}% · P/B ${pb.toFixed(2)}x`
+            : `ROE ${roePct.toFixed(1)}%`
+          : DATA_NOT_AVAILABLE,
       status: ltRoeStatus,
       note:
         ltRoeStatus === 'pass'
           ? 'High return on equity — durable business compounding efficiency.'
           : ltRoeStatus === 'fail'
             ? 'ROE 9% se kam hai — capital efficiency weak.'
-            : 'Average ROE — sector leader efficiency check karein.',
+            : roePct === null
+              ? `${DATA_NOT_AVAILABLE} — live ROE exchange filing me check karein.`
+              : 'Average ROE — sector leader efficiency check karein.',
     });
 
-    // 3. Balance Sheet & Profit Margin Quality
+    // 3. Balance Sheet & Profit Margin / Asset Quality
     const pm = f?.profitMarginPct ?? null;
+    const roa = f?.returnOnAssetsPct ?? null;
     const bsStatus: ParameterStatus = isFin
-      ? pm !== null
-        ? pm >= 12
+      ? roa !== null
+        ? roa >= 1.2
           ? 'pass'
-          : pm < 5
+          : roa < 0.6
             ? 'fail'
             : 'caution'
-        : 'caution'
+        : pm !== null
+          ? pm >= 12
+            ? 'pass'
+            : pm < 5
+              ? 'fail'
+              : 'caution'
+          : 'caution'
       : debtBad || (pm !== null && pm < 3)
         ? 'fail'
         : debtGood && (pm === null || pm >= 9)
@@ -1755,20 +1934,32 @@ function evaluateCandidate(
           : 'caution';
     parameters.push({
       category: 'Fundamental',
-      name: 'Debt-to-Equity & Margin Health',
-      value: [
-        !isFin && dte !== null ? `D/E ${dte.toFixed(2)}x` : isFin ? 'Financial Sector' : '',
-        pm !== null ? `Net Margin ${pm.toFixed(1)}%` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ') || 'Verify balance sheet',
+      name: isFin ? 'Asset Quality (ROA / P/B)' : 'Debt-to-Equity & Margin Health',
+      value: isFin
+        ? [
+            roa !== null ? `ROA ${roa.toFixed(2)}%` : '',
+            pb !== null ? `P/B ${pb.toFixed(2)}x` : '',
+            pm !== null ? `Net Margin ${pm.toFixed(1)}%` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ') || DATA_NOT_AVAILABLE
+        : [
+            dte !== null ? `D/E ${dte.toFixed(2)}x` : '',
+            pm !== null ? `Net Margin ${pm.toFixed(1)}%` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ') || DATA_NOT_AVAILABLE,
       status: bsStatus,
       note:
         bsStatus === 'pass'
-          ? 'Clean balance sheet aur strong operating margin moat.'
+          ? isFin
+            ? 'Healthy banking asset quality / return profile.'
+            : 'Clean balance sheet aur strong operating margin moat.'
           : bsStatus === 'fail'
-            ? 'High debt ya patla profit margin — long-term risk high.'
-            : 'Moderate debt/margin profile — cash flow check karein.',
+            ? isFin
+              ? 'Weak ROA / margin profile — NPA & CAR verify karein.'
+              : 'High debt ya patla profit margin — long-term risk high.'
+            : 'Moderate profile — quarterly filing aur cash flow / NPA verify karein.',
     });
 
     // 4. Valuation Comfort (P/E vs Fair Value Upside)
@@ -1816,52 +2007,52 @@ function evaluateCandidate(
             : '200 DMA ke aaspaas base confirmation ka wait karein.',
     });
 
-    // 6. 1-Year Structural Compounding Trend
+    // 6. Multi-Year Structural Compounding Trend (1Y & 3Y / Since Listing)
     const ret1YStatus: ParameterStatus =
-      m.ret1Y >= 12 && above200 ? 'pass' : m.ret1Y < -15 ? 'fail' : 'caution';
+      !m.isMultiYearWeak && m.ret1Y >= 12 && m.ret3Y >= 15 && above200
+        ? 'pass'
+        : m.isMultiYearWeak || m.ret1Y < -15
+          ? 'fail'
+          : 'caution';
     parameters.push({
       category: 'Technical',
-      name: '1-Year Structural Trend',
-      value: `1Y ${m.ret1Y >= 0 ? '+' : ''}${m.ret1Y}% · 3M ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}%`,
+      name: `Multi-Year Trend (1Y & ${m.ret3YLabel})`,
+      value: `1Y ${m.ret1Y >= 0 ? '+' : ''}${m.ret1Y}% · ${m.ret3YLabel} ${m.ret3Y >= 0 ? '+' : ''}${m.ret3Y}%`,
       status: ret1YStatus,
       note:
         ret1YStatus === 'pass'
-          ? 'Steady multi-quarter structural uptrend confirm hai.'
+          ? 'Steady multi-year structural uptrend aur wealth compounding confirm hai.'
           : ret1YStatus === 'fail'
-            ? '1-year downtrend me hai — falling knife avoid karein.'
-            : 'Consolidating base — earnings trigger par breakout aa sakta hai.',
+            ? `Multi-year trend weak hai (${m.ret3YLabel} ${m.ret3Y}%, peak se ${m.drawdownFromHighPct}%) — chronic laggard avoid karein.`
+            : 'Consolidating base — clear multi-quarter breakout ka wait karein.',
     });
 
-    // 7. Governance & Live News Safety
-    const ltNewsStatus: ParameterStatus = news
-      ? news.hasNegativeRedFlag
-        ? 'fail'
-        : news.negativeCount === 0
-          ? 'pass'
-          : 'caution'
-      : 'pass';
+    // 7. Peak Drawdown & Structural Stability Shield
+    const ltDrawdownStatus: ParameterStatus =
+      m.drawdownFromHighPct >= -20 && m.ema200SlopePct > 0
+        ? 'pass'
+        : m.drawdownFromHighPct <= -35 || m.isMultiYearWeak
+          ? 'fail'
+          : 'caution';
     parameters.push({
-      category: 'News',
-      name: 'Governance & Live News Safety',
-      value:
-        news && news.items.length > 0
-          ? `${news.sentimentLabel} (${news.positiveCount}+ / ${news.negativeCount}-)`
-          : 'Clean News · No Red Flags',
-      status: ltNewsStatus,
-      note: news?.hasNegativeRedFlag
-        ? 'Adverse governance/news headline detect hui hai — long-term entry se pehle check karein.'
-        : 'Clean news flow — koi governance red flag nahi.',
+      category: 'Safety',
+      name: 'Peak Drawdown & Structural Shield',
+      value: `${m.drawdownFromHighPct}% vs Peak (${fmtCurrency(m.multiYearHigh, m.currency)})`,
+      status: ltDrawdownStatus,
+      note:
+        ltDrawdownStatus === 'pass'
+          ? 'Stock apne multi-year high ke kareeb resilient compounder structure me hai.'
+          : ltDrawdownStatus === 'fail'
+            ? 'Peak se heavy drawdown — chronic value-trap risk, turnaround confirmation wait karein.'
+            : 'Moderate pullback from peak — staggered accumulation discipline rakhein.',
     });
 
     // 8. Institutional Liquidity & Long-Term Safety
-    const ltLiqOk = m.avgTurnoverCr >= (isNifty1000 ? 8 : 20);
+    const ltLiqOk = m.avgTurnoverCr >= (market === 'BSE' ? 2 : isNifty1000 ? 8 : 20);
     parameters.push({
       category: 'Safety',
       name: `${universeLabel} & Thesis Safety`,
-      value:
-        market === 'NSE'
-          ? `${isNifty1000 ? 'Nifty 1000' : 'Nifty 500'} · ₹${m.avgTurnoverCr.toFixed(0)} Cr/day`
-          : `$${m.avgTurnoverCr.toFixed(0)}M/day`,
+      value: `${market === 'NSE' ? (isNifty1000 ? 'Nifty 1000' : 'Nifty 500') : 'BSE Liquid'} · ₹${m.avgTurnoverCr.toFixed(1)} Cr/day`,
       status: ltLiqOk && !debtBad ? 'pass' : debtBad ? 'fail' : 'caution',
       note: ltLiqOk
         ? 'Strong institutional liquidity aur clear 200 DMA thesis-invalidation level.'
@@ -1877,11 +2068,21 @@ function evaluateCandidate(
       m.high20 > 0 ? round2(((m.high20 - m.currentPrice) / m.high20) * 100) : 10;
 
     // 1. Group-1 MTF Liquidity & Dynamic Margin Tier
+    const mtfTurnoverText =
+      m.currency === '₹'
+        ? `₹${m.avgTurnoverCr.toFixed(0)} Cr/d`
+        : `$${m.avgTurnoverCr.toFixed(0)}M/d`;
+    const mtfPassMinTurnover = market === 'NSE' ? 35 : 70;
     parameters.push({
       category: 'Safety',
       name: 'Group-1 MTF Liquidity & Margin Tier',
-      value: `${mtfInfo.label} · ₹${m.avgTurnoverCr.toFixed(0)} Cr/d`,
-      status: mtfInfo.eligible && m.avgTurnoverCr >= 35 ? 'pass' : mtfInfo.eligible ? 'caution' : 'fail',
+      value: `${mtfInfo.label} · ${mtfTurnoverText}`,
+      status:
+        mtfInfo.eligible && m.avgTurnoverCr >= mtfPassMinTurnover
+          ? 'pass'
+          : mtfInfo.eligible
+            ? 'caution'
+            : 'fail',
       note: mtfInfo.eligible
         ? `ATR ${m.atrPct.toFixed(1)}%/d ke hisab se ${mtfInfo.leverageNum}x safe MTF margin tier.`
         : 'MTF eligibility ya liquidity criteria pass nahi — Cash Only.',
@@ -1952,24 +2153,24 @@ function evaluateCandidate(
       note: mtfMacdStatus === 'pass' ? 'Positive bullish MACD momentum active.' : 'MACD impulse abhi weak/flat hai.',
     });
 
-    // 7. Zero Event / Negative News Gap Trap
-    const mtfNewsStatus: ParameterStatus = news
-      ? news.hasNegativeRedFlag || news.negativeCount > 0
-        ? 'fail'
-        : 'pass'
-      : 'pass';
+    // 7. Volatility & Gap-Risk Safety (ATR Discipline for Leverage)
+    const mtfVolRiskStatus: ParameterStatus =
+      m.atrPct >= 1.2 && m.atrPct <= 4.2 && !m.isMultiYearWeak
+        ? 'pass'
+        : m.atrPct > 5.5 || m.isMultiYearWeak
+          ? 'fail'
+          : 'caution';
     parameters.push({
-      category: 'News',
-      name: 'Zero Negative News / Gap Trap',
-      value:
-        news && news.items.length > 0
-          ? `${news.sentimentLabel} (${news.positiveCount}+ / ${news.negativeCount}-)`
-          : 'Clean News · Low Gap Risk',
-      status: mtfNewsStatus,
+      category: 'Safety',
+      name: 'Volatility & Leverage Gap Safety',
+      value: `ATR ${m.atrPct.toFixed(1)}%/d · 1D ${m.dayChangePct >= 0 ? '+' : ''}${m.dayChangePct}%`,
+      status: mtfVolRiskStatus,
       note:
-        mtfNewsStatus === 'fail'
-          ? 'Negative news detect hui hai — leveraged MTF me gap-down risk high!'
-          : 'No negative headlines — clean 5–14 day holding window.',
+        mtfVolRiskStatus === 'pass'
+          ? 'Controlled daily ATR — leveraged MTF trade me sudden margin-call risk kam.'
+          : mtfVolRiskStatus === 'fail'
+            ? 'High daily volatility ya weak multi-year trend — leveraged MTF avoid karein.'
+            : 'Moderate volatility — lower leverage aur tight SL follow karein.',
     });
 
     // 8. Upside vs 14-Day MTF Interest Cost Coverage
@@ -2078,7 +2279,7 @@ function evaluateCandidate(
           : 'High daily swings — position size chhota rakhein.',
     });
 
-    // 7. Fundamental Trap Filter
+    // 7. Sector-Specific Quality Trap Filter (Banking: PAT, ROE, P/B; Non-Banking: ROE, PAT, Sales, Debt)
     const swingFundStatus: ParameterStatus =
       roeStatus === 'fail' || growthStatus === 'fail'
         ? 'fail'
@@ -2087,36 +2288,43 @@ function evaluateCandidate(
           : 'caution';
     parameters.push({
       category: 'Fundamental',
-      name: 'Quality Trap Filter (ROE · PAT)',
-      value: `${roeValueText}${hasLiveGrowth ? ` · ${growthValueText}` : ''}`,
+      name: isFin
+        ? 'Quality Trap Filter (Banking: PAT · ROE · P/B)'
+        : 'Quality Trap Filter (ROE · PAT · Sales)',
+      value: isFin
+        ? growthValueText
+        : [roeValueText, growthValueText]
+            .filter((v) => v && v !== DATA_NOT_AVAILABLE)
+            .join(' · ') || DATA_NOT_AVAILABLE,
       status: swingFundStatus,
       note:
         swingFundStatus === 'fail'
           ? 'Weak fundamentals / earnings contraction — trap risk high.'
-          : 'Profitable company — low fundamental trap risk.',
+          : isFin
+            ? 'Banking/Finance filter passed via PAT Growth, ROE & P/B (raw Sales Growth ignored).'
+            : 'Profitable company — low fundamental trap risk.',
     });
 
-    // 8. Live News Sentiment & Swing Liquidity
-    const swingNewsStatus: ParameterStatus = news
-      ? news.hasNegativeRedFlag
-        ? 'fail'
-        : news.negativeCount === 0 && m.avgTurnoverCr >= (isNifty1000 ? 5 : 15)
-          ? 'pass'
-          : 'caution'
-      : m.avgTurnoverCr >= (isNifty1000 ? 5 : 15)
+    // 8. Swing Liquidity & Multi-Year Trend Safety
+    const swingSafetyStatus: ParameterStatus =
+      !m.isMultiYearWeak && m.avgTurnoverCr >= (isNifty1000 ? 5 : 15)
         ? 'pass'
-        : 'caution';
+        : m.isMultiYearWeak || isIlliquid
+          ? 'fail'
+          : 'caution';
     parameters.push({
-      category: 'News',
-      name: 'Live News & Liquidity Check',
-      value:
-        news && news.items.length > 0
-          ? `${news.sentimentLabel} (${news.positiveCount}+ / ${news.negativeCount}-) · ₹${m.avgTurnoverCr.toFixed(0)} Cr/d`
-          : `Clean News · ₹${m.avgTurnoverCr.toFixed(0)} Cr/d`,
-      status: swingNewsStatus,
-      note: news?.hasNegativeRedFlag
-        ? 'Adverse news alert — swing entry se pehle news check karein.'
-        : 'Clean news flow aur smooth entry/exit liquidity.',
+      category: 'Safety',
+      name: 'Liquidity & Multi-Year Safety',
+      value: `${m.currency === '₹' ? `₹${m.avgTurnoverCr.toFixed(0)} Cr/d` : `$${m.avgTurnoverCr.toFixed(0)}M/d`} · ${m.ret3YLabel} ${m.ret3Y >= 0 ? '+' : ''}${m.ret3Y}%`,
+      status: swingSafetyStatus,
+      note:
+        swingSafetyStatus === 'pass'
+          ? 'Strong daily liquidity aur clean multi-year trend — smooth entry/exit possible.'
+          : m.isMultiYearWeak
+            ? m.ret3Y <= -10
+              ? 'Multi-year weak stock — bounce par trap hone ka risk.'
+              : 'Deep correction / active downtrend — reversal confirmation tak wait karein.'
+            : 'Moderate daily turnover — limit orders use karein.',
     });
   }
 
@@ -2127,8 +2335,8 @@ function evaluateCandidate(
   let rawScore = passCount * 1.2 - failCount * 1.5;
 
   if (section === 'long_term') {
-    // LONG TERM (> 1Y): Fundamentally driven — ROE, PAT/Sales growth, Valuation/Fair Value upside, 200 DMA accumulation, 1Y compounding
-    const val = computeFundamentalFairValue(m, f ?? null, stock.sector);
+    // LONG TERM (> 1Y): Fundamentally driven — ROE, PAT/Sales growth, Valuation/Fair Value upside, 200 DMA accumulation, 1Y & 3Y compounding
+    const val = computeFundamentalFairValue(m, f ?? null, stock.sector, stock.name || m.companyName);
     const distAbove200 = m.ema200 > 0 ? ((m.currentPrice - m.ema200) / m.ema200) * 100 : 0;
     if (f) {
       rawScore += (fundScore - 6.2) * 1.15;
@@ -2138,10 +2346,11 @@ function evaluateCandidate(
       if (pe !== null && pe > 0 && pe <= 35) rawScore += 0.9;
       else if (pe !== null && pe > 65) rawScore -= 1.4;
     }
-    if (above200 && distAbove200 >= 0 && distAbove200 <= 22) rawScore += 1.1;
+    if (above200 && distAbove200 >= 0 && distAbove200 <= 22 && m.ema200SlopePct > 0) rawScore += 1.1;
     if (distAbove200 > 32) rawScore -= 1.1; // Avoid chasing stretched parabolic spikes for 1Y+ entry
     if (m.ret1Y >= 12 && m.ret1Y <= 90) rawScore += 0.9;
     if (m.ret1Y < -10) rawScore -= 1.0;
+    if (m.ret3Y >= 25) rawScore += 0.8;
     if (debtBad) rawScore -= 1.6;
   } else if (section === 'swing') {
     // SWING (<= 1M): Fast 20 EMA trend, 1W momentum, volume surge, healthy 1.5-4.5% daily ATR speed, non-overbought RSI
@@ -2170,7 +2379,6 @@ function evaluateCandidate(
     if (m.macdHist > 0) rawScore += 0.7;
     if (m.rsi14 >= 54 && m.rsi14 <= 69) rawScore += 0.8;
     if (m.rsi14 > 74) rawScore -= 2.4;
-    if (news && (news.hasNegativeRedFlag || news.negativeCount > 0)) rawScore -= 2.4;
     if (f) rawScore += (fundScore - 6.5) * 0.2;
   } else {
     // SHORT TERM (< 3M): 50 & 200 EMA golden alignment, 3M RS vs Nifty 50, quarterly Sales & PAT growth, weekly base near 52W high
@@ -2184,45 +2392,73 @@ function evaluateCandidate(
     if (f) rawScore += (fundScore - 6.5) * 0.5;
   }
 
-  // Common live news catalyst reward / red-flag penalty
-  if (news) {
-    if (news.hasNegativeRedFlag) rawScore -= 1.8;
-    else if (news.positiveCount >= 2 && news.negativeCount === 0) rawScore += 0.65;
-    else if (news.positiveCount >= 1 && news.negativeCount === 0) rawScore += 0.35;
-    else if (news.negativeCount > news.positiveCount) rawScore -= 0.7;
-  }
+  // Structural multi-year weakness & illiquidity penalties (prevents recommending 2-3Y falling laggards or dead-volume microcaps)
+  if (m.isMultiYearWeak) rawScore -= 3.2;
+  if (isIlliquid) rawScore -= 2.6;
+  if (m.volumeRatio < 0.6) rawScore -= 1.0;
 
-  const techScore = round2(Math.max(4, Math.min(9.6, 5.5 + (above50 ? 1.5 : 0) + (above200 ? 1 : 0) + (m.macdHist > 0 ? 0.8 : 0) + (m.rsi14 >= 50 && m.rsi14 <= 70 ? 0.8 : -0.5))));
-  const paScore = round2(Math.max(4, Math.min(9.5, 5.8 + (distFrom52High <= 12 ? 2 : distFrom52High <= 20 ? 1 : 0) + (above20 ? 1.2 : 0))));
-  const rsNewsAdj = rs1M > 3 ? 0.3 : rs1M < -4 ? -0.3 : 0;
-  const newsScore = news
-    ? round2(Math.max(3.5, Math.min(9.4, news.sentimentScore + rsNewsAdj)))
-    : round2(Math.max(5.0, Math.min(8.4, 6.8 + (rs1M > 2 ? 0.8 : rs1M < -3 ? -0.6 : 0))));
-  const safetyScore = round2(
+  const techScore = round2(
     Math.max(
-      3.5,
+      2.5,
+      Math.min(
+        9.6,
+        5.2 +
+          (above50 ? 1.3 : -0.6) +
+          (above200 ? 0.9 : -0.6) +
+          (m.ema200SlopePct > 1 ? 0.6 : m.ema200SlopePct <= 0 ? -0.9 : 0) +
+          (m.macdHist > 0 ? 0.7 : -0.3) +
+          (m.rsi14 >= 50 && m.rsi14 <= 70 ? 0.6 : -0.5) +
+          (m.volumeRatio >= 1.1 ? 0.5 : m.volumeRatio < 0.65 ? -1.1 : 0) +
+          (m.ret3M < 0 ? -0.6 : 0) -
+          (m.isMultiYearWeak ? 2.2 : 0)
+      )
+    )
+  );
+  const paScore = round2(
+    Math.max(
+      2.5,
       Math.min(
         9.5,
-        6.8 +
-          (m.avgTurnoverCr >= 25 ? 1.5 : 0.5) -
+        5.5 +
+          (distFrom52High <= 12 ? 1.8 : distFrom52High <= 20 ? 0.8 : -0.5) +
+          (above20 ? 1.0 : -0.4) +
+          (m.volumeRatio < 0.65 ? -0.8 : 0) -
+          (m.drawdownFromHighPct <= -35 ? 1.8 : m.drawdownFromHighPct <= -22 ? 0.8 : 0) -
+          (m.isMultiYearWeak ? 1.0 : 0)
+      )
+    )
+  );
+  const safetyScore = round2(
+    Math.max(
+      2.5,
+      Math.min(
+        9.5,
+        6.6 +
+          (m.avgTurnoverCr >= 25 ? 1.5 : m.avgTurnoverCr >= 10 ? 0.6 : isIlliquid ? -2.2 : -0.4) -
           (m.rsi14 > 75 ? 2.5 : 0) -
           (debtBad ? 1.2 : 0) -
-          (news?.hasNegativeRedFlag ? 1.0 : 0)
+          (m.isMultiYearWeak ? 1.3 : 0)
       )
     )
   );
 
-  // Weighted HD Rating aligned to this section's strategy DNA
+  // Pure 4-Angle Weighted HD Rating aligned to this section's strategy DNA (1-day news lives strictly in News Desk!)
   const weightedRating =
     section === 'long_term'
-      ? fundScore * 0.42 + safetyScore * 0.2 + paScore * 0.16 + techScore * 0.12 + newsScore * 0.1
+      ? fundScore * 0.46 + safetyScore * 0.22 + paScore * 0.18 + techScore * 0.14
       : section === 'swing'
-        ? techScore * 0.3 + paScore * 0.3 + newsScore * 0.15 + fundScore * 0.13 + safetyScore * 0.12
+        ? techScore * 0.35 + paScore * 0.33 + fundScore * 0.16 + safetyScore * 0.16
         : section === 'mtf'
-          ? safetyScore * 0.28 + techScore * 0.28 + paScore * 0.24 + newsScore * 0.12 + fundScore * 0.08
-          : techScore * 0.24 + paScore * 0.22 + fundScore * 0.24 + newsScore * 0.15 + safetyScore * 0.15;
+          ? safetyScore * 0.32 + techScore * 0.32 + paScore * 0.26 + fundScore * 0.1
+          : techScore * 0.28 + paScore * 0.25 + fundScore * 0.27 + safetyScore * 0.2;
 
-  const hdRating = round2(Math.max(4.0, Math.min(9.5, weightedRating)));
+  let hdRating = round2(Math.max(2.5, Math.min(9.5, weightedRating)));
+  if (m.isMultiYearWeak) {
+    hdRating = round2(Math.min(hdRating, 5.1));
+  }
+  if (isIlliquid) {
+    hdRating = round2(Math.min(hdRating, 5.3));
+  }
 
   return {
     score: rawScore,
@@ -2233,7 +2469,6 @@ function evaluateCandidate(
       technical: techScore,
       priceAction: paScore,
       fundamentals: fundScore,
-      news: newsScore,
       safety: safetyScore,
     },
   };
@@ -2260,7 +2495,7 @@ export async function scanUniverseLive(params: {
       ? isNifty1000
         ? [...NIFTY_1000_HIGH_BETA_UNIVERSE, ...NIFTY_500_UNIVERSE]
         : NIFTY_500_UNIVERSE
-      : US_LIQUID_UNIVERSE;
+      : BSE_LIQUID_UNIVERSE;
 
   // Allow user watchlist symbols to be prioritized first if provided
   const extraSymbols = (watchlist || '')
@@ -2296,7 +2531,7 @@ export async function scanUniverseLive(params: {
   // Scan the FULL expanded candidate pool (all 64 Nifty 500 or all 112 Nifty 1000 stocks) via 16-way concurrency + 10m cache
   const maxPool = isNifty1000 ? candidates.length : Math.max(64, candidates.length);
   const batch = candidates.slice(0, maxPool);
-  const benchSymbol = market === 'NSE' ? '^NSEI' : '^GSPC';
+  const benchSymbol = market === 'NSE' ? '^NSEI' : '^BSESN';
 
   const [benchMetrics, stockMetricsList] = await Promise.all([
     fetchChartMetrics(benchSymbol, market),
@@ -2305,7 +2540,7 @@ export async function scanUniverseLive(params: {
 
   const benchRet1M = benchMetrics?.ret1M ?? 0;
   const benchRet3M = benchMetrics?.ret3M ?? 0;
-  const benchName = market === 'NSE' ? 'Nifty 50' : 'S&P 500';
+  const benchName = market === 'NSE' ? 'Nifty 50' : 'BSE Sensex';
   const marketRegime: 'Bullish' | 'Sideways' | 'Caution' = benchMetrics
     ? benchMetrics.currentPrice < benchMetrics.ema50 || benchRet1M <= -3.5
       ? 'Caution'
@@ -2351,17 +2586,15 @@ export async function scanUniverseLive(params: {
       b.evalResult.hdRating - a.evalResult.hdRating
   );
 
-  // For Long Term, pull top 16 finalists into live fundamental & valuation screening so quiet quality compounders are evaluated fairly
+  // For Long Term, pull top 16 finalists into live fundamental & valuation screening (zero news clutter here — news lives exclusively in 1-Day News Desk!)
   const finalistLimit = section === 'long_term' ? 16 : 10;
   const finalists = scored.slice(0, Math.min(finalistLimit, scored.length));
-  const [finalistFunds, finalistNews] = await Promise.all([
-    mapWithConcurrency(finalists, 8, (item) => fetchLiveFundamentals(item.stock.symbol, market)),
-    mapWithConcurrency(finalists, 8, (item) => fetchGoogleNews(item.stock.symbol, item.stock.name, market)),
-  ]);
+  const finalistFunds = await mapWithConcurrency(finalists, 8, (item) =>
+    fetchLiveFundamentals(item.stock.symbol, market)
+  );
 
   const rescored = finalists.map((item, idx) => {
     const fund = finalistFunds[idx];
-    const newsInfo = finalistNews[idx];
     const evalResult = evaluateCandidate(
       item.stock,
       item.metrics,
@@ -2370,10 +2603,9 @@ export async function scanUniverseLive(params: {
       section,
       market,
       universe,
-      fund,
-      newsInfo
+      fund
     );
-    return { ...item, fundamentals: fund, newsInfo, evalResult };
+    return { ...item, fundamentals: fund, evalResult };
   });
 
   // Final sort strictly by real live parameter pass count (tech + live fundamentals + live news), composite score, and HD rating
@@ -2403,11 +2635,11 @@ export async function scanUniverseLive(params: {
     .toUpperCase();
 
   const universeDisplay =
-    market === 'NSE' ? (isNifty1000 ? 'Nifty 1000 (High Risk)' : 'Nifty 500 (Low Risk)') : 'US Liquid';
+    market === 'NSE' ? (isNifty1000 ? 'Nifty 1000 (High Risk)' : 'Nifty 500 (Low Risk)') : 'BSE Liquid';
 
   const allSources: GroundingSource[] = [];
   const setups: TradeSetup[] = picked.map((item, idx) => {
-    const { stock, metrics: m, evalResult, fundamentals: fund, newsInfo } = item;
+    const { stock, metrics: m, evalResult, fundamentals: fund } = item;
     const risk = buildSectionRiskLevels(m, section, universe);
     const mtfInfo = computeDynamicMtfLeverage(m, stock.mtf, fund);
     const callExpiryDate = new Date(now.getTime() + risk.expiryDays * 24 * 60 * 60 * 1000)
@@ -2420,41 +2652,41 @@ export async function scanUniverseLive(params: {
 
     const paramsCopy = [...evalResult.parameters];
 
-    const latestHeadline = newsInfo.items[0]?.title || 'No negative news red flags detected.';
     const setupSources: GroundingSource[] = [
       {
         index: 1,
-        title: `${stock.symbol} Live NSE/Market Chart`,
+        title: `${stock.symbol} Live ${m.exchange} Chart`,
         uri: m.chartUrl,
         domain: 'finance.yahoo.com',
       },
-      ...newsInfo.sources.slice(0, 2).map((s, sIdx) => ({ ...s, index: sIdx + 2 })),
     ];
     allSources.push(...setupSources);
 
     const isEn = language === 'en';
-    const entryRule = isEn
-      ? `Accumulate in ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} zone while holding above 20 EMA (${fmtCurrency(m.ema20, m.currency)}) with steady volume.`
-      : `${fmtCurrency(risk.entryMin, m.currency)} se ${fmtCurrency(risk.entryMax, m.currency)} ke beech entry lein jab price 20 EMA (${fmtCurrency(m.ema20, m.currency)}) ke upar hold kare aur volume stable rahe.`;
+    const entryRule = !risk.levelsValid
+      ? `Invalid risk/reward levels — NO BUY signal.`
+      : risk.buySignalAllowed
+        ? isEn
+          ? `${risk.actionLabel}: Enter in ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} zone (RSI ${m.rsi14}, within 3% of 20 EMA ${fmtCurrency(m.ema20, m.currency)}).`
+          : `${risk.actionLabel}: ${fmtCurrency(risk.entryMin, m.currency)} se ${fmtCurrency(risk.entryMax, m.currency)} zone me entry lein (RSI ${m.rsi14}, 20 EMA ${fmtCurrency(m.ema20, m.currency)} ke 3% ke andar).`
+        : isEn
+          ? `${risk.actionLabel}: Do NOT chase CMP. Wait for pullback near 20 EMA entry zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)}.`
+          : `${risk.actionLabel}: CMP par chase mat karein. 20 EMA pullback zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} ka wait karein.`;
 
-    const exitRule = isEn
-      ? `Strict Stoploss at ${fmtCurrency(risk.stopLoss, m.currency)} on daily close. Book 50% at Target 1 (${fmtCurrency(risk.target1, m.currency)}) and trail SL to cost for Target 2 (${fmtCurrency(risk.target2, m.currency)}).`
-      : `Strict Stoploss ${fmtCurrency(risk.stopLoss, m.currency)} (daily closing basis). Target 1 (${fmtCurrency(risk.target1, m.currency)}) par 50% profit book karein aur SL cost par trail karke Target 2 (${fmtCurrency(risk.target2, m.currency)}) tak hold karein.`;
+    const exitRule = `Strict Stoploss ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). ${KAB_EXIT_RULE_EXACT} Target 1: ${fmtCurrency(risk.target1, m.currency)} · Trailed SL: ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)} · Target 2: ${fmtCurrency(risk.target2, m.currency)}.`;
 
     const rationale = isEn
       ? `${stock.name} (${universeDisplay}) passed ${evalResult.passCount}/8 parameters: trading above 50 EMA (${fmtCurrency(m.ema50, m.currency)}) & 200 EMA (${fmtCurrency(m.ema200, m.currency)}) with RSI ${m.rsi14} and 3M return ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}%.`
-      : `${stock.name} (${universeDisplay}) ne ${evalResult.passCount}/8 parameters pass kiye hain — 50 EMA (${fmtCurrency(m.ema50, m.currency)}) aur 200 EMA (${fmtCurrency(m.ema200, m.currency)}) structure strong hai, RSI ${m.rsi14} healthy zone me hai aur 3M return ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}% hai.`;
+      : `${stock.name} (${universeDisplay}) ne ${evalResult.passCount}/8 parameters pass kiye hain — 50 EMA (${fmtCurrency(m.ema50, m.currency)}) aur 200 EMA (${fmtCurrency(m.ema200, m.currency)}) structure strong hai, RSI ${m.rsi14} hai aur 3M return ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}% hai.`;
 
     const trapWarning =
-      m.rsi14 > 70
+      m.rsi14 > 68
         ? isEn
-          ? `RSI is elevated (${m.rsi14}) — avoid chasing sharp gap-ups; enter only on dips near ${fmtCurrency(risk.entryMin, m.currency)}.`
-          : `RSI thoda high (${m.rsi14}) hai — tez gap-up me chase mat karein, dip par ${fmtCurrency(risk.entryMin, m.currency)} ke paas hi entry lein.`
-        : newsInfo.hasNegativeRedFlag
-          ? `Latest news headline check zaroori hai: "${latestHeadline}".`
-          : isEn
-            ? `Respect Stoploss ${fmtCurrency(risk.stopLoss, m.currency)} strictly if daily close breaks below support.`
-            : `Agar daily close ${fmtCurrency(risk.stopLoss, m.currency)} ke neeche jaye to turant exit karein taaki capital safe rahe.`;
+          ? `RSI is overbought (${m.rsi14} > 68) — Wait for Pullback near 20 EMA (${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)}).`
+          : `RSI overbought (${m.rsi14} > 68) hai — CMP chase mat karein, 20 EMA (${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)}) pullback ka wait karein.`
+        : isEn
+          ? `Respect Strict Stoploss ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}).`
+          : `Strict Stoploss ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}) follow karein taaki capital safe rahe.`;
 
     return {
       id: `${section}_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
@@ -2508,7 +2740,7 @@ export async function scanUniverseLive(params: {
       strengths: [
         fund && fund.roePct !== null
           ? `${evalResult.passCount}/8 Live Checks Passed · ROE ${fund.roePct.toFixed(1)}%${fund.earningsGrowthPct !== null ? `, PAT ${fund.earningsGrowthPct >= 0 ? '+' : ''}${fund.earningsGrowthPct.toFixed(1)}%` : ''}`
-          : `${evalResult.passCount}/8 Live Checks Passed (${stock.roeHint})`,
+          : `${evalResult.passCount}/8 Live Checks Passed (Fundamentals: ${DATA_NOT_AVAILABLE})`,
         `3M Return ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}% vs Benchmark ${benchRet3M >= 0 ? '+' : ''}${benchRet3M}%`,
       ],
       weaknesses: [
@@ -2520,7 +2752,7 @@ export async function scanUniverseLive(params: {
         `Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic})`,
       ],
       trapWarning,
-      newsSummary: latestHeadline,
+      newsSummary: '',
       mtfLeverage: section === 'mtf' ? mtfInfo.label : '',
       status: 'watching',
       sources: setupSources,
@@ -2604,12 +2836,9 @@ export async function recheckSetupsLive(
 
   const results = await Promise.all(
     setups.map(async (s) => {
-      const market: SwingMarket = s.currency === '$' || s.exchange === 'US' ? 'US' : 'NSE';
-      // Always bypass chart cache on Exit Check so user gets freshest live price
-      const [m, news] = await Promise.all([
-        fetchChartMetrics(s.symbol, market, true),
-        fetchGoogleNews(s.symbol, s.symbol, market),
-      ]);
+      const market: SwingMarket = s.exchange === 'BSE' ? 'BSE' : 'NSE';
+      // Always bypass chart cache on Exit Check so user gets freshest live price (no news noise here)
+      const m = await fetchChartMetrics(s.symbol, market, true);
 
       if (!m) {
         return {
@@ -2646,11 +2875,7 @@ export async function recheckSetupsLive(
             : ` ⏱ Call expiry me sirf ${daysLeft}d bache hain.`
           : '';
 
-      const redFlagSuffix = news.hasNegativeRedFlag
-        ? isEn
-          ? ' ⚠️ Negative news headline detected — verify news and keep SL strict.'
-          : ' ⚠️ Negative news alert detect hua hai — news check karke tight SL rakhein.'
-        : '';
+      const redFlagSuffix = '';
 
       let actionSignal: LiveExitSignal = 'HOLD';
       let suggestedTrailingSl: number | undefined;
@@ -2684,10 +2909,10 @@ export async function recheckSetupsLive(
             : `Short Target 2 (${fmtCurrency(s.target2, m.currency)}) achieve ho gaya (${fmtCurrency(p, m.currency)}, +${gainPct}%)! Major profit book karein ya SL ${fmtCurrency(suggestedTrailingSl, m.currency)} par trail karein.`;
         } else if (p <= s.target1) {
           actionSignal = 'BOOK_PARTIAL';
-          suggestedTrailingSl = round2(Math.min(s.stopLoss, entryRef, p + m.atr14 * 1.4));
+          suggestedTrailingSl = round2(Math.min(s.stopLoss, s.stopLoss - 0.5 * (s.stopLoss - entryRef)));
           exitReason = isEn
-            ? `Short Target 1 (${fmtCurrency(s.target1, m.currency)}) hit at ${fmtCurrency(p, m.currency)} (+${gainPct}%). Book 50% and trail SL down to ${fmtCurrency(suggestedTrailingSl, m.currency)}.`
-            : `Short Target 1 (${fmtCurrency(s.target1, m.currency)}) hit ho gaya (${fmtCurrency(p, m.currency)}, +${gainPct}%)! 50% book karein aur SL neeche ${fmtCurrency(suggestedTrailingSl, m.currency)} par trail karein.`;
+            ? `Short Target 1 (${fmtCurrency(s.target1, m.currency)}) hit at ${fmtCurrency(p, m.currency)} (+${gainPct}%). ${KAB_EXIT_RULE_EXACT} Trail SL to ${fmtCurrency(suggestedTrailingSl, m.currency)} for remaining 70%.`
+            : `Short Target 1 (${fmtCurrency(s.target1, m.currency)}) hit (${fmtCurrency(p, m.currency)}, +${gainPct}%)! ${KAB_EXIT_RULE_EXACT} Remaining 70% ke liye SL ${fmtCurrency(suggestedTrailingSl, m.currency)} par trail karein.`;
         } else if (p <= shortTrailTrigger && dynamicShortTrail < s.stopLoss * 0.995) {
           actionSignal = 'TRAIL_SL';
           suggestedTrailingSl = dynamicShortTrail;
@@ -2745,10 +2970,10 @@ export async function recheckSetupsLive(
             : `Target 2 (${fmtCurrency(s.target2, m.currency)}) achieve ho gaya (${fmtCurrency(p, m.currency)}, +${gainPct}%)! Major profit book karein ya tight SL ${fmtCurrency(suggestedTrailingSl, m.currency)} (1.15×ATR) par trail karein.`;
         } else if (p >= s.target1) {
           actionSignal = 'BOOK_PARTIAL';
-          suggestedTrailingSl = round2(Math.max(s.stopLoss, entryRef, p - m.atr14 * 1.4));
+          suggestedTrailingSl = computeTrailingSlAfterT1(entryRef, s.stopLoss);
           exitReason = isEn
-            ? `Target 1 (${fmtCurrency(s.target1, m.currency)}) achieved at ${fmtCurrency(p, m.currency)} (+${gainPct}%). Book 50% profit and trail SL to ${fmtCurrency(suggestedTrailingSl, m.currency)}.${redFlagSuffix}`
-            : `Target 1 (${fmtCurrency(s.target1, m.currency)}) achieve ho gaya (${fmtCurrency(p, m.currency)}, +${gainPct}%)! 50% profit book karein aur SL ko ${fmtCurrency(suggestedTrailingSl, m.currency)} par trail kar lein.${redFlagSuffix}`;
+            ? `Target 1 (${fmtCurrency(s.target1, m.currency)}) achieved at ${fmtCurrency(p, m.currency)} (+${gainPct}%). ${KAB_EXIT_RULE_EXACT} Trailed SL: ${fmtCurrency(suggestedTrailingSl, m.currency)} (remaining 70%).${redFlagSuffix}`
+            : `Target 1 (${fmtCurrency(s.target1, m.currency)}) achieve (${fmtCurrency(p, m.currency)}, +${gainPct}%)! ${KAB_EXIT_RULE_EXACT} Trailed SL: ${fmtCurrency(suggestedTrailingSl, m.currency)} (remaining 70%).${redFlagSuffix}`;
         } else if (p >= trailTriggerPrice && dynamicTrailCandidate > s.stopLoss * 1.005) {
           actionSignal = 'TRAIL_SL';
           suggestedTrailingSl = dynamicTrailCandidate;
@@ -2785,7 +3010,7 @@ export async function recheckSetupsLive(
         actionSignal,
         suggestedTrailingSl,
         exitReason,
-        newsAlert: news.items[0]?.title || '',
+        newsAlert: '',
         checkedAt,
       };
     })
@@ -2794,109 +3019,79 @@ export async function recheckSetupsLive(
   return results;
 }
 
-export async function buildDeepResearchLive(
-  query: string,
-  market: SwingMarket,
-  language: ResearchLanguage
-): Promise<StockDeepReport> {
-  const resolved = await resolveSymbolQuery(query, market);
-  if (!resolved) {
-    throw new Error('Stock symbol samajh nahi aaya. Sahi NSE/US symbol likhein (e.g. TATASTEEL, TRENT, BEL).');
-  }
-
-  const benchSymbol = resolved.market === 'NSE' ? '^NSEI' : '^GSPC';
-  const [m, bench, news, fund] = await Promise.all([
-    fetchChartMetrics(resolved.symbol, resolved.market),
-    fetchChartMetrics(benchSymbol, resolved.market),
-    fetchGoogleNews(resolved.symbol, resolved.companyName, resolved.market),
-    fetchLiveFundamentals(resolved.symbol, resolved.market),
-  ]);
-
-  if (!m) {
-    throw new Error(`"${resolved.symbol}" ka live market data nahi mil paya. Symbol verify karke retry karein.`);
-  }
+export function buildDeepResearchFromData(params: {
+  query: string;
+  requestedMarket: SwingMarket;
+  resolved: {
+    symbol: string;
+    market: SwingMarket;
+    companyName: string;
+    sector: string;
+    requestedExchange?: SwingMarket;
+    bseScripCode?: string;
+  };
+  m: ChartMetrics;
+  bench: ChartMetrics | null;
+  fund: LiveFundamentals | null;
+  language: ResearchLanguage;
+}): StockDeepReport {
+  const { query, requestedMarket, resolved, m, bench, fund, language } = params;
 
   const catalogHit =
     NIFTY_500_UNIVERSE.find((u) => u.symbol === resolved.symbol) ||
     NIFTY_1000_HIGH_BETA_UNIVERSE.find((u) => u.symbol === resolved.symbol) ||
-    US_LIQUID_UNIVERSE.find((u) => u.symbol === resolved.symbol);
+    BSE_LIQUID_UNIVERSE.find((u) => u.symbol === resolved.symbol);
+
+  const resolvedCompanyName = m.companyName || resolved.companyName;
+  const isFin = isFinancialSector(resolved.sector, resolvedCompanyName);
+  const resolvedSector =
+    resolved.sector && resolved.sector !== 'Equities'
+      ? resolved.sector
+      : isFin
+        ? 'Banking & Financial Services'
+        : 'Equities';
 
   const stockInfo: UniverseStock = catalogHit || {
     symbol: resolved.symbol,
-    name: m.companyName || resolved.companyName,
-    sector: resolved.sector,
+    name: resolvedCompanyName,
+    sector: resolvedSector,
     mtf: m.avgTurnoverCr >= 25,
-    roeHint: 'Verify latest quarterly ROE/ROCE',
-    growthHint: 'Check latest quarterly results',
+    roeHint: DATA_NOT_AVAILABLE,
+    growthHint: DATA_NOT_AVAILABLE,
   };
 
   const mtfInfo = computeDynamicMtfLeverage(m, stockInfo.mtf, fund);
-  const valuation = computeFundamentalFairValue(m, fund, stockInfo.sector);
-  const isFin = isFinancialSector(stockInfo.sector);
+  const valuation = computeFundamentalFairValue(m, fund, stockInfo.sector, stockInfo.name);
   const roePct = fund?.roePct ?? null;
   const dte = fund?.debtToEquityRatio ?? null;
   const debtBad = !isFin && dte !== null && dte > 1.5;
+  const isIlliquid = resolved.market === 'BSE' ? m.avgTurnoverCr < 1.5 : m.avgTurnoverCr < 5;
   const above20 = m.currentPrice >= m.ema20;
   const above50 = m.currentPrice >= m.ema50;
   const above200 = m.currentPrice >= m.ema200;
 
-  // Step 1: Determine stock's natural best-fit section using BOTH live fundamentals + trend/speed
-  const ltFundHealthy =
-    !debtBad &&
-    (roePct === null || roePct >= 13) &&
-    valuation.upsidePct >= -8 &&
-    (m.ret1Y >= 8 || (fund?.earningsGrowthPct ?? 0) >= 8);
-
-  let bestFitSection: TradingSection | 'avoid' =
-    (!above50 && !above200) || m.rsi14 > 78 || news.hasNegativeRedFlag || (debtBad && roePct !== null && roePct < 7)
-      ? 'avoid'
-      : mtfInfo.eligible &&
-          above20 &&
-          above50 &&
-          m.volumeRatio >= 1.25 &&
-          m.ret1W >= 1.0 &&
-          m.rsi14 >= 50 &&
-          m.rsi14 <= 70
-        ? 'mtf'
-        : above20 &&
-            above50 &&
-            m.atrPct >= 1.5 &&
-            m.avgWeeklyMovePct >= 3.2 &&
-            m.macdHist > 0 &&
-            m.rsi14 >= 48 &&
-            m.rsi14 <= 72
-          ? 'swing'
-          : above200 && ltFundHealthy
-            ? 'long_term'
-            : above50 && above200 && m.ret3M >= 2
-              ? 'short_term'
-              : above50
-                ? 'short_term'
-                : 'avoid';
-
-  // Step 2: Score stock using the exact 8-parameter blueprint of its best-fit strategy!
-  const evalSection: TradingSection = bestFitSection === 'avoid' ? 'short_term' : bestFitSection;
-  const evalRes = evaluateCandidate(
+  // Step 1: Independent Short-Term (1W–2M) & Long-Term (6M–5Y) scoring + risk levels
+  const stEval = evaluateCandidate(
     stockInfo,
     m,
     bench?.ret1M ?? 0,
     bench?.ret3M ?? 0,
-    evalSection,
+    'swing',
     resolved.market,
     'nifty500',
-    fund,
-    news
+    fund
   );
-
-  // If strategy-matched HD Rating is weak (< 5.8), downgrade recommendation to Avoid so verdict & bestFit never contradict
-  if (evalRes.hdRating < 5.8) {
-    bestFitSection = 'avoid';
-  }
-
-  const risk = buildSectionRiskLevels(
+  const ltEval = evaluateCandidate(
+    stockInfo,
     m,
-    bestFitSection === 'avoid' ? 'short_term' : bestFitSection
+    bench?.ret1M ?? 0,
+    bench?.ret3M ?? 0,
+    'long_term',
+    resolved.market,
+    'nifty500',
+    fund
   );
+
   const sectionPlans = {
     swing: buildSectionRiskLevels(m, 'swing'),
     short_term: buildSectionRiskLevels(m, 'short_term'),
@@ -2904,68 +3099,198 @@ export async function buildDeepResearchLive(
     mtf: buildSectionRiskLevels(m, 'mtf'),
   };
 
-  const maBullCount =
-    (above20 ? 1 : 0) +
-    (above50 ? 1 : 0) +
-    (above200 ? 1 : 0);
-  const maSignal =
-    maBullCount === 3 ? 'Strong Buy' : maBullCount === 2 ? 'Buy' : maBullCount === 1 ? 'Neutral' : 'Sell';
-  const indSignal =
-    m.macdHist > 0 && m.rsi14 >= 50 && m.rsi14 <= 70
-      ? 'Buy'
-      : m.macdHist < 0 && m.rsi14 < 45
-        ? 'Sell'
-        : 'Neutral';
-  const overallSignal =
-    maBullCount === 3 && indSignal === 'Buy'
+  const { shortTermAnalysis, longTermAnalysis, suitabilityTag } = buildIndependentHorizonAnalyses({
+    m,
+    isFin,
+    fund,
+    stRatingRaw: stEval.hdRating,
+    ltRatingRaw: ltEval.hdRating,
+    stRisk: sectionPlans.swing,
+    ltRisk: sectionPlans.long_term,
+    valuationUpsidePct: valuation.upsidePct,
+  });
+
+  // Step 8 & 9: Trend Breakdown & Sector-Specific Fundamentals
+  const trendBreakdown = buildTrendBreakdown(m);
+  const sectorFundPack = buildSectorFundamentals(isFin, fund);
+  const dataIntegrity: ExchangeDataIntegrity = {
+    requestedExchange: requestedMarket,
+    resolvedExchange: m.exchange === 'BSE' ? 'BSE' : 'NSE',
+    yahooSymbol: m.yahooSymbol,
+    asOfDate: m.asOfDate,
+    isStale: Boolean(m.isStale),
+    staleWarning: m.staleWarning,
+    marketCapCrossCheckNote: fund?.marketCapCrossCheckNote,
+  };
+
+  // Pick primary display section based on independent horizon ratings & suitability
+  let bestFitSection: TradingSection | 'avoid';
+  if (suitabilityTag === 'Avoid Both (Weak / Risky)') {
+    bestFitSection = 'avoid';
+  } else if (suitabilityTag === 'Suitable for Short-Term Only') {
+    bestFitSection = 'swing';
+  } else if (suitabilityTag === 'Suitable for Long-Term Only') {
+    bestFitSection = 'long_term';
+  } else {
+    bestFitSection = shortTermAnalysis.rating >= longTermAnalysis.rating ? 'swing' : 'long_term';
+  }
+
+  const evalRes = bestFitSection === 'long_term' ? ltEval : stEval;
+  const risk =
+    bestFitSection === 'long_term'
+      ? sectionPlans.long_term
+      : bestFitSection === 'swing'
+        ? sectionPlans.swing
+        : sectionPlans.short_term;
+
+  // Step 5: Invalid levels must NEVER show BUY or green high rating
+  if (!risk.levelsValid) {
+    bestFitSection = 'avoid';
+  }
+
+  const primaryHorizonRating =
+    bestFitSection === 'long_term'
+      ? longTermAnalysis.rating
+      : bestFitSection === 'swing'
+        ? shortTermAnalysis.rating
+        : Math.max(shortTermAnalysis.rating, longTermAnalysis.rating);
+
+  const finalHdRating =
+    bestFitSection === 'avoid' || !risk.levelsValid
+      ? round2(Math.min(primaryHorizonRating, m.isMultiYearWeak || !risk.levelsValid ? 4.8 : 5.2))
+      : primaryHorizonRating;
+
+  const isChronicMultiYearLaggard = m.isMultiYearWeak && m.ret3Y <= -10;
+  const maBullCount = (above20 ? 1 : 0) + (above50 ? 1 : 0) + (above200 ? 1 : 0);
+  const trueUptrend = above50 && above200 && m.ema200SlopePct > 0.3 && !m.isMultiYearWeak;
+  const maSignal = m.isMultiYearWeak
+    ? maBullCount <= 1
+      ? 'Sell'
+      : isChronicMultiYearLaggard
+        ? 'Neutral (Multi-Year Weak)'
+        : 'Neutral (Deep Correction)'
+    : maBullCount === 3 && trueUptrend
       ? 'Strong Buy'
-      : maBullCount >= 2 && indSignal !== 'Sell'
+      : maBullCount >= 2 && m.ema200SlopePct >= 0
         ? 'Buy'
         : maBullCount === 0
           ? 'Sell'
           : 'Neutral';
 
+  const indSignal =
+    m.macdHist > 0 && m.rsi14 >= 45 && m.rsi14 <= 65 && m.volumeRatio >= 0.8
+      ? 'Buy'
+      : (m.macdHist < 0 && m.rsi14 < 45) || (m.isMultiYearWeak && m.ret3M < 0)
+        ? 'Sell'
+        : 'Neutral';
+
+  // Step 2 & Step 5: Overall technical signal respects RSI entry gate and level validity (no BUY when RSI > 65, < 45, or levels invalid!)
+  const overallSignal =
+    !risk.levelsValid || m.isMultiYearWeak || isIlliquid
+      ? m.ret3M < 0 || maBullCount <= 1 || !risk.levelsValid
+        ? 'Sell'
+        : 'Neutral'
+      : !risk.buySignalAllowed
+        ? 'Neutral'
+        : maSignal === 'Strong Buy' && indSignal === 'Buy' && m.ret3M > 2
+          ? 'Strong Buy'
+          : (maSignal === 'Strong Buy' || maSignal === 'Buy') && indSignal !== 'Sell'
+            ? 'Buy'
+            : maSignal === 'Sell'
+              ? 'Sell'
+              : 'Neutral';
+
   const fairValue = valuation.fairValue;
   const fairValueUpsidePct = valuation.upsidePct;
   const isEn = language === 'en';
 
+  // Step 9: Key Indicators — Banking hides distorted Sales Growth and shows PAT, ROE, P/B, ROA; missing values show DATA NOT AVAILABLE
   const keyIndicators = [
-    ...(fund?.marketCapCr !== null && fund?.marketCapCr !== undefined
+    {
+      label: 'Market Cap',
+      value:
+        fund?.marketCapCr !== null && fund?.marketCapCr !== undefined
+          ? `₹${Math.round(fund.marketCapCr).toLocaleString('en-IN')} Cr`
+          : DATA_NOT_AVAILABLE,
+    },
+    ...(isFin
       ? [
           {
-            label: 'Market Cap',
+            label: 'PAT Growth',
             value:
-              m.currency === '₹'
-                ? `₹${Math.round(fund.marketCapCr).toLocaleString('en-IN')} Cr`
-                : `$${(fund.marketCapCr / 1000).toFixed(1)}B`,
+              fund?.earningsGrowthPct !== null && fund?.earningsGrowthPct !== undefined
+                ? `${fund.earningsGrowthPct >= 0 ? '+' : ''}${fund.earningsGrowthPct.toFixed(1)}%`
+                : DATA_NOT_AVAILABLE,
+          },
+          {
+            label: 'ROE',
+            value:
+              fund?.roePct !== null && fund?.roePct !== undefined
+                ? `${fund.roePct.toFixed(1)}%`
+                : DATA_NOT_AVAILABLE,
+          },
+          {
+            label: 'Price / Book',
+            value:
+              fund?.priceToBook !== null && fund?.priceToBook !== undefined
+                ? `${fund.priceToBook.toFixed(2)}x`
+                : DATA_NOT_AVAILABLE,
+          },
+          {
+            label: 'Asset Quality (ROA)',
+            value:
+              fund?.returnOnAssetsPct !== null && fund?.returnOnAssetsPct !== undefined
+                ? `${fund.returnOnAssetsPct.toFixed(2)}%`
+                : DATA_NOT_AVAILABLE,
           },
         ]
-      : []),
-    ...(fund?.trailingPe !== null && fund?.trailingPe !== undefined
-      ? [{ label: 'Stock P/E', value: `${fund.trailingPe.toFixed(1)}x` }]
-      : []),
-    ...(fund?.roePct !== null && fund?.roePct !== undefined
-      ? [{ label: 'ROE', value: `${fund.roePct.toFixed(1)}%` }]
-      : []),
-    ...(fund?.earningsGrowthPct !== null && fund?.earningsGrowthPct !== undefined
-      ? [{ label: 'PAT Growth', value: `${fund.earningsGrowthPct >= 0 ? '+' : ''}${fund.earningsGrowthPct.toFixed(1)}%` }]
-      : []),
-    ...(fund?.revenueGrowthPct !== null && fund?.revenueGrowthPct !== undefined
-      ? [{ label: 'Sales Growth', value: `${fund.revenueGrowthPct >= 0 ? '+' : ''}${fund.revenueGrowthPct.toFixed(1)}%` }]
-      : []),
-    ...(fund?.debtToEquityRatio !== null && fund?.debtToEquityRatio !== undefined && !isFinancialSector(stockInfo.sector)
-      ? [{ label: 'Debt / Equity', value: `${fund.debtToEquityRatio.toFixed(2)}x` }]
-      : []),
-    ...(fund?.priceToBook !== null && fund?.priceToBook !== undefined
-      ? [{ label: 'Price / Book', value: `${fund.priceToBook.toFixed(2)}x` }]
-      : []),
+      : [
+          {
+            label: 'Stock P/E',
+            value:
+              fund?.trailingPe !== null && fund?.trailingPe !== undefined
+                ? `${fund.trailingPe.toFixed(1)}x`
+                : DATA_NOT_AVAILABLE,
+          },
+          {
+            label: 'ROE',
+            value:
+              fund?.roePct !== null && fund?.roePct !== undefined
+                ? `${fund.roePct.toFixed(1)}%`
+                : DATA_NOT_AVAILABLE,
+          },
+          {
+            label: 'PAT Growth',
+            value:
+              fund?.earningsGrowthPct !== null && fund?.earningsGrowthPct !== undefined
+                ? `${fund.earningsGrowthPct >= 0 ? '+' : ''}${fund.earningsGrowthPct.toFixed(1)}%`
+                : DATA_NOT_AVAILABLE,
+          },
+          {
+            label: 'Sales Growth',
+            value:
+              fund?.revenueGrowthPct !== null && fund?.revenueGrowthPct !== undefined
+                ? `${fund.revenueGrowthPct >= 0 ? '+' : ''}${fund.revenueGrowthPct.toFixed(1)}%`
+                : DATA_NOT_AVAILABLE,
+          },
+          {
+            label: 'Debt / Equity',
+            value:
+              fund?.debtToEquityRatio !== null && fund?.debtToEquityRatio !== undefined
+                ? `${fund.debtToEquityRatio.toFixed(2)}x`
+                : DATA_NOT_AVAILABLE,
+          },
+        ]),
+    {
+      label: `${m.ret3YLabel} Trend`,
+      value: `${m.ret3Y >= 0 ? '+' : ''}${m.ret3Y}% (${m.drawdownFromHighPct}% vs Peak)`,
+    },
     {
       label: '52-Week Range',
       value: `${fmtCurrency(m.fiftyTwoWeekLow, m.currency)} – ${fmtCurrency(m.fiftyTwoWeekHigh, m.currency)}`,
     },
-    { label: '50 / 200 EMA', value: `${fmtCurrency(m.ema50, m.currency)} / ${fmtCurrency(m.ema200, m.currency)}` },
+    { label: '20 / 50 / 200 EMA', value: `${fmtCurrency(m.ema20, m.currency)} / ${fmtCurrency(m.ema50, m.currency)} / ${fmtCurrency(m.ema200, m.currency)}` },
     { label: 'RSI (14) · Vol', value: `${m.rsi14} · ${m.volumeRatio}x` },
-    { label: 'Daily ATR (14)', value: `${fmtCurrency(m.atr14, m.currency)} (${m.atrPct.toFixed(1)}%)` },
     { label: 'Valuation Basis', value: valuation.basisLabel },
   ].slice(0, 12);
 
@@ -2974,56 +3299,156 @@ export async function buildDeepResearchLive(
     { period: '1 Month', returnPct: `${m.ret1M >= 0 ? '+' : ''}${m.ret1M}%` },
     { period: '3 Months', returnPct: `${m.ret3M >= 0 ? '+' : ''}${m.ret3M}%` },
     { period: '1 Year', returnPct: `${m.ret1Y >= 0 ? '+' : ''}${m.ret1Y}%` },
+    { period: m.ret3YLabel, returnPct: `${m.ret3Y >= 0 ? '+' : ''}${m.ret3Y}%` },
+    { period: `vs Peak (${fmtCurrency(m.multiYearHigh, m.currency)})`, returnPct: `${m.drawdownFromHighPct}%` },
   ];
 
+  // Banking summary explicitly prioritizes PAT, ROE, P/B and excludes distorted raw Sales Growth
   const liveFundSummaryLine = fund
-    ? [
-        fund.roePct !== null ? `ROE ${fund.roePct.toFixed(1)}%` : '',
-        fund.trailingPe !== null ? `P/E ${fund.trailingPe.toFixed(1)}x` : '',
-        fund.revenueGrowthPct !== null ? `Sales ${fund.revenueGrowthPct >= 0 ? '+' : ''}${fund.revenueGrowthPct.toFixed(1)}%` : '',
-        fund.earningsGrowthPct !== null ? `Profit ${fund.earningsGrowthPct >= 0 ? '+' : ''}${fund.earningsGrowthPct.toFixed(1)}%` : '',
-        !isFinancialSector(stockInfo.sector) && fund.debtToEquityRatio !== null ? `Debt/Equity ${fund.debtToEquityRatio.toFixed(2)}x` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    : `${stockInfo.roeHint}. ${stockInfo.growthHint}`;
+    ? isFin
+      ? [
+          fund.earningsGrowthPct !== null ? `PAT ${fund.earningsGrowthPct >= 0 ? '+' : ''}${fund.earningsGrowthPct.toFixed(1)}%` : '',
+          fund.roePct !== null ? `ROE ${fund.roePct.toFixed(1)}%` : '',
+          fund.priceToBook !== null ? `P/B ${fund.priceToBook.toFixed(2)}x` : '',
+          fund.returnOnAssetsPct !== null && fund.returnOnAssetsPct !== undefined ? `ROA ${fund.returnOnAssetsPct.toFixed(2)}%` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ') || DATA_NOT_AVAILABLE
+      : [
+          fund.roePct !== null ? `ROE ${fund.roePct.toFixed(1)}%` : '',
+          fund.trailingPe !== null ? `P/E ${fund.trailingPe.toFixed(1)}x` : '',
+          fund.revenueGrowthPct !== null ? `Sales ${fund.revenueGrowthPct >= 0 ? '+' : ''}${fund.revenueGrowthPct.toFixed(1)}%` : '',
+          fund.earningsGrowthPct !== null ? `PAT ${fund.earningsGrowthPct >= 0 ? '+' : ''}${fund.earningsGrowthPct.toFixed(1)}%` : '',
+          fund.debtToEquityRatio !== null ? `Debt/Equity ${fund.debtToEquityRatio.toFixed(2)}x` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ') || DATA_NOT_AVAILABLE
+    : DATA_NOT_AVAILABLE;
 
   const strengths = [
-    m.currentPrice >= m.ema50
+    !m.isMultiYearWeak && m.currentPrice >= m.ema50
       ? `Price 50 EMA (${fmtCurrency(m.ema50, m.currency)}) ke upar bullish structure me hai.`
-      : `52W low (${fmtCurrency(m.fiftyTwoWeekLow, m.currency)}) ke upar support build kar raha hai.`,
-    `Daily liquidity strong (${m.currency === '₹' ? `₹${m.avgTurnoverCr.toFixed(0)} Cr/day` : `$${m.avgTurnoverCr.toFixed(0)}M/day`}) · ${mtfInfo.label}.`,
-    liveFundSummaryLine || stockInfo.roeHint,
+      : `52W low (${fmtCurrency(m.fiftyTwoWeekLow, m.currency)}) ke upar base banane ki koshish kar raha hai.`,
+    isIlliquid
+      ? `Liquidity low hai (₹${m.avgTurnoverCr.toFixed(1)} Cr/day) — small sizing rakhein.`
+      : `Daily liquidity healthy (₹${m.avgTurnoverCr.toFixed(1)} Cr/day) · ${mtfInfo.label}.`,
+    liveFundSummaryLine !== DATA_NOT_AVAILABLE
+      ? liveFundSummaryLine
+      : `Live fundamentals: ${DATA_NOT_AVAILABLE} (verify exchange filings).`,
   ];
 
   const weaknesses = [
-    fund?.trailingPe && fund.trailingPe > 48
-      ? `Stock P/E (${fund.trailingPe.toFixed(1)}x) premium zone me hai — dip par disciplined entry rakhein.`
-      : m.rsi14 > 70
-        ? `RSI (${m.rsi14}) elevated hai — sharp dip/pullback risk.`
-        : m.currentPrice < m.ema200
-          ? `Price abhi 200 EMA (${fmtCurrency(m.ema200, m.currency)}) ke neeche hai.`
-          : `52-week high (${fmtCurrency(m.fiftyTwoWeekHigh, m.currency)}) ke paas supply resistance aa sakta hai.`,
-    news.hasNegativeRedFlag
-      ? `Recent negative headline notice hui hai — news verify karein.`
-      : `Strict Stop Loss ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}) follow karein.`,
-  ];
+    ...(m.isStale && m.staleWarning ? [m.staleWarning] : []),
+    ...(!risk.levelsValid ? ['Risk/Reward level validation failed (SL < Entry < T1 < T2 violated) — NO BUY.'] : []),
+    ...(m.isMultiYearWeak
+      ? [
+          isChronicMultiYearLaggard
+            ? `Multi-year weak trend: ${m.ret3YLabel} return ${m.ret3Y}% aur peak (${fmtCurrency(m.multiYearHigh, m.currency)}) se ${m.drawdownFromHighPct}% neeche hai — value trap risk.`
+            : `Deep correction / active downtrend: Peak (${fmtCurrency(m.multiYearHigh, m.currency)}) se ${m.drawdownFromHighPct}% neeche hai (1Y ${m.ret1Y >= 0 ? '+' : ''}${m.ret1Y}%, 3M ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}%) — falling knife risk.`,
+        ]
+      : []),
+    ...(isIlliquid
+      ? [`Very low daily liquidity (₹${m.avgTurnoverCr.toFixed(1)} Cr/day) aur Volume ${m.volumeRatio}x — slippage risk high.`]
+      : []),
+    ...(m.volumeRatio < 0.65 && !isIlliquid
+      ? [`Volume dry hai (${m.volumeRatio}x of 20-day avg) — institutional buying interest kam hai.`]
+      : []),
+    m.rsi14 > 68
+      ? `RSI (${m.rsi14} > 68) overbought hai — CMP chase mat karein; Wait for Pullback near 20 EMA (${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)}).`
+      : m.rsi14 > 65
+        ? `RSI (${m.rsi14}) 65–68 WAIT zone me hai — fresh CMP buy se bachein.`
+        : m.rsi14 < 45
+          ? `RSI (${m.rsi14} < 45) weak momentum me hai — no fresh BUY.`
+          : m.currentPrice < m.ema200
+            ? `Price abhi 200 EMA (${fmtCurrency(m.ema200, m.currency)}) ke neeche hai.`
+            : `52-week high (${fmtCurrency(m.fiftyTwoWeekHigh, m.currency)}) ke paas supply resistance aa sakta hai.`,
+    `Strict Stop Loss ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}) follow karein.`,
+  ].slice(0, 4);
 
   const sources: GroundingSource[] = [
     {
       index: 1,
-      title: `${resolved.symbol} Live Exchange & Fundamental Data`,
+      title: `${resolved.symbol} Live ${m.exchange} Exchange & Fundamental Data`,
       uri: m.chartUrl,
       domain: 'finance.yahoo.com',
     },
-    ...news.sources.map((s, idx) => ({ ...s, index: idx + 2 })),
   ];
+
+  const avoidReasons: string[] = [];
+  if (!risk.levelsValid) avoidReasons.push('invalid SL/Entry/Target validation');
+  if (m.isMultiYearWeak) {
+    avoidReasons.push(
+      isChronicMultiYearLaggard
+        ? `${m.ret3YLabel} trend weak (${m.ret3Y}%, peak se ${m.drawdownFromHighPct}%)`
+        : `deep correction / downtrend (peak se ${m.drawdownFromHighPct}%, 3M ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}%)`
+    );
+  }
+  if (isIlliquid) avoidReasons.push(`low daily liquidity (₹${m.avgTurnoverCr.toFixed(1)} Cr/d)`);
+  if (m.volumeRatio < 0.6) avoidReasons.push(`weak volume (${m.volumeRatio}x avg)`);
+  if (!above50 && !above200) avoidReasons.push('price below 50 & 200 EMA');
+  if (m.rsi14 < 45) avoidReasons.push(`weak RSI (${m.rsi14} < 45)`);
+
+  // Step 2 & Step 5: Verdict strictly aligns with RSI gate, level validity & independent horizon ratings
+  const verdict = !risk.levelsValid
+    ? 'Invalid Levels — No BUY'
+    : bestFitSection === 'avoid'
+      ? isChronicMultiYearLaggard
+        ? 'Multi-Year Weak — Avoid Now'
+        : m.isMultiYearWeak
+          ? 'Deep Correction / Downtrend — Avoid Now'
+          : 'Weak / Risky — Avoid Now'
+      : !risk.buySignalAllowed
+        ? risk.actionLabel || 'Wait for Pullback near 20 EMA'
+        : finalHdRating >= 6.8
+          ? 'Bullish — CMP Entry Allowed'
+          : 'Neutral — Wait Confirmation';
+
+  const simpleSummary =
+    bestFitSection === 'avoid' || !risk.levelsValid
+      ? isEn
+        ? `${m.companyName} (${m.exchange}) is at ${fmtCurrency(m.currentPrice, m.currency)} (${m.dayChangePct >= 0 ? '+' : ''}${m.dayChangePct}% on ${m.asOfDate}). Suitability: ${suitabilityTag}. Short-Term ${shortTermAnalysis.rating}/10 (${shortTermAnalysis.recommendation}) · Long-Term ${longTermAnalysis.rating}/10 (${longTermAnalysis.recommendation}). Avoid fresh buying due to ${avoidReasons.join(', ') || 'weak trend/levels'}.`
+        : `${m.companyName} (${m.exchange}) abhi ${fmtCurrency(m.currentPrice, m.currency)} (${m.dayChangePct >= 0 ? '+' : ''}${m.dayChangePct}%, data ${m.asOfDate}) par trade kar raha hai. Suitability: ${suitabilityTag}. Short-Term ${shortTermAnalysis.rating}/10 (${shortTermAnalysis.recommendation}) · Long-Term ${longTermAnalysis.rating}/10 (${longTermAnalysis.recommendation}). Fresh buying se bachein (${avoidReasons.join(', ') || 'weak structure'}).`
+      : isEn
+        ? `${m.companyName} (${m.exchange}) is at ${fmtCurrency(m.currentPrice, m.currency)} (${m.dayChangePct >= 0 ? '+' : ''}${m.dayChangePct}% on ${m.asOfDate}). Suitability: ${suitabilityTag}. Short-Term ${shortTermAnalysis.rating}/10 (${shortTermAnalysis.recommendation}) · Long-Term ${longTermAnalysis.rating}/10 (${longTermAnalysis.recommendation}). Action: ${risk.actionLabel} (RSI ${m.rsi14}, ATR ₹${risk.atrRs}).`
+        : `${m.companyName} (${m.exchange}) abhi ${fmtCurrency(m.currentPrice, m.currency)} (${m.dayChangePct >= 0 ? '+' : ''}${m.dayChangePct}%, data ${m.asOfDate}) par trade kar raha hai. Suitability: ${suitabilityTag}. Short-Term ${shortTermAnalysis.rating}/10 (${shortTermAnalysis.recommendation}) · Long-Term ${longTermAnalysis.rating}/10 (${longTermAnalysis.recommendation}). Action: ${risk.actionLabel} (RSI ${m.rsi14}, ATR ₹${risk.atrRs}).`;
+
+  const trapAlert = !risk.levelsValid
+    ? 'Invalid Risk:Reward or SL/Entry hierarchy detected — strictly NO BUY.'
+    : m.isStale && m.staleWarning
+      ? m.staleWarning
+      : isChronicMultiYearLaggard
+        ? `Multi-Year Laggard / Value-Trap Alert: Stock ${m.ret3YLabel} me ${m.ret3Y}% down hai aur peak (${fmtCurrency(m.multiYearHigh, m.currency)}) se ${m.drawdownFromHighPct}% neeche hai.`
+        : m.isMultiYearWeak
+          ? `Deep Correction / Falling-Knife Alert: Stock peak (${fmtCurrency(m.multiYearHigh, m.currency)}) se ${m.drawdownFromHighPct}% neeche hai. Jab tak 50 EMA (${fmtCurrency(m.ema50, m.currency)}) reclaim na ho, fresh buying avoid karein.`
+          : m.rsi14 > 68
+            ? `Overbought Alert (RSI ${m.rsi14} > 68): CMP par buy mat karein — Wait for Pullback near 20 EMA (${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)}).`
+            : m.rsi14 > 65
+              ? `WAIT Zone (RSI ${m.rsi14} between 65–68): Fresh CMP buy avoid karein; 20 EMA (${fmtCurrency(m.ema20, m.currency)}) pullback dekhein.`
+              : m.rsi14 < 45
+                ? `Weak Momentum Alert (RSI ${m.rsi14} < 45): No fresh BUY until RSI recovers into 45–65 zone.`
+                : `Strict Stoploss ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}) follow karein.`;
+
+  const entryRule = !risk.levelsValid
+    ? 'Invalid level validation (SL < Entry < Target 1 < Target 2 required) — NO BUY.'
+    : bestFitSection === 'avoid'
+      ? isEn
+        ? `AVOID fresh buying right now (${avoidReasons.join(', ') || 'weak setup'}).`
+        : `Abhi fresh buying AVOID karein (${avoidReasons.join(', ') || 'weak setup'}).`
+      : risk.buySignalAllowed
+        ? isEn
+          ? `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14} in 45–65 & within 3% of 20 EMA ${fmtCurrency(m.ema20, m.currency)}).`
+          : `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14} healthy 45–65 zone & 20 EMA ${fmtCurrency(m.ema20, m.currency)} ke 3% ke andar).`
+        : isEn
+          ? `${risk.actionLabel}: Do NOT buy at CMP (${fmtCurrency(m.currentPrice, m.currency)}). Entry Zone near 20 EMA: ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)}.`
+          : `${risk.actionLabel}: CMP (${fmtCurrency(m.currentPrice, m.currency)}) par buy mat karein. 20 EMA pullback Entry Zone: ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)}.`;
+
+  const exitRule = `Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). ${KAB_EXIT_RULE_EXACT} Target 1: ${fmtCurrency(risk.target1, m.currency)} · Trailed SL: ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)} (remaining 70%, never moved down) · Target 2: ${fmtCurrency(risk.target2, m.currency)}.`;
 
   return {
     id: `hdr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     query,
     symbol: resolved.symbol,
-    companyName: m.companyName || stockInfo.name,
+    companyName: stockInfo.name,
     exchange: m.exchange,
     sector: stockInfo.sector,
     currency: m.currency,
@@ -3031,22 +3456,13 @@ export async function buildDeepResearchLive(
     prevClose: m.prevClose,
     dayChangePct: m.dayChangePct,
     asOfDate: m.asOfDate,
-    hdRating: evalRes.hdRating,
+    hdRating: finalHdRating,
     fairValue,
     fairValueUpsidePct,
-    verdict:
-      bestFitSection === 'avoid'
-        ? m.rsi14 > 78
-          ? 'Overbought — Wait Pullback'
-          : 'Weak / Risky — Avoid Now'
-        : (overallSignal === 'Strong Buy' || overallSignal === 'Buy') && evalRes.hdRating >= 6.8
-          ? 'Bullish — Structured Entry'
-          : 'Neutral — Wait Confirmation',
+    verdict,
     bestFitSection,
     mtfEligible: mtfInfo.eligible,
-    simpleSummary: isEn
-      ? `${m.companyName} is trading at ${fmtCurrency(m.currentPrice, m.currency)} (${m.dayChangePct >= 0 ? '+' : ''}${m.dayChangePct}% on ${m.asOfDate}). Fair value estimate is ${fmtCurrency(fairValue, m.currency)} (${fairValueUpsidePct >= 0 ? '+' : ''}${fairValueUpsidePct}% via ${valuation.basisLabel}). Technical structure is ${overallSignal} (RSI ${m.rsi14}, ATR ${m.atrPct.toFixed(1)}%/d).`
-      : `${m.companyName} abhi ${fmtCurrency(m.currentPrice, m.currency)} (${m.dayChangePct >= 0 ? '+' : ''}${m.dayChangePct}%, data ${m.asOfDate}) par trade kar raha hai. Live Fair Value ${fmtCurrency(fairValue, m.currency)} (${fairValueUpsidePct >= 0 ? '+' : ''}${fairValueUpsidePct}%, ${valuation.basisLabel}) hai. Technical structure ${overallSignal} hai (RSI ${m.rsi14}, ATR ${m.atrPct.toFixed(1)}%/day).`,
+    simpleSummary,
     keyIndicators,
     technicalSummary: {
       overall: overallSignal,
@@ -3057,38 +3473,59 @@ export async function buildDeepResearchLive(
     strengths,
     weaknesses,
     bullCase: [
-      `Data-driven Target 1 (${fmtCurrency(risk.target1, m.currency)}) & Target 2 (${fmtCurrency(risk.target2, m.currency)}): ${risk.targetLogic}.`,
-      liveFundSummaryLine || stockInfo.growthHint,
-      `Fair value (${fmtCurrency(fairValue, m.currency)}) based on ${valuation.basisLabel}.`,
+      liveFundSummaryLine !== DATA_NOT_AVAILABLE
+        ? liveFundSummaryLine
+        : `Live fundamentals: ${DATA_NOT_AVAILABLE}`,
+      `Conservative fair value (${fmtCurrency(fairValue, m.currency)}) based on ${valuation.basisLabel}.`,
+      bestFitSection === 'avoid' || !risk.levelsValid
+        ? `Turnaround trigger: sustained close above 52W High (${fmtCurrency(m.fiftyTwoWeekHigh, m.currency)}) with rising volume.`
+        : `Data-driven Target 1 (${fmtCurrency(risk.target1, m.currency)}) & Target 2 (${fmtCurrency(risk.target2, m.currency)}): ${risk.targetLogic}.`,
     ],
     bearCase: [
-      `Break below ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}) invalidates setup.`,
-      fund?.trailingPe && fund.trailingPe > 45
+      ...(m.isMultiYearWeak
+        ? [
+            isChronicMultiYearLaggard
+              ? `Stock has underperformed over ${m.ret3YLabel} (${m.ret3Y}%) and remains ${m.drawdownFromHighPct}% below peak (${fmtCurrency(m.multiYearHigh, m.currency)}).`
+              : `Stock is in a deep ${m.drawdownFromHighPct}% correction from peak (${fmtCurrency(m.multiYearHigh, m.currency)}) with weak 3M momentum (${m.ret3M >= 0 ? '+' : ''}${m.ret3M}%).`,
+          ]
+        : []),
+      `Break below Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}) invalidates setup.`,
+      fund?.trailingPe && !isFin && fund.trailingPe > 45
         ? `Rich valuation (P/E ${fund.trailingPe.toFixed(1)}x) increases earnings disappointment drawdown risk.`
-        : `Broader market pullback or weak quarterly guidance can cap upside near ${fmtCurrency(m.fiftyTwoWeekHigh, m.currency)}.`,
+        : `Overhead supply near 52W High (${fmtCurrency(m.fiftyTwoWeekHigh, m.currency)}) can cap rallies.`,
     ],
     swot: {
       strengths: [
-        liveFundSummaryLine || stockInfo.roeHint,
-        `High liquidity (${m.currency === '₹' ? `₹${m.avgTurnoverCr.toFixed(0)} Cr/day` : `$${m.avgTurnoverCr.toFixed(0)}M/day`})`,
+        liveFundSummaryLine !== DATA_NOT_AVAILABLE ? liveFundSummaryLine : `Live fundamentals: ${DATA_NOT_AVAILABLE}`,
+        isIlliquid
+          ? `Low daily turnover (₹${m.avgTurnoverCr.toFixed(1)} Cr/day)`
+          : `Healthy liquidity (₹${m.avgTurnoverCr.toFixed(1)} Cr/day)`,
       ],
       weaknesses: [
-        `Daily ATR volatility of ${fmtCurrency(m.atr14, m.currency)} (${m.atrPct.toFixed(1)}%/day)`,
-        fund?.trailingPe ? `Current P/E ${fund.trailingPe.toFixed(1)}x` : `Resistance near 52W High (${fmtCurrency(m.fiftyTwoWeekHigh, m.currency)})`,
+        ...(m.isMultiYearWeak
+          ? [`Trend drawdown (${m.drawdownFromHighPct}% from ${fmtCurrency(m.multiYearHigh, m.currency)})`]
+          : []),
+        ...(isIlliquid ? [`Low daily turnover (₹${m.avgTurnoverCr.toFixed(1)} Cr/day)`] : []),
+        `Daily ATR volatility of ${fmtCurrency(risk.atrRs ?? m.atr14, m.currency)} (${m.atrPct.toFixed(1)}%/day)`,
       ],
       opportunities: [
-        `Target path: ${risk.targetLogic}`,
+        bestFitSection === 'avoid' || !risk.levelsValid
+          ? `Monitor trend reversal & breakout above ${fmtCurrency(m.fiftyTwoWeekHigh, m.currency)}`
+          : `Target path: ${risk.targetLogic}`,
         `Horizon: ${risk.holdingWindow} (${risk.expiryLogic})`,
       ],
-      threats: [`Global / index volatility`, `Unexpected earnings or regulatory news`],
+      threats: [
+        isChronicMultiYearLaggard
+          ? 'Continued value-trap sideways/downward drift'
+          : 'Market / index volatility & earnings surprise risk',
+        'Unexpected asset-quality, margin, or regulatory news',
+      ],
     },
-    recentNews: news.items,
-    trapAlert:
-      m.rsi14 > 72
-        ? `RSI ${m.rsi14} overbought zone ke kareeb hai — bina pullback chase mat karein.`
-        : `Daily close ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}) ke neeche aaye to strict Stoploss follow karein.`,
+    recentNews: [],
+    trapAlert,
     entryMin: risk.entryMin,
     entryMax: risk.entryMax,
+    entryMid: risk.entryMid,
     stopLoss: risk.stopLoss,
     target1: risk.target1,
     target2: risk.target2,
@@ -3098,40 +3535,53 @@ export async function buildDeepResearchLive(
     slLogic: risk.slLogic,
     targetLogic: risk.targetLogic,
     expiryLogic: risk.expiryLogic,
+    actionLabel: risk.actionLabel,
+    rsiEntryStatus: risk.rsiEntryStatus,
+    buySignalAllowed: risk.buySignalAllowed,
+    levelsValid: risk.levelsValid,
+    trailedSlAfterT1: risk.trailedSlAfterT1,
+    shortTermAnalysis,
+    longTermAnalysis,
+    suitabilityTag,
+    trendBreakdown,
+    sectorFundamentals: sectorFundPack,
+    dataIntegrity,
     mtfLeverage: mtfInfo.label,
     sectionPlans,
-    entryRule: `Entry ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} zone me lein jab 20 EMA (${fmtCurrency(m.ema20, m.currency)}) hold kare.`,
-    exitRule: `Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). Target 1 (${fmtCurrency(risk.target1, m.currency)}) par 50% book karke Target 2 (${fmtCurrency(risk.target2, m.currency)}) tak trail karein.`,
+    entryRule,
+    exitRule,
     angles: {
       technical: {
         score: evalRes.angleScores.technical,
-        summary: `20 EMA ${fmtCurrency(m.ema20, m.currency)}, 50 EMA ${fmtCurrency(m.ema50, m.currency)}, 200 EMA ${fmtCurrency(m.ema200, m.currency)}, RSI ${m.rsi14}, MACD Hist ${m.macdHist}.`,
-        highlights: [`Moving Averages: ${maSignal}`, `Volume Ratio: ${m.volumeRatio}x avg`],
+        summary: `${trendBreakdown.shortTermTrend} · ${trendBreakdown.longTermTrend}`,
+        highlights: [trendBreakdown.momentumStatus, trendBreakdown.volumeConfirmation],
       },
       priceAction: {
         score: evalRes.angleScores.priceAction,
         summary: `${risk.targetLogic}. Support SL: ${risk.slLogic}.`,
-        highlights: [`20D Range: ${fmtCurrency(m.low20, m.currency)}–${fmtCurrency(m.high20, m.currency)}`, `Expiry Speed: ${risk.expiryLogic}`],
+        highlights: [
+          `10D Swing Low: ${fmtCurrency(m.low10, m.currency)} · 20D High: ${fmtCurrency(m.high20, m.currency)}`,
+          `Peak Drawdown: ${m.drawdownFromHighPct}% from ${fmtCurrency(m.multiYearHigh, m.currency)}`,
+        ],
       },
       fundamentals: {
         score: evalRes.angleScores.fundamentals,
-        summary: liveFundSummaryLine || `${stockInfo.roeHint}. ${stockInfo.growthHint}.`,
+        summary:
+          liveFundSummaryLine !== DATA_NOT_AVAILABLE
+            ? `${isFin ? 'Banking/Finance Filter: ' : ''}${liveFundSummaryLine}`
+            : `Live Fundamentals: ${DATA_NOT_AVAILABLE}`,
         highlights: [
           `Fair Value: ${fmtCurrency(fairValue, m.currency)} (${valuation.basisLabel})`,
-          fund?.profitMarginPct !== null && fund?.profitMarginPct !== undefined
-            ? `Profit Margin: ${fund.profitMarginPct.toFixed(1)}%`
-            : `Sector: ${stockInfo.sector}`,
+          `Sector Mode: ${isFin ? 'Banking / Financial Services' : stockInfo.sector}`,
         ],
-      },
-      news: {
-        score: evalRes.angleScores.news,
-        summary: news.items[0]?.title || 'No major adverse headline detected in live news feed.',
-        highlights: news.items.slice(0, 2).map((n) => `${n.date}: ${n.title}`),
       },
       safety: {
         score: evalRes.angleScores.safety,
-        summary: `Daily turnover ${m.currency === '₹' ? `₹${m.avgTurnoverCr.toFixed(1)} Cr` : `$${m.avgTurnoverCr.toFixed(1)}M`} · ${mtfInfo.label}.`,
-        highlights: [`Strict SL: ${fmtCurrency(risk.stopLoss, m.currency)}`, `R:R ${risk.riskReward}`],
+        summary: `Daily turnover ₹${m.avgTurnoverCr.toFixed(1)} Cr · ${mtfInfo.label} · ${risk.actionLabel}.`,
+        highlights: [
+          `Strict SL: ${fmtCurrency(risk.stopLoss, m.currency)} · Trailed SL (post-T1): ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)}`,
+          `R:R (Entry_Mid): ${risk.riskReward}`,
+        ],
       },
     },
     parameters: evalRes.parameters,
@@ -3141,3 +3591,1075 @@ export async function buildDeepResearchLive(
     createdAt: new Date().toISOString(),
   };
 }
+
+export async function buildDeepResearchLive(
+  query: string,
+  market: SwingMarket,
+  language: ResearchLanguage
+): Promise<StockDeepReport> {
+  const resolved = await resolveSymbolQuery(query, market);
+  if (!resolved) {
+    throw new Error(
+      market === 'BSE'
+        ? 'BSE stock symbol ya 6-digit scrip code (e.g. 500180, HDFCBANK) samajh nahi aaya.'
+        : 'NSE stock symbol samajh nahi aaya. Sahi NSE symbol likhein (e.g. HDFCBANK, TATASTEEL, TCS).'
+    );
+  }
+
+  const benchSymbol = resolved.market === 'BSE' ? '^BSESN' : '^NSEI';
+  const [m, bench, fund] = await Promise.all([
+    fetchChartMetrics(resolved.symbol, resolved.market),
+    fetchChartMetrics(benchSymbol, resolved.market),
+    fetchLiveFundamentals(resolved.symbol, resolved.market),
+  ]);
+
+  if (!m) {
+    throw new Error(
+      `"${resolved.symbol}" ka ${resolved.market} exchange par live data nahi mil paya (NSE/BSE data strict separate hai). Symbol verify karke retry karein.`
+    );
+  }
+
+  return buildDeepResearchFromData({
+    query,
+    requestedMarket: market,
+    resolved,
+    m,
+    bench,
+    fund,
+    language,
+  });
+}
+
+// ============================================================================
+// DEDICATED 1-DAY (<= 24H) BREAKING NEWS STRONG BUY + AUTO NO-ENTRY ENGINE
+// ============================================================================
+
+interface RawBreakingNewsItem {
+  title: string;
+  sourceName: string;
+  link: string;
+  publishedAt: string;
+  publishedMs: number;
+  ageHours: number;
+}
+
+const NEWS_GENERIC_NAME_TOKENS = new Set([
+  'india',
+  'indian',
+  'limited',
+  'ltd',
+  'corp',
+  'corporation',
+  'company',
+  'industries',
+  'enterprises',
+  'solutions',
+  'services',
+  'technologies',
+  'tech',
+  'financial',
+  'finance',
+  'bank',
+  'banks',
+  'group',
+  'holdings',
+  'global',
+  'international',
+  'power',
+  'energy',
+  'infra',
+  'infrastructure',
+  'capital',
+  'small',
+  'pharma',
+  'motors',
+  'metals',
+  'steel',
+  'cement',
+  'oil',
+  'gas',
+  'electric',
+  'electronics',
+  'systems',
+  'labs',
+  'life',
+  'care',
+  'health',
+  'consumer',
+  'retail',
+  'foods',
+  'agro',
+  'auto',
+  'telecom',
+  'media',
+  'realty',
+  'housing',
+  'insurance',
+  'securities',
+  'exchange',
+  'shipping',
+  'ports',
+  'logistics',
+]);
+
+function matchesWordList(text: string, words: string[]): boolean {
+  return words.some((w) => {
+    const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`\\b${escaped}\\b`, 'i').test(text);
+  });
+}
+
+function classifyNewsCatalyst(headline: string): NewsCatalystType {
+  const isRegulatoryDemandOrder =
+    /\b(demand order|gst demand|tax demand|penalty order|show cause|court order|adjudication order|attachment order|sebi order)\b/i.test(
+      headline
+    );
+  if (
+    !isRegulatoryDemandOrder &&
+    /\b(order win|order book|order inflow|wins.*order|bags.*order|bagged|awarded|contract|contracts|tender|project win|deal worth|letter of award|loa|mou)\b/i.test(
+      headline
+    )
+  ) {
+    return 'Order Win';
+  }
+  if (
+    /\b(q1|q2|q3|q4|profit|pat|net profit|earnings|revenue|results|beats|ebitda|margin jumps|record profit)\b/i.test(
+      headline
+    )
+  ) {
+    return 'Strong Results';
+  }
+  if (
+    /\b(approval|approved|nod|clearance|clears|fda|usfda|sebi|rbi|license|launch|expansion|capex|commissioned|plant)\b/i.test(
+      headline
+    )
+  ) {
+    return 'Approval / Expansion';
+  }
+  if (
+    /\b(buyback|dividend|bonus|split|stake|acquisition|acquires|merger|joint venture|jv)\b/i.test(
+      headline
+    )
+  ) {
+    return 'Corporate Action';
+  }
+  if (
+    /\b(upgrade|upgraded|target price|outperform|buy rating|surges|rallies|jumps|breakout|52-week high|all-time high|soars)\b/i.test(
+      headline
+    )
+  ) {
+    return 'Breakout / Upgrade';
+  }
+  return 'Market Catalyst';
+}
+
+function formatAgeHoursLabel(ageHours: number): string {
+  if (ageHours < 1) {
+    const mins = Math.max(1, Math.round(ageHours * 60));
+    return `${mins}m ago`;
+  }
+  return `${Math.round(ageHours * 10) / 10}h ago`;
+}
+
+function evaluateNewsImpactStatus(params: {
+  newsPublishedAt: string;
+  newsAgeHours: number;
+  currentPrice: number;
+  dayChangePct: number;
+  entryMax: number;
+  stopLoss: number;
+  target1: number;
+  atr14: number;
+  rsi14: number;
+  currency: '₹' | '$';
+  language: ResearchLanguage;
+  qualityFailReason?: string;
+}): {
+  impactStatus: NewsImpactStatus;
+  callStatus: 'ACTIVE' | 'UPCOMING_OPEN' | 'TARGET_1_HIT' | 'TARGET_2_HIT' | 'T1_CLOSED_PROFIT' | 'SL_HIT' | 'CLOSED';
+  isClosed: boolean;
+  noEntryReason: string;
+  impactWindowLabel: string;
+  marketWindow: ReturnType<typeof computeNewsMarketWindow>;
+} {
+  const {
+    newsPublishedAt,
+    currentPrice,
+    dayChangePct,
+    entryMax,
+    stopLoss,
+    target1,
+    atr14,
+    rsi14,
+    currency,
+    language,
+    qualityFailReason,
+  } = params;
+  const isEn = language === 'en';
+  const marketWindow = computeNewsMarketWindow(newsPublishedAt);
+
+  if (qualityFailReason) {
+    return {
+      impactStatus: 'NO_ENTRY_EFFECT_OVER',
+      callStatus: 'CLOSED',
+      isClosed: true,
+      noEntryReason: qualityFailReason,
+      impactWindowLabel: 'CLOSED · Filter Not Passed',
+      marketWindow,
+    };
+  }
+
+  // Market-hours rule: off-market & weekend hours are NOT counted.
+  // Call closes cleanly the NEXT trading morning (09:15 AM) as CLOSED (never "NO ENTRY").
+  if (marketWindow.isExpiredClosed) {
+    return {
+      impactStatus: 'NO_ENTRY_EFFECT_OVER',
+      callStatus: 'CLOSED',
+      isClosed: true,
+      noEntryReason: isEn
+        ? `Closed — ${marketWindow.tradingDateLabel} market session ended. Fresh entry is closed.`
+        : `Closed — ${marketWindow.tradingDateLabel} ka market session poora ho chuka hai. Ab naya entry band hai.`,
+      impactWindowLabel: marketWindow.statusHeadline,
+      marketWindow,
+    };
+  }
+
+  if (stopLoss > 0 && currentPrice <= stopLoss) {
+    return {
+      impactStatus: 'NO_ENTRY_EFFECT_OVER',
+      callStatus: 'SL_HIT',
+      isClosed: true,
+      noEntryReason: isEn
+        ? `Closed (SL Hit) — price (${fmtCurrency(currentPrice, currency)}) breached Stop Loss (${fmtCurrency(stopLoss, currency)}).`
+        : `Closed (SL Hit) — price (${fmtCurrency(currentPrice, currency)}) Stop Loss (${fmtCurrency(stopLoss, currency)}) ke neeche aa gaya.`,
+      impactWindowLabel: 'Closed · SL Hit',
+      marketWindow,
+    };
+  }
+
+  if (target1 > 0 && currentPrice >= target1) {
+    return {
+      impactStatus: 'NO_ENTRY_EFFECT_OVER',
+      callStatus: 'TARGET_1_HIT',
+      isClosed: false,
+      noEntryReason: isEn
+        ? `Target 1 (${fmtCurrency(target1, currency)}) already reached at ${fmtCurrency(currentPrice, currency)}. ${KAB_EXIT_RULE_EXACT}`
+        : `Target 1 (${fmtCurrency(target1, currency)}) already hit ho gaya (${fmtCurrency(currentPrice, currency)}). ${KAB_EXIT_RULE_EXACT}`,
+      impactWindowLabel: 'T1 Hit · Book 30% & Trail SL',
+      marketWindow,
+    };
+  }
+
+  if (dayChangePct >= 7.5) {
+    return {
+      impactStatus: 'NO_ENTRY_EFFECT_OVER',
+      callStatus: 'CLOSED',
+      isClosed: true,
+      noEntryReason: isEn
+        ? `Closed (Priced In) — stock already jumped +${dayChangePct.toFixed(1)}% today. Avoid chasing late gap-ups.`
+        : `Closed (Priced In) — stock aaj hi +${dayChangePct.toFixed(1)}% bhaag chuka hai. Late chase avoid karein.`,
+      impactWindowLabel: `Closed · Priced In (+${dayChangePct.toFixed(1)}%)`,
+      marketWindow,
+    };
+  }
+
+  const chaseThreshold = entryMax + Math.max(atr14 * 0.95, entryMax * 0.02);
+  if (entryMax > 0 && currentPrice > chaseThreshold) {
+    return {
+      impactStatus: 'NO_ENTRY_EFFECT_OVER',
+      callStatus: 'CLOSED',
+      isClosed: true,
+      noEntryReason: isEn
+        ? `Closed (Extended) — price (${fmtCurrency(currentPrice, currency)}) moved well above entry zone (${fmtCurrency(entryMax, currency)}).`
+        : `Closed (Extended) — price (${fmtCurrency(currentPrice, currency)}) entry zone (${fmtCurrency(entryMax, currency)}) se kaafi upar nikal chuka hai.`,
+      impactWindowLabel: 'Closed · Above Entry Zone',
+      marketWindow,
+    };
+  }
+
+  if (rsi14 > 76) {
+    return {
+      impactStatus: 'NO_ENTRY_EFFECT_OVER',
+      callStatus: 'CLOSED',
+      isClosed: true,
+      noEntryReason: isEn
+        ? `Closed (Exhausted RSI ${rsi14}) — post-news rally stretched; avoid fresh chase.`
+        : `Closed (Exhausted RSI ${rsi14}) — rally stretch ho chuki hai, profit booking risk.`,
+      impactWindowLabel: `Closed · RSI ${rsi14}`,
+      marketWindow,
+    };
+  }
+
+  const isUpcoming = marketWindow.marketSessionStatus === 'NEXT_MARKET_OPEN';
+  return {
+    impactStatus: 'STRONG_BUY_ACTIVE',
+    callStatus: isUpcoming ? 'UPCOMING_OPEN' : 'ACTIVE',
+    isClosed: false,
+    noEntryReason: '',
+    impactWindowLabel: marketWindow.statusHeadline,
+    marketWindow,
+  };
+}
+
+async function fetchOneDayRssFeed(
+  query: string,
+  _market: SwingMarket
+): Promise<RawBreakingNewsItem[]> {
+  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-IN&gl=IN&ceid=IN:en`;
+
+  try {
+    const res = await fetch(rssUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(5500),
+    });
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const rawMatches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 28);
+    const nowMs = Date.now();
+    const out: RawBreakingNewsItem[] = [];
+
+    for (const m of rawMatches) {
+      const block = m[1];
+      const rawTitle = block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '';
+      const rawLink = block.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '';
+      const rawDate = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] || '';
+      const rawSource = block.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || 'Market News';
+
+      const title = decodeXml(rawTitle).replace(/\s+-\s+[^-]+$/, '').trim();
+      const sourceName = decodeXml(rawSource).trim() || 'Market News';
+      const sourceKey = sourceName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const link = decodeXml(rawLink).trim();
+      if (!title || BLOCKED_SOCIAL_NEWS_SOURCES.has(sourceKey)) continue;
+
+      const parsedDate = rawDate ? new Date(rawDate) : new Date(nowMs);
+      const publishedMs = Number.isNaN(parsedDate.getTime()) ? nowMs : parsedDate.getTime();
+      const ageHours = Math.max(0, round2((nowMs - publishedMs) / (60 * 60 * 1000)));
+      // Keep up to 72h so Friday post-close / Saturday / Sunday news stays eligible for Monday market open!
+      if (ageHours > 72) continue;
+
+      out.push({
+        title,
+        sourceName,
+        link,
+        publishedAt: new Date(publishedMs).toISOString(),
+        publishedMs,
+        ageHours,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function isNoiseTickerHeadline(title: string): boolean {
+  const t = title.trim();
+  if (t.length < 28) return true;
+  const hasRealCatalystVerb =
+    /\b(wins|won|bags|bagged|awarded|order|orders|contract|profit|pat|earnings|revenue|results|beats|surges|rallies|jumps|soars|breakout|upgrade|upgraded|buyback|dividend|bonus|approval|approved|clears|clearance|launch|launches|expansion|capex|acquires|acquisition|deal|mou|tender|joint venture|record)\b/i.test(
+      t
+    );
+  const looksLikeQuotePage =
+    /\b(share price|stock price|live nse|live bse|stock price & chart|nse live|bse live|today share price|price today)\b/i.test(
+      t
+    ) || /^[^:]{2,35}\s+(share|stock)\s+price\b/i.test(t);
+
+  if (looksLikeQuotePage && !hasRealCatalystVerb) return true;
+  if (!hasRealCatalystVerb && /\b(stocks to watch|live updates|market live|sensex|nifty)\b/i.test(t)) {
+    return true;
+  }
+  return false;
+}
+
+function buildStockMatchPatterns(stock: UniverseStock): RegExp[] {
+  const patterns: RegExp[] = [];
+  const sym = stock.symbol.trim().toUpperCase();
+
+  // Special guard for BSE Ltd so generic "BSE and NSE" / "BSE Sensex" exchange mentions never false-match!
+  if (sym === 'BSE') {
+    patterns.push(/\bBSE\s+(Ltd\.?|Limited|shares?|stock|Q[1-4]|profit|revenue|surges|rallies|jumps|wins|bags|dividend|buyback)\b/i);
+    patterns.push(/^BSE\b/i);
+    return patterns;
+  }
+
+  if (sym.length >= 3) {
+    const escapedSym = sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    patterns.push(new RegExp(`\\b${escapedSym}\\b`, 'i'));
+  }
+
+  const cleanName = stock.name
+    .replace(/\b(Ltd\.?|Limited|Inc\.?|Corp\.?|Corporation|Industries|Enterprises)\b/gi, '')
+    .replace(/[^A-Za-z0-9\s&]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (cleanName.length >= 4) {
+    const escapedFull = cleanName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    patterns.push(new RegExp(`\\b${escapedFull}\\b`, 'i'));
+  }
+
+  const words = cleanName.split(' ').filter((w) => w.length >= 3);
+  if (words.length >= 2) {
+    const twoWord = `${words[0]} ${words[1]}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    patterns.push(new RegExp(`\\b${twoWord}\\b`, 'i'));
+  } else if (
+    words.length === 1 &&
+    words[0].length >= 5 &&
+    !NEWS_GENERIC_NAME_TOKENS.has(words[0].toLowerCase())
+  ) {
+    const single = words[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    patterns.push(new RegExp(`\\b${single}\\b`, 'i'));
+  }
+
+  return patterns;
+}
+
+export async function scanBreakingNewsLive(params: {
+  market: SwingMarket;
+  language: ResearchLanguage;
+  symbolQuery?: string;
+}): Promise<NewsDeskScanResponse> {
+  const { market, language } = params;
+  const symbolQuery = (params.symbolQuery || '').trim();
+  const isEn = language === 'en';
+
+  // Unified India (NSE + BSE) catalog — NSE primary for dual-listed, BSE for BSE-exclusive stocks
+  type TaggedUniverseStock = UniverseStock & { exchangeMarket: SwingMarket };
+  const dedupedCatalog: TaggedUniverseStock[] = [];
+  const catalogSeen = new Set<string>();
+  for (const item of [...NIFTY_500_UNIVERSE, ...NIFTY_1000_HIGH_BETA_UNIVERSE]) {
+    if (!catalogSeen.has(item.symbol)) {
+      catalogSeen.add(item.symbol);
+      dedupedCatalog.push({ ...item, exchangeMarket: 'NSE' });
+    }
+  }
+  for (const item of BSE_LIQUID_UNIVERSE) {
+    if (!catalogSeen.has(item.symbol)) {
+      catalogSeen.add(item.symbol);
+      dedupedCatalog.push({ ...item, exchangeMarket: 'BSE' });
+    }
+  }
+
+  const feedQueries = [
+    'NSE OR BSE stock order win OR bagged OR contract OR approval when:1d',
+    'NSE OR BSE stock profit jumps OR Q1 OR Q2 OR Q3 OR Q4 results strong OR beats when:1d',
+    'NSE OR BSE stock surges OR rallies OR breakout OR upgrade OR buyback when:1d',
+    'Indian stocks corporate filing order win OR earnings beat OR expansion when:1d',
+  ];
+
+  let targetedStock: TaggedUniverseStock | null = null;
+  if (symbolQuery) {
+    const resolved = await resolveSymbolQuery(symbolQuery, market);
+    if (resolved) {
+      const existing = dedupedCatalog.find((u) => u.symbol === resolved.symbol);
+      targetedStock = existing
+        ? { ...existing, exchangeMarket: resolved.market }
+        : {
+            symbol: resolved.symbol,
+            name: resolved.companyName,
+            sector: resolved.sector || 'Equities',
+            mtf: true,
+            roeHint: 'Verify live fundamentals',
+            growthHint: 'Check latest quarterly results',
+            exchangeMarket: resolved.market,
+          };
+      feedQueries.unshift(
+        `"${targetedStock.symbol}" OR "${targetedStock.name.split(' ').slice(0, 2).join(' ')}" NSE OR BSE stock when:1d`
+      );
+    }
+  }
+
+  const [benchMetrics, ...feedResults] = await Promise.all([
+    fetchChartMetrics('^NSEI', 'NSE'),
+    ...feedQueries.map((q) => fetchOneDayRssFeed(q, 'NSE')),
+  ]);
+
+  const allHeadlinesMap = new Map<string, RawBreakingNewsItem>();
+  for (const list of feedResults) {
+    for (const item of list) {
+      if (isNoiseTickerHeadline(item.title)) continue;
+      const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 72);
+      if (!key) continue;
+      const prev = allHeadlinesMap.get(key);
+      if (!prev || item.publishedMs > prev.publishedMs) {
+        allHeadlinesMap.set(key, item);
+      }
+    }
+  }
+  const allHeadlines = Array.from(allHeadlinesMap.values()).sort(
+    (a, b) => b.publishedMs - a.publishedMs
+  );
+
+  // Match fresh 1-day positive/catalyst headlines against our unified NSE + BSE stock catalog
+  const matchedMap = new Map<
+    string,
+    { stock: TaggedUniverseStock; headline: RawBreakingNewsItem; isPositiveSignal: boolean; isNegativeSignal: boolean }
+  >();
+
+  const compiledCatalog = (targetedStock ? [targetedStock] : dedupedCatalog).map((stock) => ({
+    stock,
+    patterns: buildStockMatchPatterns(stock),
+  }));
+
+  for (const item of allHeadlines) {
+    const isSevere = matchesWordList(item.title, SEVERE_RED_FLAG_WORDS);
+    const isNegative = isSevere || matchesWordList(item.title, NEGATIVE_NEWS_WORDS);
+    const isPositive = !isSevere && matchesWordList(item.title, POSITIVE_NEWS_WORDS);
+    const cat = classifyNewsCatalyst(item.title);
+    const hasConcreteCatalyst = isPositive || cat !== 'Market Catalyst';
+
+    // On broad scans, strictly require a genuine positive/actionable catalyst (zero filler/negative noise!)
+    if (!targetedStock && (isSevere || (isNegative && !isPositive) || !hasConcreteCatalyst)) {
+      continue;
+    }
+
+    for (const entry of compiledCatalog) {
+      if (entry.patterns.some((rx) => rx.test(item.title))) {
+        const existing = matchedMap.get(entry.stock.symbol);
+        const betterFreshness =
+          !existing ||
+          (isPositive && !existing.isPositiveSignal) ||
+          (item.ageHours < existing.headline.ageHours && !isNegative);
+        if (betterFreshness) {
+          matchedMap.set(entry.stock.symbol, {
+            stock: entry.stock,
+            headline: item,
+            isPositiveSignal: isPositive || cat !== 'Market Catalyst',
+            isNegativeSignal: isSevere || (isNegative && !isPositive),
+          });
+        }
+        if (!targetedStock) break;
+      }
+    }
+  }
+
+  // If broad scan found very few direct headline matches, check targeted 1-day catalyst RSS for top liquid leaders
+  if (!targetedStock && matchedMap.size < 4) {
+    const topWatch = dedupedCatalog.slice(0, 14);
+    const targetedFeeds = await mapWithConcurrency(topWatch, 7, async (stock) => {
+      const q = `"${stock.name.split(' ').slice(0, 2).join(' ')}" (order OR profit OR results OR surges OR upgrade OR approval OR contract) when:1d`;
+      const items = await fetchOneDayRssFeed(q, stock.exchangeMarket);
+      return { stock, items };
+    });
+
+    for (const { stock, items } of targetedFeeds) {
+      if (matchedMap.has(stock.symbol)) continue;
+      const patterns = buildStockMatchPatterns(stock);
+      const best = items.find((it) => {
+        if (isNoiseTickerHeadline(it.title)) return false;
+        if (!patterns.some((rx) => rx.test(it.title))) return false;
+        const sev = matchesWordList(it.title, SEVERE_RED_FLAG_WORDS);
+        const neg = sev || matchesWordList(it.title, NEGATIVE_NEWS_WORDS);
+        const pos = !sev && matchesWordList(it.title, POSITIVE_NEWS_WORDS);
+        const cat = classifyNewsCatalyst(it.title);
+        return (pos || cat !== 'Market Catalyst') && !neg;
+      });
+      if (best) {
+        matchedMap.set(stock.symbol, {
+          stock,
+          headline: best,
+          isPositiveSignal: true,
+          isNegativeSignal: false,
+        });
+      }
+    }
+  }
+
+  const matchedEntries = Array.from(matchedMap.values())
+    .sort((a, b) => a.headline.ageHours - b.headline.ageHours)
+    .slice(0, 14);
+
+  const benchRet1M = benchMetrics?.ret1M ?? 0;
+  const benchRet3M = benchMetrics?.ret3M ?? 0;
+
+  // Run full 8-point live verification on every matched fresh-news stock (strictly on its own NSE or BSE feed)
+  const evaluated = await mapWithConcurrency(matchedEntries, 6, async (entry) => {
+    const { stock, headline, isPositiveSignal, isNegativeSignal } = entry;
+    const stockMarket: SwingMarket = stock.exchangeMarket;
+    const [m, fund] = await Promise.all([
+      fetchChartMetrics(stock.symbol, stockMarket, true),
+      fetchLiveFundamentals(stock.symbol, stockMarket),
+    ]);
+    if (!m || m.currentPrice <= 0) return null;
+
+    const risk = buildSectionRiskLevels(m, 'swing', 'nifty500');
+    const mtfInfo = computeDynamicMtfLeverage(m, stock.mtf, fund);
+    const isFin = isFinancialSector(stock.sector, stock.name || m.companyName);
+    const marketWindow = computeNewsMarketWindow(headline.publishedAt);
+    const isIlliquid = stockMarket === 'BSE' ? m.avgTurnoverCr < 1.5 : m.avgTurnoverCr < 8;
+    const above20 = m.currentPrice >= m.ema20;
+    const above50 = m.currentPrice >= m.ema50;
+    const above200 = m.currentPrice >= m.ema200;
+    const rs1M = round2(m.ret1M - benchRet1M);
+    const catalystType = classifyNewsCatalyst(headline.title);
+
+    const roePct = fund?.roePct ?? null;
+    const revG = fund?.revenueGrowthPct ?? null;
+    const earnG = fund?.earningsGrowthPct ?? null;
+    const pb = fund?.priceToBook ?? null;
+    const dte = fund?.debtToEquityRatio ?? null;
+    const debtBad = !isFin && dte !== null && dte > 1.5;
+
+    // 1. Fresh Market-Session Catalyst Check (off-market / weekend hours NOT counted)
+    const freshStatus: ParameterStatus =
+      isNegativeSignal || marketWindow.isExpiredClosed
+        ? 'fail'
+        : isPositiveSignal
+          ? 'pass'
+          : 'caution';
+
+    // 2. News Impact Window Check (Market Hours Only · Not Priced-In)
+    const chaseLimit = risk.entryMax + Math.max(m.atr14 * 0.95, risk.entryMax * 0.02);
+    const impactNotOver =
+      !marketWindow.isExpiredClosed &&
+      Boolean(risk.levelsValid) &&
+      m.dayChangePct < 7.5 &&
+      m.currentPrice <= chaseLimit &&
+      m.currentPrice < risk.target1 &&
+      m.rsi14 <= 76 &&
+      m.currentPrice > risk.stopLoss;
+    const impactParamStatus: ParameterStatus = impactNotOver ? 'pass' : 'fail';
+
+    // 3. 20 & 50 EMA Uptrend Structure
+    const emaStatus: ParameterStatus =
+      above20 && above50 ? 'pass' : above50 || above20 ? 'caution' : 'fail';
+
+    // 4. Multi-Year Trend Guard (3Y & Peak)
+    const multiYearStatus: ParameterStatus =
+      !m.isMultiYearWeak && above200
+        ? 'pass'
+        : m.isMultiYearWeak
+          ? 'fail'
+          : 'caution';
+
+    // 5. RSI (14) & Volume Surge
+    const rsiVolStatus: ParameterStatus =
+      m.rsi14 >= 45 && m.rsi14 <= 68 && m.volumeRatio >= 1.05
+        ? 'pass'
+        : m.rsi14 > 76 || m.rsi14 < 40 || m.volumeRatio < 0.55
+          ? 'fail'
+          : 'caution';
+
+    // 6. MACD & Relative Strength
+    const macdRsStatus: ParameterStatus =
+      m.macdHist > 0 && rs1M >= -1
+        ? 'pass'
+        : m.macdHist < 0 && rs1M < -4
+          ? 'fail'
+          : 'caution';
+
+    // 7. Sector-Specific Fundamental Quality (Banking: PAT, ROE, P/B; Non-Banking: ROE, PAT, Sales, Debt)
+    const fundPass = isFin
+      ? (roePct !== null && roePct >= 12) || (earnG !== null && earnG >= 8) || (pb !== null && pb > 0 && pb <= 3.5)
+      : !debtBad &&
+        ((roePct !== null && roePct >= 12) ||
+          (earnG !== null && earnG >= 8) ||
+          (revG !== null && revG >= 10));
+    const fundFail = isFin
+      ? (roePct !== null && roePct < 7 && (earnG === null || earnG < 0))
+      : debtBad || (roePct !== null && roePct < 6 && (earnG === null || earnG < 0));
+    const fundStatus: ParameterStatus = fundPass ? 'pass' : fundFail ? 'fail' : 'caution';
+
+    // 8. Liquidity & Strict R:R Safety
+    const rrNum = Number(risk.riskReward.split(':')[1] || '0');
+    const liqRrStatus: ParameterStatus =
+      !isIlliquid && Boolean(risk.levelsValid) && rrNum >= 1.8
+        ? 'pass'
+        : isIlliquid || !risk.levelsValid
+          ? 'fail'
+          : 'caution';
+
+    const parameters: ParameterCheck[] = [
+      {
+        category: 'News',
+        name: 'Market-Hours Catalyst Window',
+        value: `${marketWindow.entryWindowLabel} · ${catalystType}`,
+        status: freshStatus,
+        note: isNegativeSignal
+          ? 'Negative / adverse news detect hui hai — Strong Buy se bahar.'
+          : !marketWindow.isExpiredClosed
+            ? `Active trading session window (${headline.sourceName}). Off-market hours count nahi hote.`
+            : 'Trading session poora ho chuka hai — call auto CLOSED.',
+      },
+      {
+        category: 'News',
+        name: 'Entry Window & Priced-In Guard',
+        value: `1D ${m.dayChangePct >= 0 ? '+' : ''}${m.dayChangePct}% · RSI ${m.rsi14}`,
+        status: impactParamStatus,
+        note: impactNotOver
+          ? `Entry Window: ${marketWindow.entryWindowLabel} — fresh upside available.`
+          : 'News move priced-in ya session complete — call auto CLOSED.',
+      },
+      {
+        category: 'Technical',
+        name: '20 & 50 EMA Uptrend Structure',
+        value: `20E ${fmtCurrency(m.ema20, m.currency)} · 50E ${fmtCurrency(m.ema50, m.currency)}`,
+        status: emaStatus,
+        note:
+          emaStatus === 'pass'
+            ? 'Price 20 aur 50 EMA dono ke upar strong uptrend me hai.'
+            : 'Short-term moving average alignment abhi weak hai.',
+      },
+      {
+        category: 'Safety',
+        name: `Multi-Year Trend Guard (${m.ret3YLabel})`,
+        value: `${m.ret3Y >= 0 ? '+' : ''}${m.ret3Y}% · ${m.drawdownFromHighPct}% vs Peak`,
+        status: multiYearStatus,
+        note: m.isMultiYearWeak
+          ? '3-year weak laggard — 1-day news bounce par trap risk high.'
+          : 'Long-term structural trend healthy hai.',
+      },
+      {
+        category: 'Technical',
+        name: 'RSI (14) & Volume Surge',
+        value: `RSI ${m.rsi14} · Vol ${m.volumeRatio}x avg`,
+        status: rsiVolStatus,
+        note:
+          rsiVolStatus === 'pass'
+            ? 'Healthy RSI momentum ke saath strong volume confirmation.'
+            : m.rsi14 > 68
+              ? 'RSI > 68 — Wait for Pullback near 20 EMA.'
+              : 'Volume ya RSI abhi neutral hai.',
+      },
+      {
+        category: 'Technical',
+        name: 'MACD & Relative Strength',
+        value: `MACD ${m.macdHist >= 0 ? '+' : ''}${m.macdHist} · RS 1M ${rs1M >= 0 ? '+' : ''}${rs1M}%`,
+        status: macdRsStatus,
+        note:
+          macdRsStatus === 'pass'
+            ? 'Bullish MACD impulse aur market outperformance.'
+            : 'Momentum confirmation moderate hai.',
+      },
+      {
+        category: 'Fundamental',
+        name: isFin ? 'Banking Quality (PAT · ROE · P/B)' : 'Fundamental Quality (ROE · PAT)',
+        value:
+          (isFin
+            ? [
+                earnG !== null ? `PAT ${earnG >= 0 ? '+' : ''}${earnG.toFixed(1)}%` : '',
+                roePct !== null ? `ROE ${roePct.toFixed(1)}%` : '',
+                pb !== null ? `P/B ${pb.toFixed(2)}x` : '',
+              ]
+            : [
+                roePct !== null ? `ROE ${roePct.toFixed(1)}%` : '',
+                earnG !== null ? `PAT ${earnG >= 0 ? '+' : ''}${earnG.toFixed(1)}%` : '',
+                dte !== null ? `D/E ${dte.toFixed(2)}x` : '',
+              ]
+          )
+            .filter(Boolean)
+            .join(' · ') || DATA_NOT_AVAILABLE,
+        status: fundStatus,
+        note:
+          fundStatus === 'pass'
+            ? 'Strong underlying fundamentals — news move sustainable ho sakta hai.'
+            : fundFail
+              ? 'Weak fundamentals / high debt — speculative news spike avoid karein.'
+              : 'Moderate fundamental profile — strict SL follow karein.',
+      },
+      {
+        category: 'Safety',
+        name: 'Liquidity & Risk:Reward Safety',
+        value: `₹${m.avgTurnoverCr.toFixed(1)} Cr/d · R:R ${risk.riskReward}`,
+        status: liqRrStatus,
+        note: isIlliquid
+          ? 'Daily turnover kam hai — slippage risk high.'
+          : `Smooth liquidity aur strict SL (${fmtCurrency(risk.stopLoss, m.currency)}).`,
+      },
+    ];
+
+    const passCount = parameters.filter((p) => p.status === 'pass').length;
+    const coreEval = evaluateCandidate(
+      stock,
+      m,
+      benchRet1M,
+      benchRet3M,
+      'swing',
+      stockMarket,
+      'nifty500',
+      fund
+    );
+
+    const newsBonus = isPositiveSignal && !marketWindow.isExpiredClosed ? 0.65 : isNegativeSignal ? -2.2 : 0.15;
+    let hdRating = round2(Math.max(2.5, Math.min(9.6, coreEval.hdRating + newsBonus)));
+    if (m.isMultiYearWeak || isIlliquid || isNegativeSignal || !risk.levelsValid) {
+      hdRating = round2(Math.min(hdRating, 5.2));
+    }
+
+    const accuracyScore = computeCallAccuracyScore({
+      hdRating,
+      passCount,
+      totalChecks: parameters.length,
+      rrValue: rrNum,
+      volumeRatio: m.volumeRatio,
+      catalystBoost: isPositiveSignal ? 3 : 0,
+    });
+
+    // Strict Strong Buy Gate: only genuinely verified Strong Buy stocks qualify!
+    const structuralFailReasons: string[] = [];
+    if (isNegativeSignal) structuralFailReasons.push('negative/adverse news');
+    if (m.isMultiYearWeak) structuralFailReasons.push('multi-year weak trend');
+    if (isIlliquid) structuralFailReasons.push('low daily liquidity');
+    if (!above50) structuralFailReasons.push('price below 50 EMA');
+    if (!risk.levelsValid) structuralFailReasons.push('invalid SL/Target hierarchy');
+    if (hdRating < 7.0) structuralFailReasons.push(`HD Rating ${hdRating}/10 (<7.0 Strong Buy gate)`);
+
+    const passesStrongBuyQuality =
+      structuralFailReasons.length === 0 &&
+      !isNegativeSignal &&
+      passCount >= 5;
+
+    // On broad scans, strictly discard stocks that fail Strong Buy quality
+    if (!targetedStock && !passesStrongBuyQuality) {
+      return null;
+    }
+
+    const qualityFailReason = !passesStrongBuyQuality
+      ? isEn
+        ? `Closed — failed Strong Buy 8-point filter (${structuralFailReasons.join(', ')}).`
+        : `Closed — Strong Buy 8-point filter pass nahi hua (${structuralFailReasons.join(', ')}).`
+      : undefined;
+
+    const impactEval = evaluateNewsImpactStatus({
+      newsPublishedAt: headline.publishedAt,
+      newsAgeHours: headline.ageHours,
+      currentPrice: m.currentPrice,
+      dayChangePct: m.dayChangePct,
+      entryMax: risk.entryMax,
+      stopLoss: risk.stopLoss,
+      target1: risk.target1,
+      atr14: m.atr14,
+      rsi14: m.rsi14,
+      currency: m.currency,
+      language,
+      qualityFailReason,
+    });
+
+    const entryRule =
+      impactEval.isClosed
+        ? impactEval.noEntryReason
+        : isEn
+          ? `Session: ${marketWindow.entryWindowLabel}. Enter at 09:15 AM open near ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (${risk.actionLabel}). Do not chase above ${fmtCurrency(round2(chaseLimit), m.currency)}.`
+          : `Session: ${marketWindow.entryWindowLabel}. Subha 09:15 AM open par Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} me entry lein (${risk.actionLabel}); ${fmtCurrency(round2(chaseLimit), m.currency)} ke upar chase mat karein.`;
+
+    const exitRule = `Exit at 03:30 PM Market Close (or earlier on T1/T2/SL). Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). ${KAB_EXIT_RULE_EXACT} Target 1: ${fmtCurrency(risk.target1, m.currency)} · Trailed SL: ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)} · Target 2: ${fmtCurrency(risk.target2, m.currency)}.`;
+
+    const rationale = isEn
+      ? `${stock.name} (${m.exchange}) triggered a ${catalystType} catalyst (${marketWindow.entryWindowLabel}) — ${accuracyScore}% accuracy, ${passCount}/8 checks passed (HD Rating ${hdRating}/10).`
+      : `${stock.name} (${m.exchange}) me ${catalystType} news aayi hai (${marketWindow.entryWindowLabel}) — ${accuracyScore}% accuracy, ${passCount}/8 checks pass (HD Rating ${hdRating}/10).`;
+
+    const entryMid = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
+    const liveReturnPct = entryMid > 0 ? round2(((m.currentPrice - entryMid) / entryMid) * 100) : 0;
+
+    const setup: NewsCatalystSetup = {
+      id: `news_${stockMarket}_${stock.symbol}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      symbol: stock.symbol,
+      companyName: m.companyName || stock.name,
+      exchange: m.exchange,
+      sector: stock.sector,
+      currency: m.currency,
+      currentPrice: m.currentPrice,
+      prevClose: m.prevClose,
+      dayChangePct: m.dayChangePct,
+      asOfDate: m.asOfDate,
+      hdRating,
+      accuracyScore,
+      passCount,
+      totalChecks: parameters.length,
+      impactStatus: impactEval.impactStatus,
+      noEntryReason: impactEval.noEntryReason,
+      newsHeadline: headline.title,
+      newsSource: headline.sourceName,
+      newsUrl: headline.link,
+      newsPublishedAt: headline.publishedAt,
+      newsAgeHours: headline.ageHours,
+      catalystType,
+      impactWindowLabel: impactEval.impactWindowLabel,
+      tradingSessionDate: marketWindow.tradingDateLabel,
+      marketSessionStatus: marketWindow.marketSessionStatus,
+      entryWindowStartAt: marketWindow.entryWindowStartAt,
+      entryWindowEndAt: marketWindow.entryWindowEndAt,
+      autoCloseAt: marketWindow.autoCloseAt,
+      entryWindowLabel: marketWindow.entryWindowLabel,
+      callStatus: impactEval.callStatus,
+      isClosed: impactEval.isClosed,
+      calledAt: new Date().toISOString(),
+      closedAt: impactEval.isClosed ? new Date().toISOString() : undefined,
+      closedPrice: impactEval.isClosed ? m.currentPrice : undefined,
+      closedReason: impactEval.isClosed ? impactEval.noEntryReason : undefined,
+      entryPriceRef: entryMid,
+      trailedSl: risk.trailedSlAfterT1,
+      liveReturnPct,
+      outcome: impactEval.callStatus === 'SL_HIT' ? 'LOSS' : impactEval.isClosed ? 'NEUTRAL' : undefined,
+      actionLabel: risk.actionLabel,
+      levelsValid: risk.levelsValid,
+      entryMin: risk.entryMin,
+      entryMax: risk.entryMax,
+      stopLoss: risk.stopLoss,
+      target1: risk.target1,
+      target2: risk.target2,
+      riskReward: risk.riskReward,
+      holdingWindow: 'Open 09:15 AM → Close 03:30 PM',
+      expiryDays: 1,
+      slLogic: risk.slLogic,
+      targetLogic: risk.targetLogic,
+      entryRule,
+      exitRule,
+      rationale,
+      parameters,
+      angleScores: {
+        ...coreEval.angleScores,
+        news: isPositiveSignal ? 8.8 : 7.0,
+      },
+      mtfLeverage: mtfInfo.label,
+      sources: [
+        ...(headline.link
+          ? [
+              {
+                index: 1,
+                title: headline.title,
+                uri: headline.link,
+                domain: headline.sourceName.toLowerCase().replace(/\s+/g, '') || 'news.google.com',
+              },
+            ]
+          : []),
+        {
+          index: 2,
+          title: `${stock.symbol} Live ${m.exchange} Chart`,
+          uri: m.chartUrl,
+          domain: 'finance.yahoo.com',
+        },
+      ],
+      liveCheckedAt: new Date().toISOString(),
+    };
+
+    return setup;
+  });
+
+  const setups = evaluated
+    .filter((s): s is NewsCatalystSetup => s !== null)
+    .sort((a, b) => {
+      if (a.impactStatus !== b.impactStatus) {
+        return a.impactStatus === 'STRONG_BUY_ACTIVE' ? -1 : 1;
+      }
+      return (b.accuracyScore ?? 0) - (a.accuracyScore ?? 0) || b.hdRating - a.hdRating;
+    });
+
+  const activeStrongBuyCount = setups.filter((s) => s.impactStatus === 'STRONG_BUY_ACTIVE').length;
+  const expiredNoEntryCount = setups.filter((s) => s.impactStatus === 'NO_ENTRY_EFFECT_OVER').length;
+
+  const marketNote =
+    setups.length === 0
+      ? isEn
+        ? `Scanned ${allHeadlines.length} headlines (NSE + BSE). No stock currently passes all 8 Strong Buy checks for next open-to-close session.`
+        : `${allHeadlines.length} headlines (NSE + BSE) scan ki gayi. Abhi koi bhi stock pure 8-point Strong Buy filter pass nahi kar raha.`
+      : isEn
+        ? `Scanned ${allHeadlines.length} headlines (NSE + BSE), verified ${matchedEntries.length} stocks: ${activeStrongBuyCount} Ranked Active/Open, ${expiredNoEntryCount} Closed.`
+        : `${allHeadlines.length} headlines (NSE + BSE) scan karke ${matchedEntries.length} stocks verify kiye: ${activeStrongBuyCount} Ranked Live/Open, ${expiredNoEntryCount} Closed.`;
+
+  return {
+    scannedAt: new Date().toISOString(),
+    market,
+    language,
+    totalHeadlinesScanned: allHeadlines.length,
+    matchedStocksEvaluated: matchedEntries.length,
+    activeStrongBuyCount,
+    expiredNoEntryCount,
+    marketNote,
+    setups,
+  };
+}
+
+export async function recheckNewsSetupsLive(
+  setups: Array<{
+    id: string;
+    symbol: string;
+    exchange?: string;
+    currency?: '₹' | '$';
+    entryMax: number;
+    stopLoss: number;
+    target1: number;
+    newsPublishedAt: string;
+    hdRating?: number;
+    passCount?: number;
+  }>,
+  language: ResearchLanguage
+): Promise<NewsRecheckUpdate[]> {
+  const checkedAt = new Date().toISOString();
+  const nowMs = Date.now();
+  const isEn = language === 'en';
+
+  return mapWithConcurrency(setups, 6, async (s) => {
+    const market: SwingMarket = s.exchange === 'BSE' ? 'BSE' : 'NSE';
+    const m = await fetchChartMetrics(s.symbol, market, true);
+    const pubMs = Date.parse(s.newsPublishedAt);
+    const newsAgeHours = Number.isNaN(pubMs)
+      ? 25
+      : Math.max(0, round2((nowMs - pubMs) / (60 * 60 * 1000)));
+
+    const latestPrice = m?.currentPrice || s.entryMax;
+    const prevClose = m?.prevClose || latestPrice;
+    const dayChangePct = m?.dayChangePct ?? 0;
+    const atr14 = m?.atr14 ?? latestPrice * 0.025;
+    const rsi14 = m?.rsi14 ?? 55;
+    const currency: '₹' | '$' = s.currency === '$' ? '$' : '₹';
+
+    // Re-verify live structural Strong Buy gates so weak/illiquid stocks never flip to STRONG_BUY_ACTIVE on recheck
+    const structuralFailReasons: string[] = [];
+    if (m) {
+      const isIlliquid = market === 'BSE' ? m.avgTurnoverCr < 1.5 : m.avgTurnoverCr < 8;
+      if (m.isMultiYearWeak) {
+        structuralFailReasons.push(
+          m.ret3Y <= -10 ? 'multi-year weak trend' : 'deep correction / active downtrend'
+        );
+      }
+      if (isIlliquid) structuralFailReasons.push('low daily liquidity');
+      if (latestPrice < m.ema50 * 0.99) structuralFailReasons.push('price below 50 EMA');
+    }
+    if (typeof s.hdRating === 'number' && s.hdRating < 7.0) {
+      structuralFailReasons.push(`HD Rating ${s.hdRating}/10 (<7.0 Strong Buy gate)`);
+    }
+    if (typeof s.passCount === 'number' && s.passCount < 5) {
+      structuralFailReasons.push(`only ${s.passCount}/8 checks passed`);
+    }
+
+    const qualityFailReason =
+      structuralFailReasons.length > 0
+        ? isEn
+          ? `Closed — failed Strong Buy 8-point filter (${structuralFailReasons.join(', ')}).`
+          : `Closed — Strong Buy 8-point filter pass nahi hua (${structuralFailReasons.join(', ')}).`
+        : undefined;
+
+    const impactEval = evaluateNewsImpactStatus({
+      newsPublishedAt: s.newsPublishedAt,
+      newsAgeHours,
+      currentPrice: latestPrice,
+      dayChangePct,
+      entryMax: s.entryMax,
+      stopLoss: s.stopLoss,
+      target1: s.target1,
+      atr14,
+      rsi14,
+      currency,
+      language,
+      qualityFailReason,
+    });
+
+    return {
+      id: s.id,
+      latestPrice,
+      prevClose,
+      dayChangePct,
+      newsAgeHours,
+      impactStatus: impactEval.impactStatus,
+      noEntryReason: impactEval.noEntryReason,
+      impactWindowLabel: impactEval.impactWindowLabel,
+      callStatus: impactEval.callStatus,
+      isClosed: impactEval.isClosed,
+      entryWindowLabel: impactEval.marketWindow.entryWindowLabel,
+      marketSessionStatus: impactEval.marketWindow.marketSessionStatus,
+      checkedAt,
+    };
+  });
+}
+

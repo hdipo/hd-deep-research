@@ -1,36 +1,49 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BarChart3,
-  Clock,
+  Briefcase,
   Landmark,
+  Loader2,
+  Menu,
   Moon,
+  Newspaper,
   Search,
+  ShieldCheck,
   Sun,
   TrendingUp,
-  Zap,
 } from 'lucide-react';
 import {
   GitHubSyncStatus,
   NavTab,
-  SectionPlan,
+  NewsCatalystSetup,
+  PortfolioHolding,
   StockDeepReport,
-  TradeSetup,
-  TradingSection,
+  UserAppSettings,
 } from './types';
 import { DeepResearchStockView } from './components/DeepResearchStockView';
-import { TradingDeskView } from './components/TradingDeskView';
-import { PerformanceView } from './components/PerformanceView';
+import { LockedDeskView } from './components/LockedDeskView';
+import { PortfolioPrefill, PortfolioView } from './components/PortfolioView';
+import { NewsDeskView } from './components/NewsDeskView';
+import { AppMenuDrawer } from './components/AppMenuDrawer';
+import { PasswordGateScreen, SessionRole } from './components/PasswordGateScreen';
+import { OwnerControlModal } from './components/OwnerControlModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { DEFAULT_GITHUB_REPO_URL, RemoteAppConfig } from './config/appConfig';
-import { fetchAppUpdateSync } from './utils/runtimeApi';
+import { fetchAppUpdateSync, resolveBackendApiBase } from './utils/runtimeApi';
+import { clearAuthToken, setAuthToken, subscribeUnauthorized } from './utils/authSession';
 
-const STORAGE_PLANS = 'hd_trading_desk_plans_v1';
 const STORAGE_DEEP_REPORTS = 'hd_stock_deep_reports_v1';
-const STORAGE_LEGACY_SWING = 'hd_deep_research_swing_plans_v1';
+const STORAGE_PORTFOLIO = 'hd_personal_portfolio_v1';
 const STORAGE_THEME = 'hd_deep_research_theme_v1';
 const STORAGE_REMOTE_CONFIG = 'hd_deep_research_remote_config_v1';
+const STORAGE_USER_SETTINGS = 'hd_user_app_settings_v1';
+
+const DEFAULT_USER_SETTINGS: UserAppSettings = {
+  defaultMarket: 'NSE',
+  language: 'hinglish',
+  compactCards: false,
+};
 
 const NAV_ITEMS: Array<{
   id: NavTab;
@@ -38,60 +51,33 @@ const NAV_ITEMS: Array<{
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'deep_research', label: 'HD Research', shortLabel: 'HD Check', icon: Search },
-  { id: 'swing', label: 'Swing Trading', shortLabel: 'Swing', icon: TrendingUp },
-  { id: 'short_term', label: 'Short Term', shortLabel: 'Short', icon: Clock },
+  { id: 'deep_research', label: 'HD Check', shortLabel: 'Check', icon: Search },
+  { id: 'swing', label: 'Swing', shortLabel: 'Swing', icon: TrendingUp },
   { id: 'long_term', label: 'Long Term', shortLabel: 'Long', icon: Landmark },
-  { id: 'mtf', label: 'MTF', shortLabel: 'MTF', icon: Zap },
-  { id: 'performance', label: 'Performance', shortLabel: 'Stats', icon: BarChart3 },
+  { id: 'portfolio', label: 'Portfolio', shortLabel: 'Portfolio', icon: Briefcase },
+  { id: 'news_desk', label: 'News', shortLabel: 'News', icon: Newspaper },
 ];
 
-function loadInitialPlans(): SectionPlan[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_PLANS);
-    if (raw) {
-      const parsed = JSON.parse(raw) as SectionPlan[];
-      if (Array.isArray(parsed)) return parsed;
-    }
-
-    const legacyRaw = localStorage.getItem(STORAGE_LEGACY_SWING);
-    if (legacyRaw) {
-      const legacy = JSON.parse(legacyRaw) as Array<{
-        monthKey: string;
-        monthLabel: string;
-        market: 'NSE' | 'US';
-        language: 'auto' | 'en' | 'hi' | 'hinglish';
-        setups: Array<Omit<TradeSetup, 'section' | 'hdRating'>>;
-        generatedAt: string;
-      }>;
-      if (Array.isArray(legacy) && legacy.length > 0) {
-        return legacy.map((p) => ({
-          id: `swing_${p.monthKey}`,
-          section: 'swing' as TradingSection,
-          monthKey: p.monthKey,
-          monthLabel: p.monthLabel,
-          market: p.market,
-          language: p.language,
-          setups: (p.setups || []).slice(0, 3).map((s) => ({
-            ...s,
-            section: 'swing',
-            hdRating: 7.8,
-          })),
-          generatedAt: p.generatedAt,
-        }));
-      }
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  return [];
-}
+type AuthPhase = 'checking' | 'setup' | 'locked' | 'unlocked';
 
 function loadInitialDeepReports(): StockDeepReport[] {
   try {
     const raw = localStorage.getItem(STORAGE_DEEP_REPORTS);
     if (raw) {
       const parsed = JSON.parse(raw) as StockDeepReport[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // Ignore
+  }
+  return [];
+}
+
+function loadInitialPortfolio(): PortfolioHolding[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_PORTFOLIO);
+    if (raw) {
+      const parsed = JSON.parse(raw) as PortfolioHolding[];
       if (Array.isArray(parsed)) return parsed;
     }
   } catch {
@@ -107,8 +93,18 @@ function parseRepoOwnerAndName(url: string): { owner: string; repo: string } | n
 }
 
 export default function App() {
+  const [authPhase, setAuthPhase] = useState<AuthPhase>('checking');
+  const [authRole, setAuthRole] = useState<SessionRole | null>(null);
+  const [keyLabel, setKeyLabel] = useState<string | null>(null);
+  const [lockEnabled, setLockEnabled] = useState(true);
+  const [lockMessage, setLockMessage] = useState<string>('');
+  const [ownerModalOpen, setOwnerModalOpen] = useState(false);
+  const [ownerLoginPrompt, setOwnerLoginPrompt] = useState(false);
+
   const [activeTab, setActiveTab] = useState<NavTab>('deep_research');
   const [pendingDeepSymbol, setPendingDeepSymbol] = useState<string | null>(null);
+  const [pendingPortfolioPrefill, setPendingPortfolioPrefill] =
+    useState<PortfolioPrefill | null>(null);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -121,9 +117,11 @@ export default function App() {
     }
   });
 
-  const [plans, setPlans] = useState<SectionPlan[]>(() => loadInitialPlans());
   const [deepReports, setDeepReports] = useState<StockDeepReport[]>(() =>
     loadInitialDeepReports()
+  );
+  const [portfolioHoldings, setPortfolioHoldings] = useState<PortfolioHolding[]>(() =>
+    loadInitialPortfolio()
   );
 
   const [remoteConfig, setRemoteConfig] = useState<RemoteAppConfig | null>(() => {
@@ -135,9 +133,99 @@ export default function App() {
     }
   });
 
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [userSettings, setUserSettings] = useState<UserAppSettings>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_USER_SETTINGS);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<UserAppSettings>;
+        return {
+          defaultMarket: parsed.defaultMarket === 'BSE' ? 'BSE' : 'NSE',
+          language:
+            parsed.language === 'en' || parsed.language === 'hi' || parsed.language === 'hinglish'
+              ? parsed.language
+              : 'hinglish',
+          compactCards: Boolean(parsed.compactCards),
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_USER_SETTINGS;
+  });
+
   const [syncStatus, setSyncStatus] = useState<GitHubSyncStatus | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const lastUpdateCheckRef = useRef<number>(0);
+
+  // Check server-side auth gate status on startup (reuses valid 24h HttpOnly session cookie)
+  const checkAuthStatus = useCallback(async () => {
+    try {
+      const apiBase = resolveBackendApiBase(remoteConfig?.apiBaseUrl);
+      const res = await fetch(`${apiBase}/api/auth/status`, {
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        setAuthPhase('locked');
+        return;
+      }
+      const data = (await res.json()) as {
+        configured?: boolean;
+        lockEnabled?: boolean;
+        lockMessage?: string;
+        authenticated?: boolean;
+        role?: SessionRole | null;
+        keyLabel?: string | null;
+      };
+      const isLockOn = data.lockEnabled !== false;
+      setLockEnabled(isLockOn);
+      setLockMessage(typeof data.lockMessage === 'string' ? data.lockMessage : '');
+
+      if (!data.configured) {
+        setAuthPhase('setup');
+      } else if (data.authenticated || !isLockOn) {
+        setAuthRole(data.role || null);
+        setKeyLabel(data.keyLabel || null);
+        setAuthPhase('unlocked');
+      } else {
+        setAuthPhase('locked');
+      }
+    } catch {
+      setAuthPhase('locked');
+    }
+  }, [remoteConfig?.apiBaseUrl]);
+
+  useEffect(() => {
+    void checkAuthStatus();
+  }, [checkAuthStatus]);
+
+  // If any protected API returns 401 (expired/revoked password), cleanly lock the app
+  useEffect(() => {
+    return subscribeUnauthorized(() => {
+      setMenuOpen(false);
+      setOwnerModalOpen(false);
+      setAuthRole(null);
+      setKeyLabel(null);
+      setAuthPhase('locked');
+    });
+  }, []);
+
+  useEffect(() => {
+    delete document.documentElement.dataset.ui;
+    try {
+      localStorage.removeItem('hd_ui_variant_v1');
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_USER_SETTINGS, JSON.stringify(userSettings));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [userSettings]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -155,19 +243,19 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_PLANS, JSON.stringify(plans.slice(0, 48)));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [plans]);
-
-  useEffect(() => {
-    try {
       localStorage.setItem(STORAGE_DEEP_REPORTS, JSON.stringify(deepReports.slice(0, 20)));
     } catch {
       // Ignore storage quota errors
     }
   }, [deepReports]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_PORTFOLIO, JSON.stringify(portfolioHoldings.slice(0, 40)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [portfolioHoldings]);
 
   const checkForUpdates = useCallback(async (force = false) => {
     const now = Date.now();
@@ -213,8 +301,9 @@ export default function App() {
     }
   }, []);
 
-  // Automatic check for APK updates / remote config on launch, app resume, and reconnect
+  // Only check for updates once unlocked
   useEffect(() => {
+    if (authPhase !== 'unlocked') return;
     checkForUpdates(true);
 
     const handleVisibility = () => {
@@ -232,46 +321,51 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
     };
-  }, [checkForUpdates]);
+  }, [authPhase, checkForUpdates]);
 
-  const handleSavePlan = (nextPlan: SectionPlan) => {
-    setPlans((prev) => {
-      const enteredSetups = nextPlan.setups.filter((s) => s.status === 'entered');
-      const otherSetups = nextPlan.setups.filter((s) => s.status !== 'entered').slice(0, 20);
-      const normalized: SectionPlan = {
-        ...nextPlan,
-        setups: [...enteredSetups, ...otherSetups],
-      };
-      const filtered = prev.filter((p) => p.id !== normalized.id);
-      return [normalized, ...filtered].slice(0, 48);
+  const handleAuthenticated = (payload: {
+    token: string;
+    role: SessionRole;
+    keyLabel?: string | null;
+    envManaged: boolean;
+    lockEnabled: boolean;
+  }) => {
+    setAuthToken(payload.token);
+    setAuthRole(payload.role);
+    setKeyLabel(payload.keyLabel || null);
+    setLockEnabled(payload.lockEnabled);
+    setAuthPhase('unlocked');
+    if (ownerLoginPrompt) {
+      setOwnerLoginPrompt(false);
+      if (payload.role === 'owner') {
+        setOwnerModalOpen(true);
+      }
+    }
+  };
+
+  const handleLockApp = () => {
+    clearAuthToken();
+    const apiBase = resolveBackendApiBase(remoteConfig?.apiBaseUrl);
+    void fetch(`${apiBase}/api/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'HDResearch' },
+    }).catch(() => {
+      // Ignore network errors while locking locally
     });
+    setMenuOpen(false);
+    setOwnerModalOpen(false);
+    setAuthRole(null);
+    setKeyLabel(null);
+    if (lockEnabled) {
+      setAuthPhase('locked');
+    }
   };
 
-  const handleUpdateSetup = (planId: string, updatedSetup: TradeSetup) => {
-    setPlans((prev) =>
-      prev.map((plan) => {
-        if (plan.id !== planId) return plan;
-        return {
-          ...plan,
-          generatedAt: new Date().toISOString(),
-          setups: plan.setups.map((s) => (s.id === updatedSetup.id ? updatedSetup : s)),
-        };
-      })
-    );
-  };
-
-  const handleDeleteSetup = (planId: string, setupId: string) => {
-    setPlans((prev) =>
-      prev.map((plan) => {
-        if (plan.id !== planId) return plan;
-        return {
-          ...plan,
-          generatedAt: new Date().toISOString(),
-          setups: plan.setups.filter((s) => s.id !== setupId),
-        };
-      })
-    );
-  };
+  const handleOwnerLockStateChanged = useCallback((nextLock: boolean, nextMessage: string) => {
+    setLockEnabled(nextLock);
+    setLockMessage(nextMessage);
+  }, []);
 
   const handleSaveDeepReport = (report: StockDeepReport) => {
     setDeepReports((prev) => {
@@ -289,138 +383,93 @@ export default function App() {
     setActiveTab('deep_research');
   };
 
-  const handleAddDeepReportToSection = (report: StockDeepReport, section: TradingSection) => {
-    const now = new Date();
-    const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const monthLabel = now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-    const planId = `${section}_${monthKey}`;
+  const handleQuickAddPortfolio = (prefill: PortfolioPrefill) => {
+    setPendingPortfolioPrefill(prefill);
+    setActiveTab('portfolio');
+  };
 
-    const sectionExpiryBounds: Record<TradingSection, [number, number, number]> = {
-      mtf: [5, 14, 12],
-      swing: [7, 30, 21],
-      short_term: [32, 88, 65],
-      long_term: [370, 730, 450],
-    };
-    const targetPlan = report.sectionPlans?.[section];
-    const [minExp, maxExp, fallbackExp] = sectionExpiryBounds[section];
-    const resolvedExpiryDays = targetPlan
-      ? targetPlan.expiryDays
-      : report.expiryDays && report.expiryDays >= minExp && report.expiryDays <= maxExp
-        ? report.expiryDays
-        : fallbackExp;
-    const callDateLabel = now
-      .toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })
-      .toUpperCase();
-    const callExpiryLabel = new Date(
-      now.getTime() + resolvedExpiryDays * 24 * 60 * 60 * 1000
-    )
-      .toLocaleDateString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        ...(section === 'long_term' ? { year: 'numeric' as const } : {}),
-      })
-      .toUpperCase();
-
-    const effEntryMin = targetPlan ? targetPlan.entryMin : report.entryMin;
-    const effEntryMax = targetPlan ? targetPlan.entryMax : report.entryMax;
-    const effStopLoss = targetPlan ? targetPlan.stopLoss : report.stopLoss;
-    const effTarget1 = targetPlan ? targetPlan.target1 : report.target1;
-    const effTarget2 = targetPlan ? targetPlan.target2 : report.target2;
-    const effRR = targetPlan ? targetPlan.riskReward : report.riskReward;
-    const effWindow = targetPlan ? targetPlan.holdingWindow : report.holdingWindow;
-    const effSlLogic = targetPlan ? targetPlan.slLogic : report.slLogic;
-    const effTargetLogic = targetPlan ? targetPlan.targetLogic : report.targetLogic;
-    const effExpiryLogic = targetPlan ? targetPlan.expiryLogic : report.expiryLogic;
-
-    const newSetup: TradeSetup = {
-      id: `${section}_hdr_${Date.now()}`,
-      section,
-      symbol: report.symbol,
-      companyName: report.companyName,
-      exchange: report.exchange,
-      sector: report.sector,
-      currency: report.currency,
-      direction: effStopLoss > effEntryMax ? 'Short' : 'Long',
-      currentPrice: report.currentPrice,
-      prevClose: report.prevClose,
-      dayChangePct: report.dayChangePct,
-      asOfDate: report.asOfDate,
-      callDate: callDateLabel,
-      callExpiryDate: callExpiryLabel,
-      hdRating: report.hdRating,
-      angleScores: {
-        technical: report.angles.technical.score,
-        priceAction: report.angles.priceAction.score,
-        fundamentals: report.angles.fundamentals.score,
-        news: report.angles.news.score,
-        safety: report.angles.safety.score,
-      },
-      parameters: report.parameters || [],
-      entryMin: effEntryMin,
-      entryMax: effEntryMax,
-      stopLoss: effStopLoss,
-      target1: effTarget1,
-      target2: effTarget2,
-      riskReward: effRR,
-      holdingWindow: effWindow,
-      expiryDays: resolvedExpiryDays,
-      slLogic: effSlLogic,
-      targetLogic: effTargetLogic,
-      expiryLogic: effExpiryLogic,
-      setupType: report.verdict,
-      entryRule: report.entryRule,
-      exitRule: targetPlan
-        ? `Strict SL ${report.currency}${effStopLoss} (${effSlLogic}). Target 1 (${report.currency}${effTarget1}) par 50% book karke Target 2 (${report.currency}${effTarget2}) tak trail karein.`
-        : report.exitRule,
-      rationale: report.simpleSummary,
-      strengths: report.strengths.slice(0, 3),
-      weaknesses: report.weaknesses.slice(0, 3),
-      trapWarning: report.trapAlert,
-      newsSummary: report.angles.news.summary,
-      mtfLeverage:
-        section === 'mtf'
-          ? report.mtfLeverage || (report.mtfEligible ? '2x–3x MTF' : 'Cash Only (Verify MTF)')
-          : '',
-      status: 'watching',
-      sources: report.sources,
-      createdAt: new Date().toISOString(),
-    };
-
-    setPlans((prev) => {
-      const existing = prev.find((p) => p.id === planId);
-      const existingList = existing?.setups || [];
-      const lockedEntered = existingList.filter((s) => s.status === 'entered');
-      const lockedSymbols = new Set(lockedEntered.map((s) => s.symbol.toUpperCase()));
-      const otherExisting = existingList.filter(
-        (s) =>
-          s.status !== 'entered' &&
-          s.symbol.toUpperCase() !== newSetup.symbol.toUpperCase()
-      );
-      const merged = lockedSymbols.has(newSetup.symbol.toUpperCase())
-        ? existingList
-        : [...lockedEntered, newSetup, ...otherExisting.slice(0, 15)];
-      const nextPlan: SectionPlan = {
-        id: planId,
-        section,
-        monthKey,
-        monthLabel,
-        market: report.market,
-        language: report.language,
-        asOfDate: report.asOfDate,
-        marketNote: existing?.marketNote || '',
-        setups: merged,
-        generatedAt: new Date().toISOString(),
-      };
-      const rest = prev.filter((p) => p.id !== planId);
-      return [nextPlan, ...rest].slice(0, 48);
+  const handleAddNewsToPortfolio = (item: NewsCatalystSetup) => {
+    handleQuickAddPortfolio({
+      symbol: item.symbol,
+      companyName: item.companyName,
+      market: item.exchange === 'BSE' ? 'BSE' : 'NSE',
+      entryPrice: item.currentPrice,
+      purpose: 'swing',
+      buyDate: new Date().toISOString().slice(0, 10),
     });
   };
 
+  const handleSaveHolding = (holding: PortfolioHolding) => {
+    setPortfolioHoldings((prev) => {
+      const existsIdx = prev.findIndex((h) => h.id === holding.id);
+      if (existsIdx >= 0) {
+        const next = [...prev];
+        next[existsIdx] = holding;
+        return next;
+      }
+      return [holding, ...prev].slice(0, 40);
+    });
+  };
+
+  const handleDeleteHolding = (id: string) => {
+    setPortfolioHoldings((prev) => prev.filter((h) => h.id !== id));
+  };
+
+  const handleImportHoldings = (incoming: PortfolioHolding[]) => {
+    const valid = incoming
+      .filter((h) => h && typeof h.symbol === 'string' && h.symbol.trim().length > 0)
+      .slice(0, 40)
+      .map((h, idx) => ({
+        id: h.id || `pf_imp_${Date.now()}_${idx}`,
+        symbol: h.symbol.trim().toUpperCase(),
+        companyName: h.companyName,
+        market: (h.market === 'BSE' ? 'BSE' : 'NSE') as 'NSE' | 'BSE',
+        entryPrice: Math.max(0.01, Number(h.entryPrice) || 0),
+        quantity: Math.max(0.001, Number(h.quantity) || 1),
+        buyDate:
+          typeof h.buyDate === 'string' && h.buyDate.trim()
+            ? h.buyDate.trim().slice(0, 10)
+            : undefined,
+        purpose: (h.purpose === 'long_term' ? 'long_term' : 'swing') as 'swing' | 'long_term',
+        addedAt: h.addedAt || new Date().toISOString(),
+        notes: h.notes,
+      }));
+    if (valid.length > 0) {
+      setPortfolioHoldings(valid);
+    }
+  };
+
+  if (authPhase === 'checking') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F6F7F9] dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300">
+        <div className="flex items-center gap-2.5 text-sm font-medium">
+          <Loader2 className="w-4 h-4 animate-spin text-blue-700 dark:text-blue-400" />
+          <span>Checking access...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (authPhase === 'setup' || authPhase === 'locked' || ownerLoginPrompt) {
+    return (
+      <PasswordGateScreen
+        mode={ownerLoginPrompt ? 'login' : authPhase === 'setup' ? 'setup' : 'login'}
+        ownerOnly={ownerLoginPrompt}
+        lockMessage={lockMessage}
+        darkMode={darkMode}
+        remoteConfig={remoteConfig}
+        onToggleDarkMode={() => setDarkMode((v) => !v)}
+        onCancelOwnerLogin={ownerLoginPrompt ? () => setOwnerLoginPrompt(false) : undefined}
+        onSwitchToLogin={() => setAuthPhase('locked')}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F7F9] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100">
-      {/* Desktop Top Navigation Bar (Strict 3-zone contract) */}
+      {/* Desktop Top Navigation Bar (5 Focused Tabs) */}
       <header className="hidden lg:flex sticky top-0 z-30 h-16 items-center justify-between gap-8 px-8 bg-white/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
           onClick={() => setActiveTab('deep_research')}
@@ -429,7 +478,6 @@ export default function App() {
           HD Deep Research
         </button>
 
-        {/* Zone 2: Clean Single-Line Nav Links */}
         <nav aria-label="Trading navigation" className="flex items-center gap-6 text-sm font-medium">
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
@@ -450,13 +498,31 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {authRole === 'owner' && (
+            <button
+              type="button"
+              onClick={() => setOwnerModalOpen(true)}
+              aria-label="Open Owner Control Panel"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>Owner</span>
+            </button>
+          )}
           <PWAInstallButton />
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Open menu"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
         </div>
       </header>
 
-      {/* Mobile Native Android Top App Bar (Edge-to-Edge safe area compliant) */}
+      {/* Mobile Native Android Top App Bar */}
       <header className="lg:hidden sticky top-0 z-30 pt-safe bg-white/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
         <div className="h-[52px] px-4 flex items-center justify-between gap-3">
           <button
@@ -464,26 +530,32 @@ export default function App() {
             onClick={() => setActiveTab('deep_research')}
             className="flex items-center gap-2.5 min-w-0"
           >
-            <img
-              src="/icon.svg"
-              alt=""
-              className="w-7 h-7 rounded-lg shrink-0"
-            />
+            <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg shrink-0" />
             <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate font-display">
               HD Deep Research
             </span>
           </button>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
+            {authRole === 'owner' && (
+              <button
+                type="button"
+                onClick={() => setOwnerModalOpen(true)}
+                aria-label="Owner Control Panel"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 transition-colors"
+              >
+                <ShieldCheck className="w-5 h-5" />
+              </button>
+            )}
+            <PWAInstallButton compact />
             <button
               type="button"
-              onClick={() => setDarkMode((v) => !v)}
-              aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Open menu"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
-              {darkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+              <Menu className="w-5 h-5" />
             </button>
-            <PWAInstallButton compact />
           </div>
         </div>
       </header>
@@ -502,37 +574,49 @@ export default function App() {
             reports={deepReports}
             pendingSymbol={pendingDeepSymbol}
             remoteConfig={remoteConfig}
+            userSettings={userSettings}
             onConsumePendingSymbol={() => setPendingDeepSymbol(null)}
             onSaveReport={handleSaveDeepReport}
             onDeleteReport={handleDeleteDeepReport}
-            onAddToSection={handleAddDeepReportToSection}
+            onAddToPortfolio={handleQuickAddPortfolio}
           />
-        ) : activeTab === 'performance' ? (
-          <PerformanceView
-            plans={plans}
-            darkMode={darkMode}
-            onNavigateTab={setActiveTab}
+        ) : activeTab === 'swing' || activeTab === 'long_term' ? (
+          <LockedDeskView
+            section={activeTab}
+            remoteConfig={remoteConfig}
+            userSettings={userSettings}
+            portfolioSymbols={portfolioHoldings.map((h) => h.symbol)}
+            onOpenDeepResearch={handleOpenDeepResearch}
+            onQuickAddPortfolio={handleQuickAddPortfolio}
+          />
+        ) : activeTab === 'portfolio' ? (
+          <PortfolioView
+            holdings={portfolioHoldings}
+            pendingPrefill={pendingPortfolioPrefill}
+            remoteConfig={remoteConfig}
+            userSettings={userSettings}
+            onConsumePrefill={() => setPendingPortfolioPrefill(null)}
+            onSaveHolding={handleSaveHolding}
+            onDeleteHolding={handleDeleteHolding}
+            onImportHoldings={handleImportHoldings}
             onOpenDeepResearch={handleOpenDeepResearch}
           />
         ) : (
-          <TradingDeskView
-            section={activeTab}
-            plans={plans}
+          <NewsDeskView
             remoteConfig={remoteConfig}
-            onSavePlan={handleSavePlan}
-            onUpdateSetup={handleUpdateSetup}
-            onDeleteSetup={handleDeleteSetup}
+            userSettings={userSettings}
             onOpenDeepResearch={handleOpenDeepResearch}
+            onAddToPortfolio={handleAddNewsToPortfolio}
           />
         )}
       </main>
 
-      {/* Quiet Desktop Footer with Theme Switcher */}
+      {/* Quiet Desktop Footer */}
       <footer className="hidden lg:flex items-center justify-between gap-4 px-8 py-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
         <div className="flex items-center gap-2.5">
           <span>HD Deep Research</span>
           <span aria-hidden="true">·</span>
-          <span>HD Check · Swing · Short Term · Long Term · MTF · Performance</span>
+          <span>HD Check · Swing · Long Term · Portfolio · News</span>
         </div>
         <button
           type="button"
@@ -544,12 +628,12 @@ export default function App() {
         </button>
       </footer>
 
-      {/* Mobile Native Android Bottom Navigation Bar (6 clean tabs) */}
+      {/* Mobile Native Android Bottom Navigation Bar (5 clean spacious tabs) */}
       <nav
         aria-label="Trading navigation"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#131A26]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
       >
-        <div className="grid grid-cols-6 h-[60px]">
+        <div className="grid grid-cols-5 h-[62px]">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -570,9 +654,9 @@ export default function App() {
                     isActive ? 'bg-blue-50 dark:bg-blue-950/70' : ''
                   }`}
                 >
-                  <Icon className="w-5 h-5" />
+                  <Icon className="w-[19px] h-[19px]" />
                 </span>
-                <span className="text-[10px] font-medium tracking-tight mt-0.5 leading-none whitespace-nowrap">
+                <span className="text-[10.5px] font-medium tracking-tight mt-0.5 leading-none whitespace-nowrap">
                   {item.shortLabel}
                 </span>
               </button>
@@ -580,6 +664,33 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      <AppMenuDrawer
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((v) => !v)}
+        settings={userSettings}
+        onUpdateSettings={setUserSettings}
+        syncStatus={syncStatus}
+        remoteConfig={remoteConfig}
+        isCheckingUpdate={isCheckingUpdate}
+        onRecheckUpdate={() => checkForUpdates(true)}
+        authRole={authRole}
+        keyLabel={keyLabel}
+        lockEnabled={lockEnabled}
+        onLockApp={handleLockApp}
+        onOpenOwnerPanel={() => setOwnerModalOpen(true)}
+        onRequestOwnerLogin={() => setOwnerLoginPrompt(true)}
+      />
+
+      <OwnerControlModal
+        open={ownerModalOpen}
+        onClose={() => setOwnerModalOpen(false)}
+        remoteConfig={remoteConfig}
+        onLockStateChanged={handleOwnerLockStateChanged}
+        onOwnerTokenRotated={(newToken) => setAuthToken(newToken)}
+      />
 
       <OfflineIndicator />
     </div>

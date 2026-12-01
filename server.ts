@@ -10,9 +10,22 @@ import {
   computeDynamicMtfLeverage,
   fetchChartMetrics,
   fetchLiveFundamentals,
+  recheckNewsSetupsLive,
   recheckSetupsLive,
+  scanBreakingNewsLive,
   scanUniverseLive,
 } from './server/marketEngine.ts';
+import {
+  analyzePortfolioHoldings,
+  getLockedDeskCalls,
+} from './server/lockedCallsEngine.ts';
+import {
+  getNewsCallsLedger,
+  recheckAndPersistNewsCalls,
+  scanAndPersistNewsCalls,
+} from './server/newsCallsStore.ts';
+import { mountAuthGate } from './server/authGate.ts';
+import type { PortfolioHolding } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -114,8 +127,9 @@ async function startServer() {
       origin === 'capacitor://localhost'
     ) {
       res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
     }
     if (req.method === 'OPTIONS') {
       res.sendStatus(204);
@@ -128,6 +142,9 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, model: MODEL_FREE });
   });
+
+  // Server-side password gate protecting all private /api/* routes
+  mountAuthGate(app);
 
   // Real GitHub repository metadata, tree, languages, and README
   app.get('/api/github/repo', async (req, res) => {
@@ -767,7 +784,7 @@ async function startServer() {
   const handleSectionStockScan = async (req: express.Request, res: express.Response) => {
     const body = req.body as {
       section?: 'swing' | 'short_term' | 'long_term' | 'mtf';
-      market?: 'NSE' | 'US';
+      market?: 'NSE' | 'BSE';
       universe?: 'nifty500' | 'nifty1000';
       count?: number;
       language?: 'auto' | 'en' | 'hi' | 'hinglish';
@@ -783,7 +800,7 @@ async function startServer() {
         ? body.section
         : 'swing';
 
-    const market: 'NSE' | 'US' = body.market === 'US' ? 'US' : 'NSE';
+    const market: 'NSE' | 'BSE' = body.market === 'BSE' ? 'BSE' : 'NSE';
     const universe: 'nifty500' | 'nifty1000' =
       body.universe === 'nifty1000' ? 'nifty1000' : 'nifty500';
     const count = Math.max(1, Math.min(3, Number(body.count || 3)));
@@ -795,7 +812,7 @@ async function startServer() {
     const monthLabel =
       body.monthLabel ||
       now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-    const currency = market === 'NSE' ? '₹' : '$';
+    const currency: '₹' = '₹';
     const marketDesc =
       market === 'NSE'
         ? 'Indian stock market (NSE liquid large-cap & quality mid-cap stocks in INR ₹)'
@@ -1298,19 +1315,19 @@ ${groundedNotes}`,
   app.post('/api/stocks/deep-research', async (req, res) => {
     const body = req.body as {
       query?: string;
-      market?: 'NSE' | 'US';
+      market?: 'NSE' | 'BSE';
       language?: 'auto' | 'en' | 'hi' | 'hinglish';
     };
 
     const query = (body.query || '').trim();
     if (!query || query.length < 2) {
-      res.status(400).json({ error: 'Kisi stock ka naam ya symbol likho (e.g. TRENT, BEL, TATAMOTORS, NVDA).' });
+      res.status(400).json({ error: 'Kisi stock ka naam ya symbol likho (e.g. TRENT, BEL, RELIANCE, HDFCBANK).' });
       return;
     }
 
-    const market: 'NSE' | 'US' = body.market === 'US' ? 'US' : 'NSE';
+    const market: 'NSE' | 'BSE' = body.market === 'BSE' ? 'BSE' : 'NSE';
     const language = body.language || 'hinglish';
-    const currency = market === 'NSE' ? '₹' : '$';
+    const currency: '₹' = '₹';
     const todayIsoDate = new Date().toISOString().slice(0, 10);
 
     const langDirective =
@@ -1335,7 +1352,7 @@ ${groundedNotes}`,
       // Stage 1: Exhaustive 360-degree live Google Search research on the requested stock
       const searchResp = await ai.models.generateContent({
         model: MODEL_FREE,
-        contents: `Perform an exhaustive, 360-degree HD Deep Research analysis on the stock "${query}" (Primary market preference: ${market === 'NSE' ? 'India NSE/BSE in INR ₹' : 'US NYSE/NASDAQ in USD $'}, auto-detect if the user typed a US or Indian stock). Today's date: ${todayIsoDate}.
+        contents: `Perform an exhaustive, 360-degree HD Deep Research analysis on the Indian stock "${query}" (Preferred exchange: ${market === 'BSE' ? 'India BSE in INR ₹' : 'India NSE in INR ₹'}). Today's date: ${todayIsoDate}.
 
 Use Google Search to gather real, latest verified data across EVERY SINGLE ANGLE (do not miss any angle):
 1. LATEST PRICE & PREVIOUS TRADING DAY CLOSE: Current market price, previous day closing price, 52-week high/low, trading date.
@@ -1554,8 +1571,9 @@ ${researchNotes}`,
       });
 
       const d = JSON.parse((structuredResp.text || '{}').trim()) as Record<string, unknown>;
-      const detectedCurr: '₹' | '$' = d.currency === '$' ? '$' : d.currency === '₹' ? '₹' : currency;
-      const detectedMarket: 'NSE' | 'US' = detectedCurr === '$' ? 'US' : 'NSE';
+      const detectedCurr: '₹' | '$' = '₹';
+      const detectedMarket: 'NSE' | 'BSE' =
+        String(d.exchange || '').toUpperCase().includes('BSE') ? 'BSE' : market;
       const rawFit = String(d.bestFitSection || 'swing');
       const bestFitSection: 'swing' | 'short_term' | 'long_term' | 'mtf' | 'avoid' =
         rawFit === 'swing' ||
@@ -1912,6 +1930,144 @@ ${notes}`,
       res.json({ updates, checkedAt });
     } catch (err) {
       res.status(500).json({ error: formatGeminiError(err) });
+    }
+  });
+
+  // Dedicated Market-Hours Breaking News Strong Buy Scanner & Persistent Call Record
+  app.get('/api/news/calls', async (req, res) => {
+    const market: 'NSE' | 'BSE' =
+      String(req.query.market || 'NSE').toUpperCase() === 'BSE' ? 'BSE' : 'NSE';
+    const rawLang = String(req.query.language || 'hinglish');
+    const language: 'auto' | 'en' | 'hi' | 'hinglish' =
+      rawLang === 'en' || rawLang === 'hi' || rawLang === 'auto' ? rawLang : 'hinglish';
+
+    try {
+      const result = await getNewsCallsLedger({ market, language });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'News calls ledger sync failed.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.post('/api/news/scan', async (req, res) => {
+    const body = req.body as {
+      market?: 'NSE' | 'BSE';
+      language?: 'auto' | 'en' | 'hi' | 'hinglish';
+      symbolQuery?: string;
+    };
+    const market: 'NSE' | 'BSE' = body.market === 'BSE' ? 'BSE' : 'NSE';
+    const language: 'auto' | 'en' | 'hi' | 'hinglish' =
+      body.language === 'en' || body.language === 'hi' || body.language === 'auto'
+        ? body.language
+        : 'hinglish';
+    const symbolQuery = typeof body.symbolQuery === 'string' ? body.symbolQuery.trim().slice(0, 40) : '';
+
+    try {
+      const result = await scanAndPersistNewsCalls({ market, language, symbolQuery });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'News scan failed. Please retry.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.post('/api/news/recheck', async (req, res) => {
+    const body = req.body as {
+      market?: 'NSE' | 'BSE';
+      language?: 'auto' | 'en' | 'hi' | 'hinglish';
+      setups?: Array<{
+        id: string;
+        symbol: string;
+        exchange?: string;
+        currency?: '₹' | '$';
+        entryMax: number;
+        stopLoss: number;
+        target1: number;
+        newsPublishedAt: string;
+        hdRating?: number;
+        passCount?: number;
+      }>;
+    };
+    const setups = Array.isArray(body.setups) ? body.setups.slice(0, 20) : [];
+    const market: 'NSE' | 'BSE' | undefined =
+      body.market === 'BSE' ? 'BSE' : body.market === 'NSE' ? 'NSE' : undefined;
+    const language: 'auto' | 'en' | 'hi' | 'hinglish' =
+      body.language === 'en' || body.language === 'hi' || body.language === 'auto'
+        ? body.language
+        : 'hinglish';
+
+    try {
+      const result = await recheckAndPersistNewsCalls({ setups, market, language });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Live news impact recheck failed.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  // Deterministic Locked System Calls (Swing 1W–2M & Long Term 1Y+) with Live/Closed 3M Ledger
+  app.get('/api/locked-calls', async (req, res) => {
+    const rawSection = String(req.query.section || 'swing');
+    const section: 'swing' | 'long_term' = rawSection === 'long_term' ? 'long_term' : 'swing';
+    const market: 'NSE' | 'BSE' = String(req.query.market || 'NSE').toUpperCase() === 'BSE' ? 'BSE' : 'NSE';
+    const rawLang = String(req.query.language || 'hinglish');
+    const language: 'auto' | 'en' | 'hi' | 'hinglish' =
+      rawLang === 'en' || rawLang === 'hi' || rawLang === 'auto' ? rawLang : 'hinglish';
+    const evaluateNew =
+      req.query.evaluateNew === '1' || req.query.evaluateNew === 'true';
+
+    try {
+      const data = await getLockedDeskCalls({ section, market, language, evaluateNew });
+      res.json(data);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Locked calls sync failed. Please retry.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  // Personal Portfolio Advisor (Purpose-Based: Swing 1W–2M vs Long Term 1Y+)
+  app.post('/api/portfolio/analyze', async (req, res) => {
+    const body = req.body as {
+      language?: 'auto' | 'en' | 'hi' | 'hinglish';
+      holdings?: Array<Partial<PortfolioHolding>>;
+    };
+    const rawHoldings = Array.isArray(body.holdings) ? body.holdings : [];
+    const sanitized: PortfolioHolding[] = rawHoldings
+      .filter((h) => typeof h?.symbol === 'string' && h.symbol.trim().length > 0)
+      .slice(0, 40)
+      .map((h, idx) => ({
+        id: typeof h.id === 'string' && h.id ? h.id : `pf_${Date.now()}_${idx}`,
+        symbol: String(h.symbol).trim().slice(0, 30),
+        companyName: typeof h.companyName === 'string' ? h.companyName.trim().slice(0, 80) : undefined,
+        market: h.market === 'BSE' ? 'BSE' : 'NSE',
+        entryPrice: Math.max(0.01, Number(h.entryPrice) || 0),
+        quantity: Math.max(0.001, Number(h.quantity) || 1),
+        purpose: h.purpose === 'long_term' ? 'long_term' : 'swing',
+        buyDate:
+          typeof h.buyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h.buyDate.trim())
+            ? h.buyDate.trim()
+            : undefined,
+        addedAt: typeof h.addedAt === 'string' ? h.addedAt : new Date().toISOString(),
+        notes: typeof h.notes === 'string' ? h.notes.slice(0, 140) : undefined,
+      }));
+
+    if (sanitized.length === 0) {
+      res.json({ checkedAt: new Date().toISOString(), language: 'hinglish', items: [] });
+      return;
+    }
+
+    const language: 'auto' | 'en' | 'hi' | 'hinglish' =
+      body.language === 'en' || body.language === 'hi' || body.language === 'auto'
+        ? body.language
+        : 'hinglish';
+
+    try {
+      const result = await analyzePortfolioHoldings(sanitized, language);
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Portfolio live analysis failed.';
+      res.status(502).json({ error: msg });
     }
   });
 
