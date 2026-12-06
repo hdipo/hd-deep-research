@@ -788,21 +788,21 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
     return (
       <article
         key={call.id}
-        className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 hover:border-blue-400/80 dark:hover:border-blue-700 transition-all p-4 flex flex-col justify-between gap-3 shadow-2xs"
+        className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 hover:border-blue-400/80 dark:hover:border-blue-700 transition-all p-2.5 sm:p-3 flex flex-col justify-between gap-2 shadow-2xs"
       >
-        {/* Clickable Stock Header — Exact Long Term Card Rhythm */}
+        {/* Clickable Stock Header — Compact High-Density Rhythm */}
         <button
           type="button"
           onClick={() => setSelectedCall(call)}
-          className="w-full text-left space-y-2.5 group focus-visible:outline-2 focus-visible:outline-blue-600 rounded-xl"
+          className="w-full text-left space-y-1.5 group focus-visible:outline-2 focus-visible:outline-blue-600 rounded-lg"
         >
           {/* Row 1: Rank + Stock Symbol + Side + Status Left | Real Stock Price Right */}
-          <div className="flex items-start justify-between gap-2.5">
+          <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1">
                 {!isTerminal && (
                   <span
-                    className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${
+                    className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums leading-none ${
                       isWatchlist
                         ? 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                         : call.rank === 1
@@ -811,17 +811,17 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                     }`}
                   >
                     {isWatchlist
-                      ? 'WATCHLIST'
+                      ? 'WATCH'
                       : call.rank === 1
-                        ? '#1 Top Pick'
+                        ? '#1 Top'
                         : `#${call.rank}`}
                   </span>
                 )}
-                <h2 className="text-[19px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors leading-tight">
+                <h2 className="text-[16px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors leading-tight">
                   {call.symbol}
                 </h2>
                 <span
-                  className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10.5px] font-extrabold ${
+                  className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
                     call.side === 'BUY'
                       ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
                       : 'bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900'
@@ -832,154 +832,129 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                 {!isWatchlist && renderStatusPill(call.status)}
               </div>
 
-              <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
-                {call.companyName} · {call.exchange} · {formatCategoryLabel(call.category)}
-              </div>
-
-              <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
-                  Score {call.score.toFixed(1)}/10
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
+                <span className="truncate max-w-[165px] sm:max-w-[220px]">{call.companyName}</span>
+                <span aria-hidden="true">·</span>
+                <span>{formatCategoryLabel(call.category)}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-bold text-blue-700 dark:text-blue-400 tabular-nums">
+                  {call.score.toFixed(1)}/10
                 </span>
-                <span className="text-slate-300 dark:text-slate-700">·</span>
-                <span
-                  className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold ${impact.className}`}
-                >
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-slate-700 dark:text-slate-300">
                   {impact.label}
                 </span>
                 {call.tag === 'LOW LIQUIDITY' && (
-                  <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900">
-                    LOW LIQUIDITY
-                  </span>
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-bold text-amber-700 dark:text-amber-300">LOW LIQ</span>
+                  </>
                 )}
               </div>
             </div>
 
             <div className="text-right shrink-0">
-              <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">
-                {isWatchlist ? 'Stock Price' : isTerminal ? 'Exit' : hasLiveLtp ? 'Live LTP' : 'Entry'}
+              <div className="text-[9.5px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500 leading-none">
+                {isWatchlist ? 'Price' : isTerminal ? 'Exit' : hasLiveLtp ? 'LTP' : 'Entry'}
               </div>
-              <div className="text-[18px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display tabular-nums leading-tight">
-                {displayPrice !== null ? formatInr(displayPrice) : 'DATA NOT AVAILABLE'}
+              <div className="mt-0.5 text-[16px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display tabular-nums leading-tight">
+                {displayPrice !== null ? formatInr(displayPrice) : 'N/A'}
               </div>
               {isTerminal && typeof call.netR === 'number' ? (
                 <div
-                  className={`mt-0.5 inline-flex items-center justify-end gap-0.5 text-xs font-bold tabular-nums ${
+                  className={`inline-flex items-center justify-end gap-0.5 text-[11px] font-bold tabular-nums ${
                     isPositiveNetR
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : 'text-red-600 dark:text-red-400'
                   }`}
                 >
                   {isPositiveNetR ? (
-                    <TrendingUp className="w-3.5 h-3.5" />
+                    <TrendingUp className="w-3 h-3" />
                   ) : (
-                    <TrendingDown className="w-3.5 h-3.5" />
+                    <TrendingDown className="w-3 h-3" />
                   )}
                   <span>{formatSignedR(call.netR)}</span>
                 </div>
               ) : (
-                <div className="mt-0.5 text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                <div className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums leading-tight">
                   {call.rr ? `R:R 1:${call.rr.toFixed(2)}` : call.tradeDate}
                 </div>
               )}
             </div>
           </div>
 
-          {/* Row 2: Blue IST News Time & Filter Time Strip */}
-          <div className="rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 px-3 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-              <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+          {/* Row 2: Slim IST News Time & Filter Time Line */}
+          <div className="rounded-lg bg-blue-50/60 dark:bg-blue-950/25 border border-blue-100/90 dark:border-blue-900/40 px-2 py-1 flex items-center justify-between gap-2 text-[10.5px] tabular-nums">
+            <span className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-100 truncate">
+              <Clock className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
               <span>News: {formatIstDateTime(call.newsTime)}</span>
-            </div>
-            <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-              Filtered:{' '}
-              <span className="text-slate-900 dark:text-white font-bold">
+            </span>
+            <span className="text-slate-500 dark:text-slate-400 shrink-0">
+              Scan:{' '}
+              <span className="text-slate-800 dark:text-slate-200 font-semibold">
                 {formatIstShortTime(call.filterTime)}
               </span>
-            </div>
+            </span>
           </div>
 
-          {/* Row 3: Simple Hinglish Main Point + Original Headline & Source */}
-          <div className="space-y-1">
-            <p className="text-[13px] font-semibold text-slate-900 dark:text-white leading-snug">
+          {/* Row 3: Crisp Hinglish Main Point + Original Headline & Source */}
+          <div className="space-y-0.5">
+            <p className="text-[12.5px] font-semibold text-slate-900 dark:text-white leading-snug">
               {simpleNewsPoint}
             </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 leading-snug">
+            <p className="text-[10.5px] text-slate-500 dark:text-slate-400 line-clamp-1 leading-snug">
               {call.newsTitle} · <span className="font-medium">{call.newsSource}</span>
             </p>
           </div>
         </button>
 
-        {/* Compact 2x2 Levels Box — 1-Entry / 1-SL / 1-Target / Qty Guide (Pending when WATCHLIST) */}
-        <div className="rounded-xl bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-2 divide-x divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
-          <div className="px-2.5 py-2">
-            <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-              Exact Entry
+        {/* Compact 4-Column Levels Strip (Single Row on Mobile & Desktop) */}
+        <div className="rounded-lg bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-4 divide-x divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+          <div className="px-1.5 sm:px-2 py-1.5 min-w-0">
+            <div className="text-[9.5px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              Entry
             </div>
-            <div className="mt-0.5 text-[12.5px] font-bold text-blue-700 dark:text-blue-400 tabular-nums whitespace-nowrap">
+            <div className="mt-0.5 text-[11.5px] font-bold text-blue-700 dark:text-blue-400 tabular-nums truncate">
               {isWatchlist ? 'Pending' : formatInr(call.entry)}
             </div>
           </div>
 
-          <div className="px-2.5 py-2">
-            <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-              Stoploss (SL)
+          <div className="px-1.5 sm:px-2 py-1.5 min-w-0">
+            <div className="text-[9.5px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              SL {!isWatchlist && formatPctDiff(call.entry, call.sl)}
             </div>
-            <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums whitespace-nowrap">
-              <span className="text-[12.5px] font-bold text-red-600 dark:text-red-400">
-                {isWatchlist ? 'Pending' : formatInr(call.sl)}
-              </span>
-              {!isWatchlist && (
-                <span className="text-[10.5px] font-semibold text-red-500/85 dark:text-red-400/80">
-                  {formatPctDiff(call.entry, call.sl)}
-                </span>
-              )}
+            <div className="mt-0.5 text-[11.5px] font-bold text-red-600 dark:text-red-400 tabular-nums truncate">
+              {isWatchlist ? 'Pending' : formatInr(call.sl)}
             </div>
           </div>
 
-          <div className="px-2.5 py-2">
-            <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between gap-1">
-              <span>Target</span>
-              {!isWatchlist && call.rr && (
-                <span className="text-[10px] text-slate-400 dark:text-slate-500 tabular-nums">
-                  R:R 1:{call.rr.toFixed(2)}
-                </span>
-              )}
+          <div className="px-1.5 sm:px-2 py-1.5 min-w-0">
+            <div className="text-[9.5px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              Target {!isWatchlist && formatPctDiff(call.entry, call.target)}
             </div>
-            <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums whitespace-nowrap">
-              <span className="text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400">
-                {isWatchlist ? 'Pending' : formatInr(call.target)}
-              </span>
-              {!isWatchlist && (
-                <span className="text-[10.5px] font-semibold text-emerald-600/85 dark:text-emerald-400/80">
-                  {formatPctDiff(call.entry, call.target)}
-                </span>
-              )}
+            <div className="mt-0.5 text-[11.5px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums truncate">
+              {isWatchlist ? 'Pending' : formatInr(call.target)}
             </div>
           </div>
 
-          <div className="px-2.5 py-2">
-            <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between gap-1">
-              <span>Qty Guide</span>
-              {qty?.isHalfQty && (
-                <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
-                  ½ Qty
-                </span>
-              )}
+          <div className="px-1.5 sm:px-2 py-1.5 min-w-0">
+            <div className="text-[9.5px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              {qty?.isHalfQty ? 'Qty (½)' : 'Qty'}
             </div>
-            <div className="mt-0.5 text-[12.5px] font-bold text-slate-900 dark:text-slate-100 tabular-nums whitespace-nowrap">
+            <div className="mt-0.5 text-[11.5px] font-bold text-slate-900 dark:text-slate-100 tabular-nums truncate">
               {isWatchlist
                 ? 'Pending'
                 : qty
-                  ? `${qty.shares} sh (₹${qty.riskRupees.toLocaleString('en-IN')})`
+                  ? `${qty.shares} sh`
                   : '—'}
             </div>
           </div>
         </div>
 
-        {/* Single Execution / 09:12 Lock Note or Outcome Strip */}
+        {/* Quiet Single-Line Execution / Outcome Note */}
         {isTerminal ? (
           <div
-            className={`rounded-xl px-2.5 py-2 text-[11.5px] font-medium leading-snug border ${
+            className={`rounded-lg px-2 py-1 text-[11px] font-medium leading-snug border ${
               call.status === 'TARGET_HIT'
                 ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
                 : call.status === 'SL_HIT'
@@ -994,9 +969,9 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                 : 'Session completed.')}
           </div>
         ) : (
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+          <div className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug px-0.5">
             {isWatchlist
-              ? 'Pre-open price ke baad 09:12 IST par levels lock honge.'
+              ? 'Pre-open price ke baad 09:12 IST par Entry / SL / Target lock honge.'
               : IS_WATCHLIST_VISIBLE_ENABLED
                 ? getLifecycleCardGuidanceTextV2({
                     call,
@@ -1006,27 +981,27 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
           </div>
         )}
 
-        {/* Single-Row Clean Action Footer — Exact Long Term Footer */}
-        <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+        {/* Compact Single-Row Action Footer */}
+        <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setSelectedCall(call)}
-            className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold transition-colors"
+            className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-[11.5px] font-semibold transition-colors"
           >
             <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
             <span>Details</span>
-            <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+            <ChevronRight className="w-3 h-3 opacity-70" />
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {toSafeHttpUrl(call.newsUrl) && (
               <a
                 href={toSafeHttpUrl(call.newsUrl) || undefined}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="inline-flex items-center gap-1 min-h-[32px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[11.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
+                <ExternalLink className="w-3 h-3" />
                 <span>News</span>
               </a>
             )}
@@ -1034,7 +1009,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleAddToPortfolioClick(call)}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-colors shrink-0"
+                className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11.5px] font-semibold transition-colors shrink-0"
               >
                 {addedSymbol === call.symbol ? (
                   <>
@@ -1051,7 +1026,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
             ) : !isTerminal && !isWatchlist && call.side === 'SELL' ? (
               <span
                 title="Intraday F&O Short position — delivery Portfolio tracker me add nahi kiya jata"
-                className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/70 text-[11px] font-semibold text-red-700 dark:text-red-300 shrink-0"
+                className="inline-flex items-center gap-1 min-h-[30px] px-2 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/70 text-[10.5px] font-semibold text-red-700 dark:text-red-300 shrink-0"
               >
                 F&amp;O Short
               </span>
@@ -1059,9 +1034,9 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenDeepResearch(call.symbol)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline min-h-[34px] px-1"
+                className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-blue-700 dark:text-blue-400 hover:underline min-h-[32px] px-1"
               >
-                <Search className="w-3.5 h-3.5" />
+                <Search className="w-3 h-3" />
                 <span>Deep Check</span>
               </button>
             )}
@@ -1195,12 +1170,12 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4">
-      {/* Header & Controls Card — Exact Long Term Elevated Design */}
-      <section className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white font-display">
+    <div className="max-w-5xl mx-auto px-3 sm:px-5 lg:px-8 py-2.5 sm:py-4 space-y-2.5">
+      {/* Compact Header & Controls Card */}
+      <section className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-2.5 sm:p-3.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white font-display truncate">
               Intraday News Desk
             </h1>
             <button
@@ -1208,45 +1183,43 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
               onClick={() => setRulesModalOpen(true)}
               aria-label="Intraday News Desk Rules"
               title="Master Spec v3.1.1 Rules & Windows"
-              className="w-7 h-7 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:border-blue-300 dark:hover:border-blue-700 text-slate-500 dark:text-slate-400 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors shrink-0"
+              className="w-6 h-6 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] hover:bg-blue-50 dark:hover:bg-blue-950/60 text-slate-500 dark:text-slate-400 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors shrink-0"
             >
-              <Info className="w-4 h-4" />
+              <Info className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-[#0B0F17] px-3 py-1.5 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200">
-              Nifty 500 · INR
-            </span>
-          </div>
+          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+            Nifty 500 · INR
+          </span>
         </div>
 
-        {/* 4-Tile KPI Strip — Exact Long Term Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Morning Intraday
+        {/* Single-Row 4-Column Compact KPI Strip */}
+        <div className="rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 grid grid-cols-4 divide-x divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+          <div className="px-2 py-1.5 text-center sm:text-left">
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              Morning
             </div>
-            <div className="mt-0.5 text-base sm:text-lg font-extrabold font-display tabular-nums text-blue-700 dark:text-blue-400">
-              {morningRows.length} / 10
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Live News (09:30–14:30)
-            </div>
-            <div className="mt-0.5 text-base sm:text-lg font-extrabold font-display tabular-nums text-slate-900 dark:text-white">
-              {liveRows.length} / 2
+            <div className="mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums text-blue-700 dark:text-blue-400 leading-tight">
+              {morningRows.length}/10
             </div>
           </div>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Win Rate (90d)
+          <div className="px-2 py-1.5 text-center sm:text-left">
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              Live
+            </div>
+            <div className="mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums text-slate-900 dark:text-white leading-tight">
+              {liveRows.length}/2
+            </div>
+          </div>
+
+          <div className="px-2 py-1.5 text-center sm:text-left">
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              Win 90d
             </div>
             <div
-              className={`mt-0.5 text-sm sm:text-base font-extrabold font-display tabular-nums ${
+              className={`mt-0.5 text-[13px] sm:text-sm font-extrabold font-display tabular-nums leading-tight truncate ${
                 metrics?.winRate === null || metrics?.winRate === undefined
                   ? 'text-slate-500 dark:text-slate-400'
                   : metrics.winRate >= 55
@@ -1255,16 +1228,16 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
               }`}
             >
               {metrics?.winRate !== null && metrics?.winRate !== undefined
-                ? `${metrics.winRate.toFixed(1)}%`
-                : 'Insufficient data'}
+                ? `${metrics.winRate.toFixed(0)}%`
+                : '—'}
             </div>
           </div>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Net R · Break-even
+          <div className="px-2 py-1.5 text-center sm:text-left">
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              Net R
             </div>
-            <div className="mt-0.5 text-sm sm:text-base font-extrabold font-display tabular-nums flex items-center gap-1.5">
+            <div className="mt-0.5 text-[13px] sm:text-sm font-extrabold font-display tabular-nums leading-tight truncate">
               <span
                 className={
                   (metrics?.netR ?? 0) >= 0
@@ -1274,46 +1247,14 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
               >
                 {formatSignedR(metrics?.netR ?? 0)}
               </span>
-              <span className="text-slate-400 text-xs font-normal">
-                ·{' '}
-                {metrics?.breakEvenWinRate !== null && metrics?.breakEvenWinRate !== undefined
-                  ? `BE ${metrics.breakEvenWinRate.toFixed(0)}%`
-                  : `${closedRows.length} Closed`}
-              </span>
             </div>
           </div>
         </div>
 
-        {/* Market Regime + Capital / Risk / Sync / Rules PDF Row */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-          <div className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 min-w-0">
-            <ShieldCheck
-              className={`w-4 h-4 shrink-0 mt-0.5 ${
-                regime?.buyBlocked
-                  ? 'text-red-600 dark:text-red-400'
-                  : regime?.sellHalfQty
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : 'text-emerald-600 dark:text-emerald-400'
-              }`}
-            />
-            <span className="leading-snug">
-              {regime?.note || 'Nifty gap aur India VIX regime pre-open par check hota hai.'}
-              {typeof regime?.niftyGapPct === 'number' && (
-                <span className="ml-1.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                  Nifty {regime.niftyGapPct >= 0 ? '+' : ''}
-                  {regime.niftyGapPct.toFixed(2)}%
-                </span>
-              )}
-              {typeof regime?.indiaVix === 'number' && (
-                <span className="ml-1.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                  · VIX {regime.indiaVix.toFixed(1)}
-                </span>
-              )}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <label className="inline-flex items-center gap-1.5 rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 px-2.5 py-1 text-xs text-slate-600 dark:text-slate-300">
+        {/* Compact Controls Row: Cap, Risk, Cloud Sync, Rules PDF */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <label className="inline-flex items-center gap-1 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 px-2 py-1 text-[11px] text-slate-600 dark:text-slate-300">
               <span>Cap ₹</span>
               <input
                 type="number"
@@ -1322,12 +1263,12 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                 value={capitalInput}
                 onChange={(e) => setCapitalInput(e.target.value)}
                 aria-label="Trading Capital in INR"
-                className="w-20 bg-transparent font-mono font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none"
+                className="w-16 bg-transparent font-mono font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none"
               />
             </label>
 
-            <label className="inline-flex items-center gap-1.5 rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 px-2.5 py-1 text-xs text-slate-600 dark:text-slate-300">
-              <span>Risk %</span>
+            <label className="inline-flex items-center gap-1 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 px-2 py-1 text-[11px] text-slate-600 dark:text-slate-300">
+              <span>Risk%</span>
               <input
                 type="number"
                 min={0.1}
@@ -1344,14 +1285,16 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                   }
                 }}
                 aria-label="Risk Percentage per Trade"
-                className="w-12 bg-transparent font-mono font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none"
+                className="w-9 bg-transparent font-mono font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none"
               />
             </label>
+          </div>
 
+          <div className="flex items-center gap-1.5 shrink-0">
             {firebaseUser ? (
-              <div className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-                <Cloud className="w-3.5 h-3.5 shrink-0" />
-                <span>{syncState === 'syncing' ? 'Syncing...' : syncMessage || '90d Cloud'}</span>
+              <div className="inline-flex items-center gap-1 min-h-[28px] px-2 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-[10.5px] font-semibold text-emerald-800 dark:text-emerald-300">
+                <Cloud className="w-3 h-3 shrink-0" />
+                <span>{syncState === 'syncing' ? 'Sync...' : syncMessage || 'Synced'}</span>
                 <button
                   type="button"
                   onClick={handleFirebaseSignOut}
@@ -1365,36 +1308,51 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
               <button
                 type="button"
                 onClick={handleFirebaseSignIn}
-                className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+                className="inline-flex items-center gap-1 min-h-[28px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition-colors"
               >
-                <CloudOff className="w-3.5 h-3.5" />
-                <span>Sync 90d</span>
+                <CloudOff className="w-3 h-3" />
+                <span>Sync</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={handleDownloadNewsDeskRulesPdf}
-              className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+              className="inline-flex items-center gap-1 min-h-[28px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition-colors"
             >
-              <FileDown className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span>Rules PDF</span>
+              <FileDown className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+              <span>PDF</span>
             </button>
           </div>
         </div>
 
-        {/* Auto-Schedule IST & Lock Guarantee Strip — Exact Long Term Strip */}
-        <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
-            <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+        {/* Single Quiet Meta Line: Stage + Trade Date + Market Regime */}
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums pt-0.5">
+          <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300">
+            <Clock className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
             <span>
               {formatStageLabel(deskData?.stage)}
-              {deskData?.tradeDate ? ` · Trade Date ${deskData.tradeDate}` : ''}
+              {deskData?.tradeDate ? ` · ${deskData.tradeDate}` : ''}
               {deskData?.serverTimeIst ? ` · ${deskData.serverTimeIst}` : ''}
             </span>
           </span>
-          <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-            1 Entry · 1 SL · 1 Target · 15:15 Exit · Suggested max 3–{NEWS_DESK_CONFIG.SUGGESTED_MAX_DAILY_TRADES} trades/day
+          <span className="inline-flex items-center gap-1 truncate">
+            <ShieldCheck
+              className={`w-3 h-3 shrink-0 ${
+                regime?.buyBlocked
+                  ? 'text-red-600 dark:text-red-400'
+                  : regime?.sellHalfQty
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+              }`}
+            />
+            <span className="truncate">
+              {typeof regime?.niftyGapPct === 'number'
+                ? `Nifty ${regime.niftyGapPct >= 0 ? '+' : ''}${regime.niftyGapPct.toFixed(2)}%${
+                    typeof regime?.indiaVix === 'number' ? ` · VIX ${regime.indiaVix.toFixed(1)}` : ''
+                  }`
+                : '09:12 pre-open check · 15:15 Exit'}
+            </span>
           </span>
         </div>
 
@@ -1402,10 +1360,10 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
         {stopForToday && (
           <div
             role="alert"
-            className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-300 dark:border-red-800 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-red-900 dark:text-red-100"
+            className="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-300 dark:border-red-800 px-2.5 py-1.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] text-red-900 dark:text-red-100"
           >
-            <div className="flex items-center gap-2 font-bold">
-              <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+            <div className="flex items-center gap-1.5 font-bold">
+              <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
               <span>STOP FOR TODAY</span>
               <span className="font-normal">
                 — {deskData?.dayRisk?.stopReason || 'Daily drawdown or SL limit reached.'}
@@ -1433,33 +1391,34 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
         )}
 
         {errorMsg && (
-          <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 px-3.5 py-2.5 text-xs text-red-800 dark:text-red-200 flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
+          <div className="rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 px-2.5 py-1.5 text-[11px] text-red-800 dark:text-red-200 flex items-center gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
 
-        {/* 3 Sub-Tabs ONLY + Sort & Cards/Table Switcher (ZERO Manual Scan/Recheck Buttons) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800/80">
+        {/* Single-Row Sub-Tabs + Compact Sort & View Switcher */}
+        <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
           <div
             role="tablist"
             aria-label="Intraday News Desk sections"
-            className="flex flex-wrap items-center gap-2"
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar"
           >
             {(
               [
-                { id: 'morning', label: `Morning Intraday (${morningRows.length})` },
-                { id: 'live', label: `Live News (${liveRows.length})` },
-                { id: 'closed', label: `Closed 90d (${closedRows.length})` },
+                { id: 'morning', short: `Morning (${morningRows.length})`, full: `Morning Intraday (${morningRows.length})` },
+                { id: 'live', short: `Live (${liveRows.length})`, full: `Live News (${liveRows.length})` },
+                { id: 'closed', short: `Closed (${closedRows.length})`, full: `Closed 90d (${closedRows.length})` },
                 ...(IS_WAIT_LIST_1DAY_ENABLED
                   ? [
                       {
                         id: 'wait' as DeskTab,
-                        label: `${WAIT_LIST_UI_CONTRACT.tabLabel} (${waitRows.length})`,
+                        short: `Wait (${waitRows.length})`,
+                        full: `${WAIT_LIST_UI_CONTRACT.tabLabel} (${waitRows.length})`,
                       },
                     ]
                   : []),
-              ] as Array<{ id: DeskTab; label: string }>
+              ] as Array<{ id: DeskTab; short: string; full: string }>
             ).map((tab) => {
               const active = activeTab === tab.id;
               return (
@@ -1469,56 +1428,56 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
+                  className={`inline-flex items-center justify-center min-h-[32px] px-2.5 sm:px-3 rounded-lg text-[11.5px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                     active
                       ? 'bg-slate-900 dark:bg-blue-700 text-white'
                       : 'bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <span>{tab.label}</span>
+                  <span className="sm:hidden">{tab.short}</span>
+                  <span className="hidden sm:inline">{tab.full}</span>
                 </button>
               );
             })}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setSortMode((m) => (m === 'rank' ? 'newest' : 'rank'))}
-              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              title={sortMode === 'rank' ? 'Sort: Rank' : 'Sort: Newest'}
+              className="inline-flex items-center gap-1 min-h-[30px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
             >
-              <ArrowUpDown className="w-3.5 h-3.5" />
-              <span>{sortMode === 'rank' ? 'Sort: Rank' : 'Sort: Newest'}</span>
+              <ArrowUpDown className="w-3 h-3" />
+              <span className="hidden sm:inline">{sortMode === 'rank' ? 'Rank' : 'Newest'}</span>
             </button>
 
-            <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] p-0.5">
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] p-0.5">
               <button
                 type="button"
                 onClick={() => setViewMode('cards')}
                 aria-label="Card view"
-                title="Long Term Style Cards"
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                title="Cards"
+                className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
                   viewMode === 'cards'
                     ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Cards</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
                 aria-label="Table view"
-                title="Compact Desk Table"
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                title="Table"
+                className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
                   viewMode === 'table'
                     ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 <TableIcon className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Table</span>
               </button>
             </div>
           </div>
@@ -1606,7 +1565,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
           </p>
         </div>
       ) : viewMode === 'cards' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           {activeRows.map((call) => renderCallCard(call))}
         </div>
       ) : (

@@ -763,17 +763,15 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
   const visibleCalls = subTab === 'live' ? liveCalls : closedCalls;
   const summary = data?.summary;
   const stickyModeActive = isStickyLiveCallsUiEnabled() || Boolean(data?.stickyModeEnabled);
-  const singleSourceLiveCount = stickyModeActive
-    ? liveCalls.length
-    : (summary?.liveCount ?? liveCalls.length);
+  const singleSourceLiveCount = liveCalls.length;
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4">
-      {/* Header & Controls */}
-      <section className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white font-display">
+    <div className="max-w-5xl mx-auto px-3 sm:px-5 lg:px-8 py-2.5 sm:py-4 space-y-2.5">
+      {/* Compact Header & Controls */}
+      <section className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-2.5 sm:p-3.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white font-display truncate">
               {title}
             </h1>
             <button
@@ -781,44 +779,43 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
               onClick={() => setRulesModalOpen(true)}
               aria-label={`${title} Selection Rules`}
               title={`${title} Rules & Timeframe`}
-              className="w-7 h-7 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:border-blue-300 dark:hover:border-blue-700 text-slate-500 dark:text-slate-400 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors shrink-0"
+              className="w-6 h-6 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] hover:bg-blue-50 dark:hover:bg-blue-950/60 text-slate-500 dark:text-slate-400 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors shrink-0"
             >
-              <Info className="w-4 h-4" />
+              <Info className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Unified India Market Badge */}
-          <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-[#0B0F17] px-3 py-1.5 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 shrink-0">
+          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
             Nifty 500 · NSE + BSE
           </span>
         </div>
 
-        {/* Compact Accuracy & Track Record Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+        {/* Single-Row 4-Column Compact Accuracy & Track Record Strip */}
+        <div className="rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 grid grid-cols-4 divide-x divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+          <div className="px-2 py-1.5 text-center sm:text-left">
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
               Live Calls
             </div>
-            <div className="mt-0.5 text-base sm:text-lg font-extrabold font-display tabular-nums text-blue-700 dark:text-blue-400">
-              {summary ? `${singleSourceLiveCount} / ${summary.maxLiveSlots}` : '—'}
+            <div className="mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums text-blue-700 dark:text-blue-400 leading-tight">
+              {summary ? `${singleSourceLiveCount}/${summary.maxLiveSlots}` : '—'}
             </div>
           </div>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Closed ({isSwing ? '3M' : '12M'})
+          <div className="px-2 py-1.5 text-center sm:text-left">
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              Closed {isSwing ? '3M' : '12M'}
             </div>
-            <div className="mt-0.5 text-base sm:text-lg font-extrabold font-display tabular-nums text-slate-900 dark:text-white">
+            <div className="mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums text-slate-900 dark:text-white leading-tight">
               {summary ? summary.closedCount : '—'}
             </div>
           </div>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="px-2 py-1.5 text-center sm:text-left">
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
               Accuracy
             </div>
             <div
-              className={`mt-0.5 text-base sm:text-lg font-extrabold font-display tabular-nums ${
+              className={`mt-0.5 text-[13px] sm:text-sm font-extrabold font-display tabular-nums leading-tight ${
                 summary?.winRatePct === null || summary?.winRatePct === undefined
                   ? 'text-slate-500 dark:text-slate-400'
                   : summary.winRatePct >= 65
@@ -830,19 +827,19 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
             >
               {summary?.winRatePct !== null && summary?.winRatePct !== undefined
                 ? `${summary.winRatePct.toFixed(0)}%`
-                : 'Tracking'}
+                : 'Track'}
             </div>
           </div>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Wins vs SL
+          <div className="px-2 py-1.5 text-center sm:text-left">
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              W / SL
             </div>
-            <div className="mt-0.5 text-sm sm:text-base font-extrabold font-display tabular-nums flex items-center gap-1.5">
+            <div className="mt-0.5 text-[13px] sm:text-sm font-extrabold font-display tabular-nums leading-tight">
               <span className="text-emerald-700 dark:text-emerald-400">
                 {summary ? summary.winsCount : 0}W
               </span>
-              <span className="text-slate-400">/</span>
+              <span className="text-slate-400 mx-0.5">/</span>
               <span className="text-red-600 dark:text-red-400">
                 {summary ? summary.slHitCount : 0}SL
               </span>
@@ -850,8 +847,8 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
           </div>
         </div>
 
-        {/* Market Regime + Compact Action Buttons */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        {/* Compact Market Regime + Sync + Cloud Lock Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
           {reportV2Active ? (
             <div className="min-w-0">
               <MarketLineBannerV2
@@ -860,9 +857,9 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
               />
             </div>
           ) : (
-            <div className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
               <ShieldCheck
-                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                className={`w-3.5 h-3.5 shrink-0 ${
                   data?.marketRegime === 'WEAK'
                     ? 'text-red-600 dark:text-red-400'
                     : data?.marketRegime === 'BULLISH'
@@ -870,63 +867,49 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                       : 'text-amber-600 dark:text-amber-400'
                 }`}
               />
-              <span className="leading-snug">
+              <span className="leading-snug truncate">
                 {data?.marketNote || 'Live market status check ho raha hai...'}
               </span>
             </div>
           )}
 
-          <div className="flex items-center gap-2 shrink-0 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${
-                isLoading || isCheckingNew
-                  ? 'animate-spin text-blue-600 dark:text-blue-400'
-                  : 'text-emerald-600 dark:text-emerald-400'
-              }`}
-            />
-            <span>
-              {isLoading || isCheckingNew ? 'Auto-Syncing...' : 'Auto-Sync Active'}
+          <div className="flex items-center gap-2 shrink-0 text-[10.5px] font-semibold tabular-nums">
+            <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
+              <RefreshCw
+                className={`w-3 h-3 ${
+                  isLoading || isCheckingNew
+                    ? 'animate-spin text-blue-600 dark:text-blue-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+                }`}
+              />
+              <span>
+                {data?.lastAutoScanAt
+                  ? fmtCallDateTimeIst(data.lastAutoScanAt)
+                  : isLoading || isCheckingNew
+                    ? 'Syncing...'
+                    : 'Auto-Sync'}
+              </span>
             </span>
-          </div>
-        </div>
-
-        {/* Auto-Scan Timestamp & 90-Day Lock Guarantee Strip */}
-        <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
-            <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span>
-              Market-Hours Scan:{' '}
-              {data?.lastAutoScanAt
-                ? fmtCallDateTimeIst(data.lastAutoScanAt)
-                : data?.syncedAt
-                  ? fmtCallDateTimeIst(data.syncedAt)
-                  : 'Scheduled'}
-            </span>
-          </span>
-          <div className="flex items-center gap-2.5">
+            <span className="text-slate-300 dark:text-slate-700">·</span>
             {firebaseUser?.emailVerified ? (
               <span
                 title="Active calls cloud me locked hain — restart ya device change par gayab nahi honge"
-                className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400"
+                className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400"
               >
-                <Cloud className="w-3.5 h-3.5 shrink-0" />
-                <span>{cloudLockStatus === 'syncing' ? 'Cloud Syncing...' : 'Cloud Locked'}</span>
+                <Cloud className="w-3 h-3 shrink-0" />
+                <span>{cloudLockStatus === 'syncing' ? 'Sync...' : 'Locked'}</span>
               </span>
             ) : (
               <button
                 type="button"
                 onClick={handleEnableCloudLock}
                 title="Google Cloud Lock chalu karein taaki calls har device aur restart par safe rahein"
-                className="inline-flex items-center gap-1 font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+                className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 hover:underline"
               >
-                <Cloud className="w-3.5 h-3.5 shrink-0" />
-                <span>Enable Cloud Lock</span>
+                <Cloud className="w-3 h-3 shrink-0" />
+                <span>Cloud Lock</span>
               </button>
             )}
-            <span className="text-slate-300 dark:text-slate-700">·</span>
-            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-              {isSwing ? '90-Day Lock · No Vanish' : '90d+ Lock · No Vanish'}
-            </span>
           </div>
         </div>
 
@@ -935,24 +918,24 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
         )}
 
         {data?.newCallIssuedMessage && (
-          <div className="rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 px-3.5 py-2.5 text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
+          <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 px-2.5 py-1.5 text-[11px] text-blue-900 dark:text-blue-200 leading-snug">
             {data.newCallIssuedMessage}
           </div>
         )}
 
         {error && (
-          <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 px-3.5 py-2.5 text-xs text-red-800 dark:text-red-200 flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
+          <div className="rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 px-2.5 py-1.5 text-[11px] text-red-800 dark:text-red-200 flex items-center gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
-        {/* Live vs Closed Sub-Tabs */}
-        <div className="flex items-center gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800/80">
+        {/* Compact Live vs Closed Sub-Tabs */}
+        <div className="flex items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
           <button
             type="button"
             onClick={() => setSubTab('live')}
-            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 sm:px-4 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[32px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
               subTab === 'live'
                 ? 'bg-slate-900 dark:bg-blue-700 text-white'
                 : 'bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
@@ -965,7 +948,7 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('closed')}
-            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 sm:px-4 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[32px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
               subTab === 'closed'
                 ? 'bg-slate-900 dark:bg-blue-700 text-white'
                 : 'bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
@@ -999,7 +982,7 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           {visibleCalls.map((call) => {
             const isWin = call.liveReturnPct >= 0;
             const refMid = call.entryPriceRef || (call.entryMin + call.entryMax) / 2;
@@ -1058,30 +1041,30 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
             return (
               <article
                 key={call.id}
-                className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 hover:border-blue-400/80 dark:hover:border-blue-700 transition-all p-4 flex flex-col justify-between gap-3 shadow-2xs"
+                className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 hover:border-blue-400/80 dark:hover:border-blue-700 transition-all p-2.5 sm:p-3 flex flex-col justify-between gap-2 shadow-2xs"
               >
-                {/* Clickable Stock Header — Tap Stock Name / Header for Clean Separated Details Inside */}
+                {/* Clickable Stock Header — Compact High-Density Rhythm */}
                 <button
                   type="button"
                   onClick={() => setSelectedCall(call)}
-                  className="w-full text-left space-y-2.5 group focus-visible:outline-2 focus-visible:outline-blue-600 rounded-xl"
+                  className="w-full text-left space-y-1.5 group focus-visible:outline-2 focus-visible:outline-blue-600 rounded-lg"
                 >
                   {/* Row 1: Rank + Stock Symbol + Status Left | Live Price + % Right */}
-                  <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
                         {!call.isClosed && typeof call.rank === 'number' && (
                           <span
-                            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${
+                            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums leading-none ${
                               call.rank === 1
                                 ? 'bg-emerald-600 text-white'
                                 : 'bg-slate-900 dark:bg-slate-700 text-white'
                             }`}
                           >
-                            {call.rank === 1 ? '#1 Top Pick' : `#${call.rank}`}
+                            {call.rank === 1 ? '#1 Top' : `#${call.rank}`}
                           </span>
                         )}
-                        <h2 className="text-[19px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors leading-tight">
+                        <h2 className="text-[16px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors leading-tight">
                           {call.symbol}
                         </h2>
                         {renderStatusBadge(call, cardStatusBadgeLabel, reportV2Active)}
@@ -1089,7 +1072,7 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                           <EntryStatusBadgeV2 badge={entryBadgeV2} />
                         )}
                       </div>
-                      <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
                         {call.companyName} · {call.exchange}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -1126,10 +1109,10 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                     </div>
 
                     <div className="text-right shrink-0">
-                      <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                      <div className="text-[9.5px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500 leading-none">
                         {cardPriceHeading}
                       </div>
-                      <div className="text-[19px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display tabular-nums leading-tight">
+                      <div className="mt-0.5 text-[16px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display tabular-nums leading-tight">
                         {fmtPrice(displayPrice, call.currency)}
                       </div>
                       {reportV2Active && enteredPnlV2 ? (
@@ -1180,20 +1163,20 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Row 2: Prominent, Large, Easy-to-Read Call Time & Multi-Angle Dynamic Expiry Strip */}
-                  <div className="rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 px-3 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                    <div className="inline-flex items-center gap-1.5 text-[13px] sm:text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                      <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  {/* Row 2: Compact Call Time & Expiry Strip */}
+                  <div className="rounded-lg bg-blue-50/60 dark:bg-blue-950/25 border border-blue-100/90 dark:border-blue-900/40 px-2 py-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                    <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-800 dark:text-slate-100 tabular-nums">
+                      <Clock className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
                       <span>{callDateTime}</span>
                     </div>
                     {isSwing && call.callExpiryLabel && (
-                      <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                      <div className="text-[10.5px] font-medium text-slate-600 dark:text-slate-300 tabular-nums">
                         Exp:{' '}
-                        <span className="text-slate-900 dark:text-white font-bold">
+                        <span className="text-slate-900 dark:text-white font-semibold">
                           {call.callExpiryLabel}
                         </span>
                         {call.expiryDays > 0 && (
-                          <span className="ml-1 text-blue-700 dark:text-blue-400 font-bold">
+                          <span className="ml-1 text-blue-700 dark:text-blue-400 font-semibold">
                             ({call.expiryDays}d)
                           </span>
                         )}
@@ -1231,69 +1214,69 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                   )}
                 </button>
 
-                {/* Compact 2x2 Levels Box — Small Footprint, High Readability */}
-                <div className="rounded-xl bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-2 divide-x divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
-                  <div className="px-2.5 py-2">
+                {/* Compact 2x2 Levels Box */}
+                <div className="rounded-lg bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-2 divide-x divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+                  <div className="px-2 py-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                      <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
                         Entry Zone
                       </span>
                       {showEntryMatLein && (
-                        <span className="inline-flex items-center rounded bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300 px-1.5 py-0.5 text-[9.5px] font-bold leading-none">
+                        <span className="inline-flex items-center rounded bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300 px-1 py-0.5 text-[9px] font-bold leading-none">
                           Entry mat lein
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 text-[12.5px] font-bold text-blue-700 dark:text-blue-400 tabular-nums whitespace-nowrap">
+                    <div className="mt-0.5 text-[12px] font-bold text-blue-700 dark:text-blue-400 tabular-nums whitespace-nowrap">
                       {fmtCompactRangePrice(call.entryMin, call.currency)}–{fmtCompactRangePrice(call.entryMax, call.currency)}
                     </div>
                   </div>
 
-                  <div className="px-2.5 py-2">
-                    <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                  <div className="px-2 py-1.5">
+                    <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
                       Stoploss
                     </div>
-                    <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums whitespace-nowrap">
-                      <span className="text-[12.5px] font-bold text-red-600 dark:text-red-400">
+                    <div className="mt-0.5 flex items-baseline gap-1 tabular-nums whitespace-nowrap">
+                      <span className="text-[12px] font-bold text-red-600 dark:text-red-400">
                         {fmtPrice(call.stopLoss, call.currency)}
                       </span>
-                      <span className="text-[10.5px] font-semibold text-red-500/85 dark:text-red-400/80">
+                      <span className="text-[10px] font-semibold text-red-500/85 dark:text-red-400/80">
                         {pctDiff(refMid, call.stopLoss)}
                       </span>
                     </div>
                   </div>
 
-                  <div className="px-2.5 py-2">
-                    <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                  <div className="px-2 py-1.5">
+                    <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none flex items-center justify-between">
                       <span>Target 1 (30%)</span>
                       {call.t1HitAt && (
                         <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                       )}
                     </div>
-                    <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums whitespace-nowrap">
-                      <span className="text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400">
+                    <div className="mt-0.5 flex items-baseline gap-1 tabular-nums whitespace-nowrap">
+                      <span className="text-[12px] font-bold text-emerald-700 dark:text-emerald-400">
                         {fmtPrice(call.target1, call.currency)}
                       </span>
-                      <span className="text-[10.5px] font-semibold text-emerald-600/85 dark:text-emerald-400/80">
+                      <span className="text-[10px] font-semibold text-emerald-600/85 dark:text-emerald-400/80">
                         {pctDiff(refMid, call.target1)}
                       </span>
                     </div>
                   </div>
 
-                  <div className="px-2.5 py-2">
-                    <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between gap-1">
+                  <div className="px-2 py-1.5">
+                    <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none flex items-center justify-between gap-1">
                       <span>Target 2</span>
-                      <span className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                      <span className="text-[9.5px] text-slate-400 dark:text-slate-500 truncate">
                         {reportV2Active
                           ? formatRiskRewardWithBaseV2(call.riskReward, call.entryPriceRef)
                           : `R:R ${call.riskReward}`}
                       </span>
                     </div>
-                    <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums whitespace-nowrap">
-                      <span className="text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400">
+                    <div className="mt-0.5 flex items-baseline gap-1 tabular-nums whitespace-nowrap">
+                      <span className="text-[12px] font-bold text-emerald-700 dark:text-emerald-400">
                         {fmtPrice(call.target2, call.currency)}
                       </span>
-                      <span className="text-[10.5px] font-semibold text-emerald-600/85 dark:text-emerald-400/80">
+                      <span className="text-[10px] font-semibold text-emerald-600/85 dark:text-emerald-400/80">
                         {pctDiff(refMid, call.target2)}
                       </span>
                     </div>
@@ -1321,16 +1304,16 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                   </div>
                 )}
 
-                {/* Single-Row Clean Action Footer */}
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                {/* Compact Single-Row Action Footer */}
+                <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => setSelectedCall(call)}
-                    className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold transition-colors"
+                    className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-[11.5px] font-semibold transition-colors"
                   >
                     <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                     <span>Details ({call.passCount}/{call.totalChecks})</span>
-                    <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+                    <ChevronRight className="w-3 h-3 opacity-70" />
                   </button>
 
                   {!call.isClosed ? (
@@ -1345,7 +1328,7 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                       onClick={() => {
                         if (!disableBoughtBtn) handleAddToPortfolioClick(call);
                       }}
-                      className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl text-xs font-semibold transition-colors shrink-0 ${
+                      className={`inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg text-[11.5px] font-semibold transition-colors shrink-0 ${
                         disableBoughtBtn
                           ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 opacity-50 cursor-not-allowed'
                           : 'bg-emerald-700 hover:bg-emerald-800 text-white'
@@ -1367,9 +1350,9 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenDeepResearch(call.symbol)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline min-h-[34px] px-1"
+                      className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-blue-700 dark:text-blue-400 hover:underline min-h-[32px] px-1"
                     >
-                      <Search className="w-3.5 h-3.5" />
+                      <Search className="w-3 h-3" />
                       <span>HD Check</span>
                     </button>
                   )}
