@@ -67,6 +67,20 @@ jobs:
               let gradle = fs.readFileSync(gradlePath, "utf8");
               gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${200 + runNum}`);
               gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "1.2.${runNum}"`);
+              if (!gradle.includes("hd-signing.jks")) {
+                const signingBlock = [
+                  "    signingConfigs {",
+                  "        debug {",
+                  "            storeFile file(\"hd-signing.jks\")",
+                  "            storePassword \"android\"",
+                  "            keyAlias \"hddeepresearch\"",
+                  "            keyPassword \"android\"",
+                  "        }",
+                  "    }",
+                  "    buildTypes {"
+                ].join("\n");
+                gradle = gradle.replace(/^\s*buildTypes\s*\{/m, signingBlock);
+              }
               fs.writeFileSync(gradlePath, gradle);
             }
             const mainActivityPath = "android/app/src/main/java/com/hdipo/hddeepresearch/MainActivity.java";
@@ -116,18 +130,17 @@ jobs:
       - name: Restore persistent Android signing keystore for seamless in-place updates
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-hd-v1
+          path: android/app/hd-signing.jks
+          key: android-signing-keystore-hd-v2
 
       - name: Ensure consistent Android keystore exists
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          mkdir -p ~/.android
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
-          elif [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=HD Deep Research,O=HDIPO,C=IN"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/hd-signing.jks
+          elif [ ! -f android/app/hd-signing.jks ]; then
+            keytool -genkey -v -keystore android/app/hd-signing.jks -storepass android -alias hddeepresearch -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=HD Deep Research,O=HDIPO,C=IN"
           fi
 
       - name: Assemble standalone Android APK
@@ -136,8 +149,11 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Prepare shareable APK file
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk HD-Deep-Research.apk
+      - name: Prepare shareable APK file and verify persistent signature
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk HD-Deep-Research.apk
+          keytool -printcert -jarfile HD-Deep-Research.apk | grep -E "Owner:|SHA256:"
+          keytool -printcert -jarfile HD-Deep-Research.apk | grep -q "CN=HD Deep Research"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
