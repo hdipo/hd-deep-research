@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   Megaphone,
   RefreshCw,
@@ -85,6 +87,7 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
     }
   });
   const [dismissedNotice, setDismissedNotice] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -140,6 +143,18 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
       sessionStorage.setItem(SESSION_DISMISSED_KEY, tag);
     } catch {
       // Ignore storage failures
+    }
+  };
+
+  const handleCopyDownloadUrl = async (url: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        setCopiedLink(true);
+        setTimeout(() => setCopiedLink(false), 2500);
+      }
+    } catch {
+      // Ignore clipboard failures
     }
   };
 
@@ -228,15 +243,35 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
 
             <div className="mt-5 space-y-2.5">
               {toSafeHttpUrl(downloadUrl) && (
-                <a
-                  href={toSafeHttpUrl(downloadUrl) || undefined}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold px-4 transition-colors"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Download &amp; Update APK ({latestLabel})</span>
-                </a>
+                <>
+                  <a
+                    href={toSafeHttpUrl(downloadUrl) || undefined}
+                    target={isNativeApk ? undefined : '_blank'}
+                    rel={isNativeApk ? undefined : 'noopener noreferrer'}
+                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold px-4 transition-colors"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download &amp; Update APK ({latestLabel})</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={() => handleCopyDownloadUrl(toSafeHttpUrl(downloadUrl) || downloadUrl)}
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold px-4 transition-colors"
+                  >
+                    {copiedLink ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>Link Copied — Chrome me paste karein</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Download Link (Chrome fallback)</span>
+                      </>
+                    )}
+                  </button>
+                </>
               )}
 
               {onRecheckUpdate && (
@@ -310,8 +345,8 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
               {toSafeHttpUrl(downloadUrl) && (
                 <a
                   href={toSafeHttpUrl(downloadUrl) || undefined}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  target={isNativeApk ? undefined : '_blank'}
+                  rel={isNativeApk ? undefined : 'noopener noreferrer'}
                   className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3 rounded-lg bg-white text-blue-900 font-bold text-[14px] hover:bg-blue-50 whitespace-nowrap"
                 >
                   <Download className="w-4 h-4 shrink-0" />
@@ -347,8 +382,8 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
               {toSafeHttpUrl(downloadUrl) && (
                 <a
                   href={toSafeHttpUrl(downloadUrl) || undefined}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  target={isNativeApk ? undefined : '_blank'}
+                  rel={isNativeApk ? undefined : 'noopener noreferrer'}
                   className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-lg bg-white text-blue-900 font-semibold text-xs hover:bg-blue-50 transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" />

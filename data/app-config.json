@@ -3,7 +3,7 @@
   "minRequiredVersion": "1.1.0",
   "forceUpdate": false,
   "updateNotes": "24/7 automatic News Desk IST scheduler (no manual buttons); Live Tier-1 news with real Stock Price (CMP) & simple Hinglish summary; Clean 4-box Pending grid with single 09:12 IST lock note; Automatic background sync across News, Swing & Long Term desks.",
-  "apiBaseUrl": "https://ais-pre-2k7kerau3t33iwfz2q7qjf-273113077839.asia-northeast1.run.app",
+  "apiBaseUrl": "https://hd-deep-research.ai.studio",
   "announcement": "",
   "featuredTopics": [
     {

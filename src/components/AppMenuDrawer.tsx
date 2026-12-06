@@ -27,6 +27,7 @@ import {
   pickHigherVersion,
 } from '../config/appConfig';
 import { SessionRole } from './PasswordGateScreen';
+import { isBundledNativeApk } from '../utils/runtimeApi';
 import { toSafeHttpUrl } from '../utils/safeHelpers';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
@@ -83,6 +84,7 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
 
   if (!open) return null;
 
+  const isNativeApk = isBundledNativeApk();
   const latestTag = pickHigherVersion(syncStatus?.latestReleaseTag, remoteConfig?.latestAppVersion);
   const hasUpdate = Boolean(latestTag && isNewerReleaseTag(latestTag, APP_VERSION));
   const downloadUrl =
@@ -350,8 +352,8 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
                 {hasUpdate && toSafeHttpUrl(downloadUrl) && (
                   <a
                     href={toSafeHttpUrl(downloadUrl) || undefined}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    target={isNativeApk ? undefined : '_blank'}
+                    rel={isNativeApk ? undefined : 'noopener noreferrer'}
                     className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
                   >
                     <Download className="w-3.5 h-3.5" />

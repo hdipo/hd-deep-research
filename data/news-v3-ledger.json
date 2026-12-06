@@ -1,7 +1,7 @@
 {
   "version": "3.1.1",
-  "updatedAt": "2026-12-05T18:11:11.862Z",
-  "lastTickAtIso": "2026-12-05T18:10:51.042Z",
+  "updatedAt": "2026-12-06T01:38:54.099Z",
+  "lastTickAtIso": "2026-12-06T01:38:33.610Z",
   "lastTickStage": "NIGHT_WATCHLIST",
   "marketRegimeSnapshot": {
     "niftyGapPct": null,
@@ -13,11 +13,11 @@
   },
   "pipelineTelemetry": {
     "tradeDate": "2026-12-07",
-    "lastIngestAtIso": "2026-12-05T18:10:51.042Z",
-    "newsFetchedCount": 18,
-    "fetched": 18,
-    "verified": 0,
-    "scorePassed": 0,
+    "lastIngestAtIso": "2026-12-06T01:38:33.610Z",
+    "newsFetchedCount": 162,
+    "fetched": 162,
+    "verified": 13,
+    "scorePassed": 13,
     "pricedInPassed": null,
     "liquidityPassed": null
   },
@@ -641,10 +641,10 @@
       "newsTitle": "Indigo Paints shares rally 14% after board approves Rs 200 crore share buyback at Rs 1,400 apiece; offers...",
       "newsSource": "Moneycontrol.com",
       "newsTime": "2026-12-04T09:24:33.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-03 15:30 -> 2026-12-04 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_DALBHARAT_5a4d6d70",
@@ -3217,10 +3217,10 @@
       "newsTitle": "Reliance Industries shares can breakout after a decade: Why Morgan Stanley gave Rs 1,706 target price",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-04T11:18:41.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_ADANIENT_8ee846df",
@@ -3231,10 +3231,10 @@
       "newsTitle": "Kotak initiates coverage on Adani Enterprises, says airports alone drive half of Rs 2,850 target price",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-04T08:32:05.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-03 15:30 -> 2026-12-04 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_BDL_ff2cd9f3",
@@ -3245,10 +3245,10 @@
       "newsTitle": "Looking to buy defence stocks? Phillip Capital picks HAL, BEL, BDL, GRSE as top bets; which stock offers 57% upside?",
       "newsSource": "Livemint",
       "newsTime": "2026-12-04T13:04:25.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_BEL_8e8d5fb1",
@@ -3259,10 +3259,10 @@
       "newsTitle": "Looking to buy defence stocks? Phillip Capital picks HAL, BEL, BDL, GRSE as top bets; which stock offers 57% upside?",
       "newsSource": "Livemint",
       "newsTime": "2026-12-04T13:04:25.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_BAJAJHFL_0ff3fd35",
@@ -3273,10 +3273,10 @@
       "newsTitle": "bajaj housing finance target price",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-12-04T15:37:56.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unverified news source (bfsi.economictimes.indiatimes.com) — exchange filing / official PR only",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_TATASTEEL_cd1935be",
@@ -3287,10 +3287,10 @@
       "newsTitle": "Tata Steel’s debt may rise to ₹1.2 lakh crore over next 12-18 months: Moody’s",
       "newsSource": "ET Manufacturing",
       "newsTime": "2026-12-04T15:10:49.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_IOC_1eca5efc",
@@ -3301,10 +3301,10 @@
       "newsTitle": "IOC approves four projects worth ₹16,659 crore",
       "newsSource": "BusinessLine",
       "newsTime": "2026-12-05T13:35:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_ETERNAL_364f2a4b",
@@ -3315,10 +3315,10 @@
       "newsTitle": "Eternal swaps Adonmo stake for ₹156 crore worth of shares in Mygate",
       "newsSource": "BusinessLine",
       "newsTime": "2026-12-04T08:25:12.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-03 15:30 -> 2026-12-04 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_COCHINSHIP_0a3eb531",
@@ -3343,10 +3343,10 @@
       "newsTitle": "Ashok Leyland bags order for 124 blast-protected armoured vehicles",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-01T08:16:04.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_BSE_2cc31e62",
@@ -3357,10 +3357,10 @@
       "newsTitle": "December 3, 2026 BSE Limited Corporate Relationship Department Phiroze Jeejeebhoy Towers Dalal Street Mumbai – 400 001. Scrip Code",
       "newsSource": "BSE India",
       "newsTime": "2026-12-03T08:18:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-02 15:30 -> 2026-12-03 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_IDEA_5e1d1b40",
@@ -3371,10 +3371,10 @@
       "newsTitle": "Vodafone Idea: Nomura upgrades stock to 'buy' on these 3 key triggers",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-02T06:43:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_CESC_4b1123fb",
@@ -3385,10 +3385,10 @@
       "newsTitle": "Stocks to watch: Tata Steel, APL Apollo, Paytm, Emcure Pharma, Eicher, CESC",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-02T02:32:23.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Routine intimation / board meeting / trading window / record-date / routine NCD / wrap",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_PAYTM_961790ff",
@@ -3399,10 +3399,10 @@
       "newsTitle": "Stocks to watch: Tata Steel, APL Apollo, Paytm, Emcure Pharma, Eicher, CESC",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-02T02:32:23.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Routine intimation / board meeting / trading window / record-date / routine NCD / wrap",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_SJVN_c1469f76",
@@ -3413,10 +3413,10 @@
       "newsTitle": "Tata Power wins 330 MW pumped storage capacity from SJVN",
       "newsSource": "ET EnergyWorld",
       "newsTime": "2026-12-03T14:55:28.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_TATAPOWER_24d44fc0",
@@ -3427,10 +3427,10 @@
       "newsTitle": "Tata Power wins 330 MW pumped storage capacity from SJVN",
       "newsSource": "ET EnergyWorld",
       "newsTime": "2026-12-03T14:55:28.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_PAYTM_5f401485",
@@ -3441,10 +3441,10 @@
       "newsTitle": "Paytm slides 5% as Vijay Shekhar Sharma-linked entity likely sells stake",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-02T06:24:21.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_GVT&D_c456729f",
@@ -3469,10 +3469,10 @@
       "newsTitle": "Tata Motors Passenger Vehicles sales surge 5% to 62,158 units in November",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-01T09:35:52.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_TMPV_4efc42f8",
@@ -3483,10 +3483,10 @@
       "newsTitle": "Tata Motors Passenger Vehicles sales surge 5% to 62,158 units in November",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-01T09:35:52.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_URBANCO_7f8d1a8a",
@@ -3497,10 +3497,10 @@
       "newsTitle": "Urban Company up 51% from Oct low, nears new high; what's behind the rally?",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-02T06:41:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_BPCL_27747d78",
@@ -3511,10 +3511,10 @@
       "newsTitle": "Crude-sensitive stocks fall as oil tops $96; BPCL, HPCL top laggards",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-02T08:35:42.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_HINDPETRO_c63c3b37",
@@ -3525,10 +3525,10 @@
       "newsTitle": "Crude-sensitive stocks fall as oil tops $96; BPCL, HPCL top laggards",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-02T08:35:42.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_KEC_ba38f0a2",
@@ -3539,10 +3539,10 @@
       "newsTitle": "KEC International snaps 2-day losing streak, jumps 6% on ₹1,407-cr orders",
       "newsSource": "Business Standard",
       "newsTime": "2026-11-30T05:30:54.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-27 15:30 -> 2026-11-30 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20251124_ACMESOLAR_8563fd51",
@@ -3581,10 +3581,10 @@
       "newsTitle": "Stocks to watch: Rate-sensitive stocks, Paras Defence, Tata Power, Refex",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-04T02:26:30.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Routine intimation / board meeting / trading window / record-date / routine NCD / wrap",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_RBLBANK_6605cb79",
@@ -3595,10 +3595,10 @@
       "newsTitle": "RBL Bank Q2 net profit jumps over two-fold to Rs 144 crore",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-12-02T06:04:55.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_SIEMENS_c63ec891",
@@ -3609,10 +3609,10 @@
       "newsTitle": "Siemens Energy surges 8%, up 5th straight day; brokerages remain upbeat",
       "newsSource": "Business Standard",
       "newsTime": "2026-11-30T08:00:08.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-27 15:30 -> 2026-11-30 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_UNOMINDA_3c74fa7e",
@@ -3637,10 +3637,10 @@
       "newsTitle": "Bosch soars 9%, hits new high; stock rallies 87% in 8 months; here's why",
       "newsSource": "Business Standard",
       "newsTime": "2026-11-30T06:40:26.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-27 15:30 -> 2026-11-30 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_TATASTEEL_5dd4673e",
@@ -3651,10 +3651,10 @@
       "newsTitle": "Brokerages turn positive on APL Apollo after Tata Steel recasts deal",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-02T08:07:59.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_EMAMILTD_3979a18b",
@@ -3665,10 +3665,10 @@
       "newsTitle": "Emami forays into compressed biogas sector, plans to invest ₹2,000 cr",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-01T07:00:23.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_ENRIN_6ae947fd",
@@ -3679,10 +3679,10 @@
       "newsTitle": "Siemens Energy India shares rise over 5% after Q4 results beat estimates; Jefferies, Nuvama cut target pri",
       "newsSource": "The Economic Times",
       "newsTime": "2026-11-30T05:47:37.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-27 15:30 -> 2026-11-30 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_SIEMENS_6be5b7f2",
@@ -3693,10 +3693,10 @@
       "newsTitle": "Siemens Energy India shares rise over 5% after Q4 results beat estimates; Jefferies, Nuvama cut target pri",
       "newsSource": "The Economic Times",
       "newsTime": "2026-11-30T05:47:37.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-27 15:30 -> 2026-11-30 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_APLAPOLLO_9bdba745",
@@ -3707,10 +3707,10 @@
       "newsTitle": "APL Apollo Tubes shares jump 5% as brokerages upgrade stock, raise target by 29% after Tata Steel scraps d",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-02T04:03:17.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_TATASTEEL_49c075c9",
@@ -3721,10 +3721,10 @@
       "newsTitle": "APL Apollo Tubes shares jump 5% as brokerages upgrade stock, raise target by 29% after Tata Steel scraps d",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-02T04:03:17.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_IDFCFIRSTB_42d67a43",
@@ -3735,10 +3735,10 @@
       "newsTitle": "IDFC First Bank to raise Rs 7,500 crore from ADIA, CPPIB, Warburg Pincus and domestic investors",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-04T05:55:12.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-03 15:30 -> 2026-12-04 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_ADANIPORTS_91959b35",
@@ -3777,10 +3777,10 @@
       "newsTitle": "Tata Steel shares gain, up for 2nd day on board meet to review shareholder feedback on APL Apollo deal",
       "newsSource": "The Economic Times",
       "newsTime": "2026-11-30T03:04:36.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_ABCAPITAL_91655944",
@@ -3805,10 +3805,10 @@
       "newsTitle": "Dr Reddy's gets USFDA nod for cancer-related bone complication drugs",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-05T06:21:49.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Duplicate stock/story already present for tradeDate",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_DRREDDY_92bfb251",
@@ -3819,10 +3819,10 @@
       "newsTitle": "Dr Reddy's secures USFDA approval for two biosimilars to treat osteoporosis, prevent bone complications in",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-05T06:41:45.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Duplicate stock/story already present for tradeDate",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20210615_APLAPOLLO_e904fb46",
@@ -3833,10 +3833,10 @@
       "newsTitle": "APLAPOLLO",
       "newsSource": "BSE India",
       "newsTime": "2021-06-15T07:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2021-06-14 15:30 -> 2021-06-15 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_COALINDIA_627d39fa",
@@ -3847,10 +3847,10 @@
       "newsTitle": "Coal India to infuse ₹6,254 crore equity into coal gasification project",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-05T08:57:33.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_VBL_e67eb6f8",
@@ -3875,10 +3875,10 @@
       "newsTitle": "Coal India approves Talcher Fertilisers guarantee, Mozambique unit closure",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-05T11:47:15.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_ETERNAL_1f3d56ed",
@@ -3917,10 +3917,10 @@
       "newsTitle": "Share Buyback: Indigo Paints approves ₹200 crore plan at a 42% premium; Stock jumps 7%",
       "newsSource": "CNBC TV18",
       "newsTime": "2026-12-04T07:26:16.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-03 15:30 -> 2026-12-04 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_AIAENG_15b9fa2e",
@@ -3945,10 +3945,10 @@
       "newsTitle": "JK Tyre partners with HPCL to sell tyres, services through 100 fuel stations",
       "newsSource": "BusinessLine",
       "newsTime": "2026-12-04T13:40:10.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_LODHA_7085c2b0",
@@ -3959,10 +3959,10 @@
       "newsTitle": "Lodha Developers raises ₹350 cr via debentures",
       "newsSource": "BusinessLine",
       "newsTime": "2026-12-04T05:31:55.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-03 15:30 -> 2026-12-04 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_BANKINDIA_33469b1a",
@@ -3973,10 +3973,10 @@
       "newsTitle": "Reserve Bank of India to allow banks to raise funds via general-purpose bonds",
       "newsSource": "BusinessLine",
       "newsTime": "2026-12-04T14:53:14.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_BANKBARODA_507a0c52",
@@ -3987,10 +3987,10 @@
       "newsTitle": "El Niño, global inflation risks may push RBI to deliver two more rate hikes: Bank of Baroda Research",
       "newsSource": "BusinessLine",
       "newsTime": "2026-12-05T10:05:35.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_BANKINDIA_ba959a5d",
@@ -4001,10 +4001,10 @@
       "newsTitle": "El Niño, global inflation risks may push RBI to deliver two more rate hikes: Bank of Baroda Research",
       "newsSource": "BusinessLine",
       "newsTime": "2026-12-05T10:05:35.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_SBIN_4f1fc0a9",
@@ -4015,10 +4015,10 @@
       "newsTitle": "RBI's rate decision balances price stability with growth resilience: SBI Chairman CS Setty",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-12-04T12:15:09.000Z",
-      "filterTime": "2026-12-05T15:53:26.821Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unverified news source (bfsi.economictimes.indiatimes.com) — exchange filing / official PR only",
-      "createdAt": "2026-12-05T15:53:26.821Z",
-      "expiresAt": "2027-03-05T15:53:26.821Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_BANKINDIA_44a32820",
@@ -4057,10 +4057,10 @@
       "newsTitle": "APL Apollo deal not scrapped, only restructured; acquisition objective stands: Tata Steel CEO",
       "newsSource": "ETCFO.com",
       "newsTime": "2026-12-03T05:07:45.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-02 15:30 -> 2026-12-03 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_PATANJALI_3348e087",
@@ -4071,10 +4071,10 @@
       "newsTitle": "Upcoming dividend, stock split, bonus issue record dates next week, Dec 7-11: Patanjali Foods, JOJO, CKK Retail, more",
       "newsSource": "Livemint",
       "newsTime": "2026-12-05T04:28:32.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Bonus/Split passes only on Board Approval day",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_TATASTEEL_da409130",
@@ -4085,10 +4085,10 @@
       "newsTitle": "Tata Steel scraps ₹28,000 crore asset sale to APL Apollo, revises stake acquisition plan",
       "newsSource": "ET Manufacturing",
       "newsTime": "2026-12-01T14:20:28.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_ITC_198050e1",
@@ -4099,10 +4099,10 @@
       "newsTitle": "ITC nears Vahdam acquisition to tee off tea business; deal likely in a month",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-04T00:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_TATASTEEL_1642a3b8",
@@ -4113,10 +4113,10 @@
       "newsTitle": "Tata Steel board to meet on Dec 1 to discuss shareholders' feedback on APL Apollo deal",
       "newsSource": "ETCFO.com",
       "newsTime": "2026-12-01T04:29:10.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_INDIGO_075e3ec7",
@@ -4127,10 +4127,10 @@
       "newsTitle": "Indigo Paints shares rally 8% as board to mull first-ever buyback on Dec 4",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-01T04:21:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_ITC_adf40401",
@@ -4155,10 +4155,10 @@
       "newsTitle": "Aditya Birla taps SBI, Axis, Union Bank for Rs 14,000 cr acquisition loan to fund Sprng deal",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-01T19:12:12.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_AIAENG_33ebb394",
@@ -4183,10 +4183,10 @@
       "newsTitle": "Fortis Healthcare moves NCLT seeking rejection of Shivinder Singh's insolvency plea",
       "newsSource": "ETLegalWorld.com",
       "newsTime": "2026-12-03T18:47:06.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unverified news source (ETLegalWorld.com) — exchange filing / official PR only",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_AIAENG_64e2cb26",
@@ -4197,10 +4197,10 @@
       "newsTitle": "Gautam Adani tops Forbes rich list 2022, wealth of India’s 100 richest touches $800 bn",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-12-01T03:10:07.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unverified news source (bfsi.economictimes.indiatimes.com) — exchange filing / official PR only",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20250730_360ONE_4f649c02",
@@ -4211,10 +4211,10 @@
       "newsTitle": "StarView E-Paper",
       "newsSource": "BSE India",
       "newsTime": "2025-07-30T07:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2025-07-29 15:30 -> 2025-07-30 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_360ONE_0a2fb06a",
@@ -4225,10 +4225,10 @@
       "newsTitle": "Ahead of Market: 10 things that will decide stock market action on Tuesday",
       "newsSource": "The Economic Times",
       "newsTime": "2026-11-30T15:21:54.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20260116_360ONE_0395c62f",
@@ -4253,10 +4253,10 @@
       "newsTitle": "These mid-caps have ‘strong buy’ & ‘buy’ recos and upside potential of over 25%, according to analysts",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-03T00:48:55.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261012_AWL_36e3a33c",
@@ -4267,10 +4267,10 @@
       "newsTitle": "Vinayak Manohar Bhide",
       "newsSource": "Ador Welding",
       "newsTime": "2026-10-12T07:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-10-09 15:30 -> 2026-10-12 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_AWL_acac28c4",
@@ -4295,10 +4295,10 @@
       "newsTitle": "ACME Solar Holdings raises ₹10,697 cr for project financing in FY27",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-01T10:26:46.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_ACMESOLAR_7cf46500",
@@ -4309,10 +4309,10 @@
       "newsTitle": "ACME Solar raises ₹10,697 crore for project financing in FY27 and commissions 217 MW",
       "newsSource": "ET Sustainability",
       "newsTime": "2026-12-02T11:38:13.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_ACMESOLAR_43c8b65e",
@@ -4323,10 +4323,10 @@
       "newsTitle": "MTAR Technologies among 4 stocks closing below VWAP",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-03T03:53:36.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-02 15:30 -> 2026-12-03 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_AUBANK_7b60f177",
@@ -4337,10 +4337,10 @@
       "newsTitle": "au small finance bank q3 results",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-12-01T05:33:56.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_AUBANK_6f549c19",
@@ -4351,10 +4351,10 @@
       "newsTitle": "au small finance bank q3 profit",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-12-01T06:34:13.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_AUBANK_14f120ae",
@@ -4365,10 +4365,10 @@
       "newsTitle": "Au+small+finance+bank | Tag | Page 2 | bfsi",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-11-29T02:21:39.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unverified news source (bfsi.economictimes.indiatimes.com) — exchange filing / official PR only",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_ABB_3aa947d0",
@@ -4379,10 +4379,10 @@
       "newsTitle": "ABB sees India becoming its third-largest market by 2030, steps up investments",
       "newsSource": "The Economic Times",
       "newsTime": "2026-11-30T11:17:05.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_ABB_a564363f",
@@ -4393,10 +4393,10 @@
       "newsTitle": "ABB expects India to be its No. 3 market soon, to push localisation: Morten Wierod, CEO",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-02T08:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20121106_ABB_19e559c0",
@@ -4407,10 +4407,10 @@
       "newsTitle": "ABB Q3 net profit declines to Rs 21.4 cr",
       "newsSource": "Moneycontrol.com",
       "newsTime": "2012-11-06T08:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2012-11-05 15:30 -> 2012-11-06 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_ACC_18c7bfc6",
@@ -4421,10 +4421,10 @@
       "newsTitle": "Jagannath Nayak appointed DRDO chairman; defence secretary to head DDR&D",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-02T10:12:50.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_ACC_590d8a41",
@@ -4435,10 +4435,10 @@
       "newsTitle": "Scientist Jagannath Nayak appointed new DRDO Chairman",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-02T02:11:04.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20250513_ACC_4ba53f64",
@@ -4449,10 +4449,10 @@
       "newsTitle": "OTCO INTERNATIONAL LIMITED *a*\"4*edlx*;.at",
       "newsSource": "BSE India",
       "newsTime": "2025-05-13T07:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2025-05-12 15:30 -> 2025-05-13 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_APLAPOLLO_25e5c423",
@@ -4463,10 +4463,10 @@
       "newsTitle": "Stocks in news: Tata Steel, APL Apollo Tubes, BPCL, Dalmia Bharat, ZEEL and Lupin",
       "newsSource": "The Economic Times",
       "newsTime": "2026-11-30T00:30:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20250822_APLAPOLLO_0a007c54",
@@ -4477,10 +4477,10 @@
       "newsTitle": "VIPUL JAIN",
       "newsSource": "BSE India",
       "newsTime": "2025-08-22T07:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2025-08-21 15:30 -> 2025-08-22 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_AARTIIND_351edb51",
@@ -4505,10 +4505,10 @@
       "newsTitle": "Aarti Industries starts FY27 with stronger margins and a steadier expansion plan",
       "newsSource": "ET Chemicals",
       "newsTime": "2026-08-04T07:00:00.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-08-03 15:30 -> 2026-08-04 08:45 IST)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20170324_AARTIIND_fc75a98c",
@@ -4519,10 +4519,10 @@
       "newsTitle": "Aarti Inds Share Price Today, Aarti Inds Stock Price Live NSE/BSE Updates",
       "newsSource": "The Economic Times",
       "newsTime": "2017-03-24T00:21:57.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_AADHARHFC_ee6fc60a",
@@ -4533,10 +4533,10 @@
       "newsTitle": "Aadhar+housing+finance+date | Tag | bfsi",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-12-01T12:38:01.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unverified news source (bfsi.economictimes.indiatimes.com) — exchange filing / official PR only",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20250131_AADHARHFC_251c3d7a",
@@ -4547,10 +4547,10 @@
       "newsTitle": "Bajaj Finance maintains 25% growth target despite credit cost challenges",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2025-01-31T08:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2025-01-30 15:30 -> 2025-01-31 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_AADHARHFC_f251c745",
@@ -4561,10 +4561,10 @@
       "newsTitle": "Upcoming RBI MPC meeting: How a 25–50 bps repo rate hike could impact your home loan EMIs and fixed deposit returns",
       "newsSource": "Livemint",
       "newsTime": "2026-12-02T12:45:59.000Z",
-      "filterTime": "2026-12-05T15:59:58.815Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T15:59:58.815Z",
-      "expiresAt": "2027-03-05T15:59:58.815Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20251010_ACUTAAS_f8615d0d",
@@ -4575,10 +4575,10 @@
       "newsTitle": "You and us: chemistry’s apex EKTA KUMARI SRIVASTAVA",
       "newsSource": "BSE India",
       "newsTime": "2025-10-10T07:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2025-10-09 15:30 -> 2025-10-10 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_ACUTAAS_3826e786",
@@ -4589,10 +4589,10 @@
       "newsTitle": "Nifty uptrend intact; BHEL, Adani Ports among 3 stock picks by Jatin Gedia",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-03T02:23:04.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_ACUTAAS_b770efb6",
@@ -4603,10 +4603,10 @@
       "newsTitle": "Two Trades for Today: A top CNC machine maker for a 5.85% upmove, a mid-cap specialty chemicals stock for",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-01T17:10:59.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_AAVAS_877e76d0",
@@ -4617,10 +4617,10 @@
       "newsTitle": "Jefferies | Tag | Page 2 | bfsi",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-12-02T02:50:26.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unverified news source (bfsi.economictimes.indiatimes.com) — exchange filing / official PR only",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20260506_AAVAS_f3920064",
@@ -4631,10 +4631,10 @@
       "newsTitle": "Aavas Financiers",
       "newsSource": "Business Standard",
       "newsTime": "2026-05-06T07:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-05-05 15:30 -> 2026-05-06 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20180917_AAVAS_ba72444d",
@@ -4673,10 +4673,10 @@
       "newsTitle": "Apar Industries - Max Healthcare among 6 stocks showing White Marubozu Pattern",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-04T04:02:18.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-03 15:30 -> 2026-12-04 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_ABBOTINDIA_a7050113",
@@ -4687,10 +4687,10 @@
       "newsTitle": "A sweet pill for portfolios? Pharma stocks stage strong recovery from April lows, deliver up to 140% retur",
       "newsSource": "The Economic Times",
       "newsTime": "2026-11-30T04:57:04.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-27 15:30 -> 2026-11-30 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_ATGL_3b00539b",
@@ -4701,10 +4701,10 @@
       "newsTitle": "Stories by 479278379 | Author | ETEnergyworld",
       "newsSource": "ET EnergyWorld",
       "newsTime": "2026-12-04T12:26:30.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20230131_ATGL_40279955",
@@ -4715,10 +4715,10 @@
       "newsTitle": "LIC reviewing Adani response to short seller's allegation",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2023-01-31T08:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2023-01-30 15:30 -> 2023-01-31 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_ATGL_76b3b45b",
@@ -4729,10 +4729,10 @@
       "newsTitle": "Adani Enterprises, Adani Total Gas gain up to 3% as Gautam Adani outlines plans for major nuclear...",
       "newsSource": "Moneycontrol.com",
       "newsTime": "2026-11-30T11:18:22.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_ADANIGREEN_68ed2f84",
@@ -4743,10 +4743,10 @@
       "newsTitle": "Adani Green Energy signs agreements to sell 10,258 MWh of stored power",
       "newsSource": "Business Standard",
       "newsTime": "2026-11-30T14:31:49.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20250123_ADANIGREEN_d56fdf73",
@@ -4757,10 +4757,10 @@
       "newsTitle": "Q3 Results Today Live Updates: Adani Green Q3 PAT jumps 85% YoY to Rs 474 cr; HPCL Q3 PAT skyrockets 257...",
       "newsSource": "The Economic Times",
       "newsTime": "2025-01-23T08:00:00.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2025-01-22 15:30 -> 2025-01-23 08:45 IST)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_ADANIGREEN_198f79e9",
@@ -4771,10 +4771,10 @@
       "newsTitle": "Stories by 479243460 | Author | ETEnergyworld",
       "newsSource": "ET EnergyWorld",
       "newsTime": "2026-12-03T13:52:03.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20251111_ACE_5e93e1ad",
@@ -4785,10 +4785,10 @@
       "newsTitle": "ACE SOFTWARE EXPORTS LIMITED",
       "newsSource": "BSE India",
       "newsTime": "2025-11-11T08:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2025-11-10 15:30 -> 2025-11-11 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20260223_ACE_18da620f",
@@ -4799,10 +4799,10 @@
       "newsTitle": "Open Zero Brokerage Demat Account with SMC Nirvana Plan – ₹0 AMC",
       "newsSource": "SMC Global Securities",
       "newsTime": "2026-02-20T18:09:52.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unverified news source (SMC Global Securities) — exchange filing / official PR only",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_ACE_88b73762",
@@ -4827,10 +4827,10 @@
       "newsTitle": "Adani Ports gets NCLT nod for Karanja Terminal resolution plan",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-04T17:00:48.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Does not match any of the 7 verified categories",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_ADANIPORTS_e03c651a",
@@ -4841,10 +4841,10 @@
       "newsTitle": "MUFG looks to syndicate Adani loan for Evos B V buy",
       "newsSource": "supplychain.economictimes.indiatimes.com",
       "newsTime": "2026-12-03T11:51:17.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unverified news source (supplychain.economictimes.indiatimes.com) — exchange filing / official PR only",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_ADANIPORTS_df394686",
@@ -4855,10 +4855,10 @@
       "newsTitle": "NCLT approves Adani Ports' Karanja Terminal resolution plan",
       "newsSource": "supplychain.economictimes.indiatimes.com",
       "newsTime": "2026-12-05T11:55:51.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unverified news source (supplychain.economictimes.indiatimes.com) — exchange filing / official PR only",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_ADANIENSOL_0d1ac166",
@@ -4869,10 +4869,10 @@
       "newsTitle": "Diamond Power bags Rs 2,730 crore order from Adani Energy Solutions; order book jumps to Rs 7,564 crore",
       "newsSource": "Moneycontrol.com",
       "newsTime": "2026-12-02T09:01:03.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_ADANIENSOL_749c7a8b",
@@ -4883,10 +4883,10 @@
       "newsTitle": "Diamond Power signs ₹2,314 crore MoU with Adani Energy Solutions for conductor supply",
       "newsSource": "ET EnergyWorld",
       "newsTime": "2026-12-03T00:23:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_ADANIENSOL_73f5a2f1",
@@ -4897,10 +4897,10 @@
       "newsTitle": "Motilal Oswal initiates coverage on Adani Energy Solutions with ‘buy’ rating; estimates up to 52% upside i",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-01T04:50:19.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_ADANIENT_8be8387c",
@@ -4939,10 +4939,10 @@
       "newsTitle": "Sebi drops Adani-linked shareholding case against Vinod Adani, finds no proof he controlled offshore funds",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-12-01T06:19:17.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_ADANIPOWER_11519c7a",
@@ -4981,10 +4981,10 @@
       "newsTitle": "Ajanta Pharma shareholdings: Find Ajanta Pharma Shareholding Pattern and Ownership",
       "newsSource": "Livemint",
       "newsTime": "2023-06-22T01:14:05.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20250512_AJANTPHARM_d5398a52",
@@ -4995,10 +4995,10 @@
       "newsTitle": "12th May 2025 BSE Limited Phiroze Jeejeebhoy Towers Dalal Street, Mumbai - 400 001 Scrip Code: BSE – AJANTPHARM 532331 Nationa",
       "newsSource": "BSE India",
       "newsTime": "2025-05-12T07:00:00.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2025-05-09 15:30 -> 2025-05-12 08:45 IST)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20251231_AJANTPHARM_c2e921db",
@@ -5009,10 +5009,10 @@
       "newsTitle": "30th January 2026 BSE LIMITED Phiroze Jeejeebhoy Towers Dalal Street, Mumbai – 400001 Scrip Code",
       "newsSource": "BSE",
       "newsTime": "2025-12-31T08:00:00.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2025-12-30 15:30 -> 2025-12-31 08:45 IST)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261123_AEGISLOG_15a54822",
@@ -5023,10 +5023,10 @@
       "newsTitle": "Daily Morning Newsletter",
       "newsSource": "ETLegalWorld",
       "newsTime": "2026-11-23T08:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-20 15:30 -> 2026-11-23 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261016_AEGISLOG_b2a4d07f",
@@ -5037,10 +5037,10 @@
       "newsTitle": "AEGIS LOGISTICS LIMITED",
       "newsSource": "NSE",
       "newsTime": "2026-10-15T19:37:41.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20170327_AEGISLOG_bf0ae336",
@@ -5051,10 +5051,10 @@
       "newsTitle": "Aegis Logistics Share Price Today, Aegis Logistics Stock Price Live NSE/BSE Updates",
       "newsSource": "The Economic Times",
       "newsTime": "2017-03-24T14:13:41.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20250522_AEGISVOPAK_28a92c2b",
@@ -5065,10 +5065,10 @@
       "newsTitle": "Aegis Vopak Terminal Share Price Today, Aegis Vopak Terminal Stock Price Live NSE/BSE Updates",
       "newsSource": "The Economic Times",
       "newsTime": "2025-05-22T01:04:22.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20250526_AEGISVOPAK_75cf7388",
@@ -5079,10 +5079,10 @@
       "newsTitle": "Aegis Vopak Terminals Ltd",
       "newsSource": "Moneycontrol.com",
       "newsTime": "2025-05-26T07:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2025-05-23 15:30 -> 2025-05-26 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20250813_AEGISVOPAK_ed3cb09e",
@@ -5093,10 +5093,10 @@
       "newsTitle": "Aegis Vopak Terminals Ltd.",
       "newsSource": "The Economic Times",
       "newsTime": "2025-08-12T21:56:43.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261203_AETHER_88349971",
@@ -5107,10 +5107,10 @@
       "newsTitle": "BSE gets Sebi's approval to launch derivatives on MSCI India index",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-02T16:14:53.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_AETHER_1686546d",
@@ -5163,10 +5163,10 @@
       "newsTitle": "Aditya Infotech O Technical Analysis | Stochastic RSI indicators",
       "newsSource": "Moneycontrol.com",
       "newsTime": "2026-12-03T03:01:31.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_CPPLUS_61dba5e6",
@@ -5191,10 +5191,10 @@
       "newsTitle": "Aditya Birla Real Estate O Technical Analysis | Stochastic RSI indicators",
       "newsSource": "Moneycontrol.com",
       "newsTime": "2026-12-01T17:42:42.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_ABREL_2ff5f57a",
@@ -5205,10 +5205,10 @@
       "newsTitle": "Business News Live, Share Market News - Read Latest Finance News, IPO, Mutual Funds News",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-01T11:12:19.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_ABREL_e51529cd",
@@ -5219,10 +5219,10 @@
       "newsTitle": "Mint Explainer | Why the new US tariffs are much more than structural excess capacity",
       "newsSource": "Livemint",
       "newsTime": "2026-11-29T06:22:39.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_AFFLE_5b62f872",
@@ -5233,10 +5233,10 @@
       "newsTitle": "Stocks to watch: ITC Hotels, Lupin, SBI, NTPC, RailTel, GAIL, BCCL, BPCL",
       "newsSource": "Business Standard",
       "newsTime": "2026-11-30T02:49:43.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Routine intimation / board meeting / trading window / record-date / routine NCD / wrap",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261130_AFFLE_5d2d428d",
@@ -5247,10 +5247,10 @@
       "newsTitle": "Mukul Agrawal portfolio textile stock: Indo Count soars 189% from March low",
       "newsSource": "Business Standard",
       "newsTime": "2026-11-30T04:50:37.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-27 15:30 -> 2026-11-30 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20260928_AFFLE_55e89ed4",
@@ -5275,10 +5275,10 @@
       "newsTitle": "Banks Board Bureau can't appoint GM and Directors of PSU Insurance firms, says Delhi High Court",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-12-01T02:26:23.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unverified news source (bfsi.economictimes.indiatimes.com) — exchange filing / official PR only",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_ABSLAMC_5f6d9b9c",
@@ -5289,10 +5289,10 @@
       "newsTitle": "ETMarkets Smart Talk | Three things to watch before buying a stock: Margins, cash flows and competitive ad",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-02T03:09:43.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20210927_ABSLAMC_5fcac9d2",
@@ -5303,10 +5303,10 @@
       "newsTitle": "ABSL AMC Share Price Today, ABSL AMC Stock Price Live NSE/BSE Updates",
       "newsSource": "The Economic Times",
       "newsTime": "2021-09-24T10:02:32.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261106_AFCONS_17d05149",
@@ -5331,10 +5331,10 @@
       "newsTitle": "Afcons Infrastructure share price jumps 13%, gains 10% in a month: Can the stock sustain its gains? Key levels to watch",
       "newsSource": "Livemint",
       "newsTime": "2026-12-01T05:13:01.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_AFCONS_48fee85b",
@@ -5345,10 +5345,10 @@
       "newsTitle": "Afcons Infra, other SP Group stocks rise up to 19% after Tata Sons' board meeting: Here's why",
       "newsSource": "Moneycontrol.com",
       "newsTime": "2026-12-01T08:03:52.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2027-03-05T18:10:51.042Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_ABCAPITAL_9aed7bc2",
@@ -5359,10 +5359,10 @@
       "newsTitle": "Aditya Birla Capital shares in focus after Grasim Industries acquires additional stake in Rs 800 crore blo",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-01T03:57:16.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261201_ABCAPITAL_5334ab56",
@@ -5373,10 +5373,10 @@
       "newsTitle": "Grasim acquires additional 1.94 crore Aditya Birla Capital shares worth Rs 799 crore via block deal",
       "newsSource": "The Economic Times",
       "newsTime": "2026-11-30T14:09:48.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Bulk/Block deal is mixed or unclear buyer/seller",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_ABCAPITAL_d4df22e5",
@@ -5387,10 +5387,10 @@
       "newsTitle": "Aditya Birla Capital reports AI-led cost savings of ₹120 crore in H1FY27",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-01T14:42:34.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_ASHOKLEY_9454f5bb",
@@ -5401,10 +5401,10 @@
       "newsTitle": "Ashok Leyland bags order from armed forces to supply 124 blast-protected armoured vehicles",
       "newsSource": "ET Manufacturing",
       "newsTime": "2026-12-01T14:02:16.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Duplicate news story already processed earlier",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_HINDALCO_42f11a67",
@@ -5429,10 +5429,10 @@
       "newsTitle": "KEC International share price gains 4% on Rs 1,407 crore order win",
       "newsSource": "Moneycontrol.com",
       "newsTime": "2026-11-30T01:45:27.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Duplicate news story already processed earlier",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_SJVN_e71f4a78",
@@ -5443,10 +5443,10 @@
       "newsTitle": "Tata Power secures 40-year SJVN contract for 330-MW storage plant",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-03T13:05:03.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Duplicate news story already processed earlier",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_TATAPOWER_945c6e51",
@@ -5457,10 +5457,10 @@
       "newsTitle": "Tata Power secures 40-year SJVN contract for 330-MW storage plant",
       "newsSource": "Business Standard",
       "newsTime": "2026-12-03T13:05:03.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Duplicate news story already processed earlier",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_DRREDDY_4dd7e9b5",
@@ -5469,12 +5469,12 @@
       "source": "MORNING",
       "stage": "NIGHT",
       "newsTitle": "Dr Reddy's gets USFDA nod for biosimilars to treat bone complications in cancer patients",
-      "newsSource": "BusinessLine",
-      "newsTime": "2026-12-05T07:35:27.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "newsSource": "ET Manufacturing",
+      "newsTime": "2026-12-05T08:32:36.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Duplicate news story already processed earlier",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_PPLPHARMA_42b83e64",
@@ -5483,12 +5483,12 @@
       "source": "MORNING",
       "stage": "NIGHT",
       "newsTitle": "Piramal Pharma receives USFDA EIR for UK manufacturing facility",
-      "newsSource": "ET Manufacturing",
-      "newsTime": "2026-12-03T15:10:33.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-03T10:41:50.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Duplicate news story already processed earlier",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_AUROPHARMA_35ecafd6",
@@ -5499,10 +5499,10 @@
       "newsTitle": "Aurobindo Pharma arm receives USFDA EIR for Andhra facility",
       "newsSource": "ET Manufacturing",
       "newsTime": "2026-12-03T10:19:37.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Duplicate news story already processed earlier",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_ZYDUSLIFE_a7df5d9e",
@@ -5513,10 +5513,10 @@
       "newsTitle": "Zydus Lifesciences' Ahmedabad plant clears USFDA inspection with zero observations",
       "newsSource": "CNBC TV18",
       "newsTime": "2026-12-04T11:07:12.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Duplicate news story already processed earlier",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261207_NEULANDLAB_72fac1f6",
@@ -5527,10 +5527,10 @@
       "newsTitle": "Neuland Laboratories gets ₹149 crore Andhra Pradesh subsidy for proposed Kakinada facility",
       "newsSource": "CNBC TV18",
       "newsTime": "2026-12-04T11:33:07.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Duplicate news story already processed earlier",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261204_AIAENG_d6176aaf",
@@ -5541,10 +5541,10 @@
       "newsTitle": "Tega Industries gets interim court protection against AIA Engineering in proprietary technology dispute",
       "newsSource": "ETLegalWorld",
       "newsTime": "2026-12-04T08:00:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2026-12-03 15:30 -> 2026-12-04 08:45 IST)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_AARTIIND_43346ffa",
@@ -5554,11 +5554,11 @@
       "stage": "NIGHT",
       "newsTitle": "Cosmo Speciality Chemicals launches water-based adhesive for packaging converters",
       "newsSource": "ET Chemicals",
-      "newsTime": "2026-12-01T18:40:35.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
+      "newsTime": "2026-12-01T18:52:43.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
-      "createdAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2027-03-05T16:04:43.403Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20240801_AWL_4826951d",
@@ -5569,10 +5569,10 @@
       "newsTitle": "Adani Enterprises board approves demerger of food and FMCG business",
       "newsSource": "Business Standard",
       "newsTime": "2024-08-01T07:00:00.000Z",
-      "filterTime": "2026-12-05T15:59:58.815Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
       "reason": "Outside morning news window (2024-07-31 15:30 -> 2024-08-01 08:45 IST)",
-      "createdAt": "2026-12-05T15:59:58.815Z",
-      "expiresAt": "2027-03-05T15:59:58.815Z"
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     },
     {
       "id": "rej_20261202_ADANIENT_3ecf05fa",
@@ -5629,6 +5629,356 @@
       "reason": "Outside morning news window (2026-12-01 15:30 -> 2026-12-02 08:45 IST)",
       "createdAt": "2026-12-05T16:04:43.403Z",
       "expiresAt": "2027-03-05T16:04:43.403Z"
+    },
+    {
+      "id": "rej_20261207_PATANJALI_0a643732",
+      "tradeDate": "2026-12-07",
+      "symbol": "PATANJALI",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Patanjali Foods vanaspati sample found unsafe in Kolkata; FSSAI bans sale of one batch",
+      "newsSource": "BusinessLine",
+      "newsTime": "2026-12-04T12:02:42.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261204_SWIGGY_2c9f0f52",
+      "tradeDate": "2026-12-04",
+      "symbol": "SWIGGY",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Swiggy share price hits record low, down 10% in two days; tanks 55% YTD",
+      "newsSource": "Business Standard",
+      "newsTime": "2026-12-04T09:21:05.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "Outside morning news window (2026-12-03 15:30 -> 2026-12-04 08:45 IST)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261130_BSE_8e93e20a",
+      "tradeDate": "2026-11-30",
+      "symbol": "BSE",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "42 BSE 500 firms surpass FY26 profit in first half of FY27",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-11-30T00:48:50.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261130_TECHM_a84281dc",
+      "tradeDate": "2026-11-30",
+      "symbol": "TECHM",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Did Tech Mahindra shares really crash 50% in a day? Here’s why the fall is just optical after 1:1 bonus is",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-11-30T04:37:48.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "Outside morning news window (2026-11-27 15:30 -> 2026-11-30 08:45 IST)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261204_SJVN_cc26b84d",
+      "tradeDate": "2026-12-04",
+      "symbol": "SJVN",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Tata Power secures contract for 330 MW pumped hydro storage plant from SJVN in Maharashtra",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-03T12:18:01.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "Duplicate stock/story already present for tradeDate",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261204_TATAPOWER_81121031",
+      "tradeDate": "2026-12-04",
+      "symbol": "TATAPOWER",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Tata Power secures contract for 330 MW pumped hydro storage plant from SJVN in Maharashtra",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-03T12:18:01.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "Duplicate stock/story already present for tradeDate",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261207_RBLBANK_1c559ed3",
+      "tradeDate": "2026-12-07",
+      "symbol": "RBLBANK",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "RBL Bank seeks Sebi nod to enter investment banking amid buoyant IPO market",
+      "newsSource": "Business Standard",
+      "newsTime": "2026-12-04T18:16:47.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261207_BANKINDIA_b292fef1",
+      "tradeDate": "2026-12-07",
+      "symbol": "BANKINDIA",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "RBI's 50-bps hike: Banks raise lending rates, Bank of Maharashtra hikes FD rates by up to 125 bps",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-04T15:16:21.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261207_MAHABANK_23e60d8c",
+      "tradeDate": "2026-12-07",
+      "symbol": "MAHABANK",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "RBI's 50-bps hike: Banks raise lending rates, Bank of Maharashtra hikes FD rates by up to 125 bps",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-04T15:16:21.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261207_COALINDIA_00b9c828",
+      "tradeDate": "2026-12-07",
+      "symbol": "COALINDIA",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Coal India board approves bringing in ₹6,254 crore equity for coal gasification project",
+      "newsSource": "BusinessLine",
+      "newsTime": "2026-12-05T12:02:00.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261203_ITC_4e33069d",
+      "tradeDate": "2026-12-03",
+      "symbol": "ITC",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "CCI clears ITC Infotech's acquisition of Happiest Minds, merger plan",
+      "newsSource": "Business Standard",
+      "newsTime": "2026-12-02T14:12:34.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261201_360ONE_8a576233",
+      "tradeDate": "2026-12-01",
+      "symbol": "360ONE",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Sensex tops 85,000, Nifty crosses 26,000 as November rally hits 6-year high",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-01T01:30:04.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261202_ABBOTINDIA_34a74f72",
+      "tradeDate": "2026-12-02",
+      "symbol": "ABBOTINDIA",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "For investors who can be hopeful without getting careless: 5 mid-cap stocks from different sectors with up",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-01T17:43:22.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261207_ADANIPOWER_ad0f8c86",
+      "tradeDate": "2026-12-07",
+      "symbol": "ADANIPOWER",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Quarterly results of companies",
+      "newsSource": "Business Standard",
+      "newsTime": "2026-12-05T18:44:00.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261203_ADANIPOWER_ca30f01b",
+      "tradeDate": "2026-12-03",
+      "symbol": "ADANIPOWER",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "SBL Infratech Cash Flow, Financial Statements | The Economic Times",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-03T09:30:00.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "Outside morning news window (2026-12-02 15:30 -> 2026-12-03 08:45 IST)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20250407_AAVAS_271a214a",
+      "tradeDate": "2025-04-07",
+      "symbol": "AAVAS",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Q4 results preview: NBFCs likely to post tepid earnings growth amid weak demand, high credit costs",
+      "newsSource": "bfsi.economictimes.indiatimes.com",
+      "newsTime": "2025-04-07T07:00:00.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "Outside morning news window (2025-04-04 15:30 -> 2025-04-07 08:45 IST)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261207_ACE_de08a40a",
+      "tradeDate": "2026-12-07",
+      "symbol": "ACE",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "RTX wins $22.9 billion Navy order to ramp Tomahawk output",
+      "newsSource": "defence.economictimes.indiatimes.com",
+      "newsTime": "2026-12-05T14:06:54.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unverified news source (defence.economictimes.indiatimes.com) — exchange filing / official PR only",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261207_ADANIENT_1ec09b7f",
+      "tradeDate": "2026-12-07",
+      "symbol": "ADANIENT",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Quarterly results of companies",
+      "newsSource": "Business Standard",
+      "newsTime": "2026-12-05T18:44:00.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261201_ADANIENT_e6a36b12",
+      "tradeDate": "2026-12-01",
+      "symbol": "ADANIENT",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Adani Enterprises, Adani Total Gas gain up to 3% as Gautam Adani outlines plans for major nuclear...",
+      "newsSource": "Moneycontrol.com",
+      "newsTime": "2026-11-30T11:18:22.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261201_AFFLE_2b387f04",
+      "tradeDate": "2026-12-01",
+      "symbol": "AFFLE",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Affle - Tech picks: Infosys, 360 One among 5 stocks to buy for up to 35% returns in short term",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-11-30T10:10:15.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261201_AFCONS_636d674d",
+      "tradeDate": "2026-12-01",
+      "symbol": "AFCONS",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Afcons Infra shares jump 13% on value unlocking hopes after Tata Sons board initiates listing process",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-01T06:42:42.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "Outside morning news window (2026-11-30 15:30 -> 2026-12-01 08:45 IST)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261204_AETHER_cb6e2eb5",
+      "tradeDate": "2026-12-04",
+      "symbol": "AETHER",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Coffers Finvest Ltd.",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-04T09:50:00.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "Outside morning news window (2026-12-03 15:30 -> 2026-12-04 08:45 IST)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20261204_AETHER_c07cc12b",
+      "tradeDate": "2026-12-04",
+      "symbol": "AETHER",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Airpro Technology India Ltd. Cash Flow, Financial Statements | The Economic Times",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-04T09:31:00.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "Outside morning news window (2026-12-03 15:30 -> 2026-12-04 08:45 IST)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20250725_CPPLUS_2e9b59cf",
+      "tradeDate": "2025-07-25",
+      "symbol": "CPPLUS",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Aditya Infotech Share Price Today, Aditya Infotech Stock Price Live NSE/BSE Updates",
+      "newsSource": "The Economic Times",
+      "newsTime": "2025-07-24T23:44:17.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "AUTO-REJECT: Unclear directional bias (no clear beat/miss/catalyst)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
+    },
+    {
+      "id": "rej_20250725_CPPLUS_a3cd77a1",
+      "tradeDate": "2025-07-25",
+      "symbol": "CPPLUS",
+      "source": "MORNING",
+      "stage": "NIGHT",
+      "newsTitle": "Aditya Infotech Cash Flow, Financial Statements",
+      "newsSource": "The Economic Times",
+      "newsTime": "2025-07-25T08:05:21.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "reason": "Outside morning news window (2025-07-24 15:30 -> 2025-07-25 08:45 IST)",
+      "createdAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2027-03-06T01:38:33.610Z"
     }
   ],
   "waitItems": [
@@ -5640,8 +5990,8 @@
       "news": "Dr Reddy's secures USFDA approval for two biosimilars to treat osteoporosis, prevent bone complications in",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-05T06:41:45.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "DUPLICATE_STORY",
       "reasonText": "Yehi news ya stock pehle hi process ho chuka hai, duplicate avoid kiya gaya.",
       "stage": "NIGHT",
@@ -5752,8 +6102,8 @@
       "news": "El Niño, global inflation risks may push RBI to deliver two more rate hikes: Bank of Baroda Research",
       "newsSource": "BusinessLine",
       "newsTime": "2026-12-05T10:05:35.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -5765,11 +6115,11 @@
       "tradeDate": "2026-12-07",
       "symbol": "BANKINDIA",
       "side": "NEUTRAL",
-      "news": "Bank of Maharashtra hikes FD rates by up to 125 bps after RBI rate hike",
-      "newsSource": "Business Standard",
-      "newsTime": "2026-12-04T14:44:54.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "news": "RBI's 50-bps hike: Banks raise lending rates, Bank of Maharashtra hikes FD rates by up to 125 bps",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-04T15:16:21.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6040,8 +6390,8 @@
       "news": "Stories by 479278379 | Author | ETEnergyworld",
       "newsSource": "ET EnergyWorld",
       "newsTime": "2026-12-04T12:26:30.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6072,8 +6422,8 @@
       "news": "NCLT approves Adani Ports' Karanja Terminal resolution plan",
       "newsSource": "supplychain.economictimes.indiatimes.com",
       "newsTime": "2026-12-05T11:55:51.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6085,11 +6435,11 @@
       "tradeDate": "2026-12-07",
       "symbol": "ACE",
       "side": "NEUTRAL",
-      "news": "Tel : 011- 4656 1560 Globe Civil Projects Limited",
-      "newsSource": "BSE India",
-      "newsTime": "2026-12-04T18:24:09.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "news": "RTX wins $22.9 billion Navy order to ramp Tomahawk output",
+      "newsSource": "defence.economictimes.indiatimes.com",
+      "newsTime": "2026-12-05T14:06:54.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6101,11 +6451,11 @@
       "tradeDate": "2026-12-07",
       "symbol": "ADANIPOWER",
       "side": "NEUTRAL",
-      "news": "IKIO Share Price Today - IKIO Technologies on NSE/BSE",
-      "newsSource": "scanx.trade",
-      "newsTime": "2026-12-05T07:09:24.000Z",
-      "filterTime": "2026-12-05T15:49:21.687Z",
-      "removedAt": "2026-12-05T15:49:21.687Z",
+      "news": "Quarterly results of companies",
+      "newsSource": "Business Standard",
+      "newsTime": "2026-12-05T18:44:00.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6117,11 +6467,11 @@
       "tradeDate": "2026-12-07",
       "symbol": "ADANIENT",
       "side": "NEUTRAL",
-      "news": "Share Market Today | Latest Stock Market News, Sensex Today and Nifty Live Updates",
+      "news": "Quarterly results of companies",
       "newsSource": "Business Standard",
-      "newsTime": "2026-12-05T02:04:07.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "newsTime": "2026-12-05T18:44:00.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6232,8 +6582,8 @@
       "news": "Reliance Industries shares can breakout after a decade: Why Morgan Stanley gave Rs 1,706 target price",
       "newsSource": "The Economic Times",
       "newsTime": "2026-12-04T11:18:41.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6248,8 +6598,8 @@
       "news": "Looking to buy defence stocks? Phillip Capital picks HAL, BEL, BDL, GRSE as top bets; which stock offers 57% upside?",
       "newsSource": "Livemint",
       "newsTime": "2026-12-04T13:04:25.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6264,8 +6614,8 @@
       "news": "Looking to buy defence stocks? Phillip Capital picks HAL, BEL, BDL, GRSE as top bets; which stock offers 57% upside?",
       "newsSource": "Livemint",
       "newsTime": "2026-12-04T13:04:25.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6280,8 +6630,8 @@
       "news": "bajaj housing finance target price",
       "newsSource": "bfsi.economictimes.indiatimes.com",
       "newsTime": "2026-12-04T15:37:56.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6296,8 +6646,8 @@
       "news": "Tata Steel’s debt may rise to ₹1.2 lakh crore over next 12-18 months: Moody’s",
       "newsSource": "ET Manufacturing",
       "newsTime": "2026-12-04T15:10:49.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6312,8 +6662,8 @@
       "news": "IOC approves four projects worth ₹16,659 crore",
       "newsSource": "BusinessLine",
       "newsTime": "2026-12-05T13:35:00.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6357,11 +6707,11 @@
       "tradeDate": "2026-12-07",
       "symbol": "COALINDIA",
       "side": "NEUTRAL",
-      "news": "Coal India approves Talcher Fertilisers guarantee, Mozambique unit closure",
-      "newsSource": "Business Standard",
-      "newsTime": "2026-12-05T11:47:15.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "news": "Coal India board approves bringing in ₹6,254 crore equity for coal gasification project",
+      "newsSource": "BusinessLine",
+      "newsTime": "2026-12-05T12:02:00.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6376,8 +6726,8 @@
       "news": "JK Tyre partners with HPCL to sell tyres, services through 100 fuel stations",
       "newsSource": "BusinessLine",
       "newsTime": "2026-12-04T13:40:10.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6389,11 +6739,11 @@
       "tradeDate": "2026-12-07",
       "symbol": "SBIN",
       "side": "NEUTRAL",
-      "news": "SBI chairman CS Setty backs RBI's focus on price stability amid growth resilience",
-      "newsSource": "The Economic Times",
-      "newsTime": "2026-12-04T12:15:18.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "news": "RBI's rate decision balances price stability with growth resilience: SBI Chairman CS Setty",
+      "newsSource": "bfsi.economictimes.indiatimes.com",
+      "newsTime": "2026-12-04T12:15:09.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6405,11 +6755,11 @@
       "tradeDate": "2026-12-07",
       "symbol": "MAHABANK",
       "side": "NEUTRAL",
-      "news": "Bank of Maharashtra hikes FD rates by up to 125 bps after RBI rate hike",
-      "newsSource": "Business Standard",
-      "newsTime": "2026-12-04T14:44:54.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "news": "RBI's 50-bps hike: Banks raise lending rates, Bank of Maharashtra hikes FD rates by up to 125 bps",
+      "newsSource": "The Economic Times",
+      "newsTime": "2026-12-04T15:16:21.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6424,8 +6774,8 @@
       "news": "Upcoming dividend, stock split, bonus issue record dates next week, Dec 7-11: Patanjali Foods, JOJO, CKK Retail, more",
       "newsSource": "Livemint",
       "newsTime": "2026-12-05T04:28:32.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "OTHER",
       "reasonText": "Filter shart poori nahi hui, isliye aaj entry nahi.",
       "stage": "NIGHT",
@@ -6440,8 +6790,8 @@
       "news": "Zydus Lifesciences' Ahmedabad plant clears USFDA inspection with zero observations",
       "newsSource": "CNBC TV18",
       "newsTime": "2026-12-04T11:07:12.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "DUPLICATE_STORY",
       "reasonText": "Yehi news ya stock pehle hi process ho chuka hai, duplicate avoid kiya gaya.",
       "stage": "NIGHT",
@@ -6456,8 +6806,8 @@
       "news": "Neuland Laboratories gets ₹149 crore Andhra Pradesh subsidy for proposed Kakinada facility",
       "newsSource": "CNBC TV18",
       "newsTime": "2026-12-04T11:33:07.000Z",
-      "filterTime": "2026-12-05T16:04:43.403Z",
-      "removedAt": "2026-12-05T16:04:43.403Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "DUPLICATE_STORY",
       "reasonText": "Yehi news ya stock pehle hi process ho chuka hai, duplicate avoid kiya gaya.",
       "stage": "NIGHT",
@@ -6465,344 +6815,32 @@
       "expiresAt": "2026-12-07T03:45:00.000Z"
     },
     {
-      "id": "2026-12-03_AARTIIND",
-      "tradeDate": "2026-12-03",
-      "symbol": "AARTIIND",
+      "id": "2026-12-07_RBLBANK",
+      "tradeDate": "2026-12-07",
+      "symbol": "RBLBANK",
       "side": "NEUTRAL",
-      "news": "Cosmo Speciality Chemicals launches water-based adhesive for packaging converters",
-      "newsSource": "ET Chemicals",
-      "newsTime": "2026-12-02T12:10:46.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "UNVERIFIED_OR_NOISE",
-      "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2026-12-03T03:45:00.000Z"
-    },
-    {
-      "id": "2026-08-04_AARTIIND",
-      "tradeDate": "2026-08-04",
-      "symbol": "AARTIIND",
-      "side": "NEUTRAL",
-      "news": "Aarti Industries starts FY27 with stronger margins and a steadier expansion plan",
-      "newsSource": "ET Chemicals",
-      "newsTime": "2026-08-04T07:00:00.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "OUTSIDE_WINDOW",
-      "reasonText": "News subah ke samay window (15:30–08:45 IST) ke bahar aayi, isliye aaj call nahi bani.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2026-08-04T03:45:00.000Z"
-    },
-    {
-      "id": "2017-03-24_AARTIIND",
-      "tradeDate": "2017-03-24",
-      "symbol": "AARTIIND",
-      "side": "NEUTRAL",
-      "news": "Aarti Inds Share Price Today, Aarti Inds Stock Price Live NSE/BSE Updates",
-      "newsSource": "The Economic Times",
-      "newsTime": "2017-03-24T00:21:57.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "UNVERIFIED_OR_NOISE",
-      "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2017-03-24T03:45:00.000Z"
-    },
-    {
-      "id": "2026-12-01_ADANIGREEN",
-      "tradeDate": "2026-12-01",
-      "symbol": "ADANIGREEN",
-      "side": "NEUTRAL",
-      "news": "Adani Green Energy signs agreements to sell 10,258 MWh of stored power",
+      "news": "RBL Bank seeks Sebi nod to enter investment banking amid buoyant IPO market",
       "newsSource": "Business Standard",
-      "newsTime": "2026-11-30T14:31:49.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
+      "newsTime": "2026-12-04T18:16:47.000Z",
+      "filterTime": "2026-12-06T01:38:33.610Z",
+      "removedAt": "2026-12-06T01:38:33.610Z",
       "reasonCode": "UNVERIFIED_OR_NOISE",
       "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
       "stage": "NIGHT",
       "score": null,
-      "expiresAt": "2026-12-01T03:45:00.000Z"
-    },
-    {
-      "id": "2025-01-23_ADANIGREEN",
-      "tradeDate": "2025-01-23",
-      "symbol": "ADANIGREEN",
-      "side": "NEUTRAL",
-      "news": "Q3 Results Today Live Updates: Adani Green Q3 PAT jumps 85% YoY to Rs 474 cr; HPCL Q3 PAT skyrockets 257...",
-      "newsSource": "The Economic Times",
-      "newsTime": "2025-01-23T08:00:00.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "OUTSIDE_WINDOW",
-      "reasonText": "News subah ke samay window (15:30–08:45 IST) ke bahar aayi, isliye aaj call nahi bani.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2025-01-23T03:45:00.000Z"
-    },
-    {
-      "id": "2026-12-04_ADANIGREEN",
-      "tradeDate": "2026-12-04",
-      "symbol": "ADANIGREEN",
-      "side": "NEUTRAL",
-      "news": "Stories by 479243460 | Author | ETEnergyworld",
-      "newsSource": "ET EnergyWorld",
-      "newsTime": "2026-12-03T13:52:03.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "UNVERIFIED_OR_NOISE",
-      "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2026-12-04T03:45:00.000Z"
-    },
-    {
-      "id": "2023-06-22_AJANTPHARM",
-      "tradeDate": "2023-06-22",
-      "symbol": "AJANTPHARM",
-      "side": "NEUTRAL",
-      "news": "Ajanta Pharma shareholdings: Find Ajanta Pharma Shareholding Pattern and Ownership",
-      "newsSource": "Livemint",
-      "newsTime": "2023-06-22T01:14:05.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "UNVERIFIED_OR_NOISE",
-      "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2023-06-22T03:45:00.000Z"
-    },
-    {
-      "id": "2025-05-12_AJANTPHARM",
-      "tradeDate": "2025-05-12",
-      "symbol": "AJANTPHARM",
-      "side": "NEUTRAL",
-      "news": "12th May 2025 BSE Limited Phiroze Jeejeebhoy Towers Dalal Street, Mumbai - 400 001 Scrip Code: BSE – AJANTPHARM 532331 Nationa",
-      "newsSource": "BSE India",
-      "newsTime": "2025-05-12T07:00:00.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "OUTSIDE_WINDOW",
-      "reasonText": "News subah ke samay window (15:30–08:45 IST) ke bahar aayi, isliye aaj call nahi bani.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2025-05-12T03:45:00.000Z"
-    },
-    {
-      "id": "2025-12-31_AJANTPHARM",
-      "tradeDate": "2025-12-31",
-      "symbol": "AJANTPHARM",
-      "side": "NEUTRAL",
-      "news": "30th January 2026 BSE LIMITED Phiroze Jeejeebhoy Towers Dalal Street, Mumbai – 400001 Scrip Code",
-      "newsSource": "BSE",
-      "newsTime": "2025-12-31T08:00:00.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "OUTSIDE_WINDOW",
-      "reasonText": "News subah ke samay window (15:30–08:45 IST) ke bahar aayi, isliye aaj call nahi bani.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2025-12-31T03:45:00.000Z"
-    },
-    {
-      "id": "2026-11-06_AFCONS",
-      "tradeDate": "2026-11-06",
-      "symbol": "AFCONS",
-      "side": "NEUTRAL",
-      "news": "Afcons Infrastructure Ltd",
-      "newsSource": "Moneycontrol.com",
-      "newsTime": "2026-11-06T08:00:00.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "OUTSIDE_WINDOW",
-      "reasonText": "News subah ke samay window (15:30–08:45 IST) ke bahar aayi, isliye aaj call nahi bani.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2026-11-06T03:45:00.000Z"
-    },
-    {
-      "id": "2026-12-01_AFCONS",
-      "tradeDate": "2026-12-01",
-      "symbol": "AFCONS",
-      "side": "NEUTRAL",
-      "news": "Afcons Infra, other SP Group stocks rise up to 19% after Tata Sons' board meeting: Here's why",
-      "newsSource": "Moneycontrol.com",
-      "newsTime": "2026-12-01T08:03:52.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "OUTSIDE_WINDOW",
-      "reasonText": "News subah ke samay window (15:30–08:45 IST) ke bahar aayi, isliye aaj call nahi bani.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2026-12-01T03:45:00.000Z"
-    },
-    {
-      "id": "2026-12-02_ABREL",
-      "tradeDate": "2026-12-02",
-      "symbol": "ABREL",
-      "side": "NEUTRAL",
-      "news": "Business News Live, Share Market News - Read Latest Finance News, IPO, Mutual Funds News",
-      "newsSource": "The Economic Times",
-      "newsTime": "2026-12-01T11:12:19.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "UNVERIFIED_OR_NOISE",
-      "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2026-12-02T03:45:00.000Z"
-    },
-    {
-      "id": "2026-11-30_ABREL",
-      "tradeDate": "2026-11-30",
-      "symbol": "ABREL",
-      "side": "NEUTRAL",
-      "news": "Mint Explainer | Why the new US tariffs are much more than structural excess capacity",
-      "newsSource": "Livemint",
-      "newsTime": "2026-11-29T06:22:39.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "UNVERIFIED_OR_NOISE",
-      "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2026-11-30T03:45:00.000Z"
-    },
-    {
-      "id": "2026-12-03_AETHER",
-      "tradeDate": "2026-12-03",
-      "symbol": "AETHER",
-      "side": "NEUTRAL",
-      "news": "BSE gets Sebi's approval to launch derivatives on MSCI India index",
-      "newsSource": "Business Standard",
-      "newsTime": "2026-12-02T16:14:53.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "UNVERIFIED_OR_NOISE",
-      "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2026-12-03T03:45:00.000Z"
-    },
-    {
-      "id": "2026-12-02_AETHER",
-      "tradeDate": "2026-12-02",
-      "symbol": "AETHER",
-      "side": "NEUTRAL",
-      "news": "Two Trades for Today: A top CNC machine maker for a 5.85% upmove, a mid-cap specialty chemicals stock for",
-      "newsSource": "The Economic Times",
-      "newsTime": "2026-12-01T17:10:59.000Z",
-      "filterTime": "2026-12-05T18:10:51.042Z",
-      "removedAt": "2026-12-05T18:10:51.042Z",
-      "reasonCode": "UNVERIFIED_OR_NOISE",
-      "reasonText": "News verified category ya clear impact me nahi aayi, isliye aaj entry nahi.",
-      "stage": "NIGHT",
-      "score": null,
-      "expiresAt": "2026-12-02T03:45:00.000Z"
+      "expiresAt": "2026-12-07T03:45:00.000Z"
     }
   ],
   "debugCounters": [
-    {
-      "tradeDate": "2023-01-31",
-      "newsAayi": 0,
-      "callBani": 0,
-      "entryHui": 0,
-      "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 3
-      },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2026-12-12T15:53:26.821Z"
-    },
-    {
-      "tradeDate": "2025-01-23",
-      "newsAayi": 0,
-      "callBani": 0,
-      "entryHui": 0,
-      "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 4
-      },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2026-12-12T15:53:26.821Z"
-    },
-    {
-      "tradeDate": "2025-11-11",
-      "newsAayi": 0,
-      "callBani": 0,
-      "entryHui": 0,
-      "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 3
-      },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2026-12-12T15:53:26.821Z"
-    },
-    {
-      "tradeDate": "2026-02-23",
-      "newsAayi": 0,
-      "callBani": 0,
-      "entryHui": 0,
-      "kaaranWiseGinti": {
-        "UNVERIFIED_OR_NOISE": 3
-      },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2026-12-12T15:53:26.821Z"
-    },
-    {
-      "tradeDate": "2023-06-22",
-      "newsAayi": 0,
-      "callBani": 0,
-      "entryHui": 0,
-      "kaaranWiseGinti": {
-        "UNVERIFIED_OR_NOISE": 4
-      },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2026-12-12T15:53:26.821Z"
-    },
-    {
-      "tradeDate": "2025-05-12",
-      "newsAayi": 0,
-      "callBani": 0,
-      "entryHui": 0,
-      "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 4
-      },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2026-12-12T15:53:26.821Z"
-    },
-    {
-      "tradeDate": "2025-12-31",
-      "newsAayi": 0,
-      "callBani": 0,
-      "entryHui": 0,
-      "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 4
-      },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2026-12-12T15:53:26.821Z"
-    },
-    {
-      "tradeDate": "2026-11-23",
-      "newsAayi": 0,
-      "callBani": 0,
-      "entryHui": 0,
-      "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 3
-      },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
-      "expiresAt": "2026-12-12T15:53:26.821Z"
-    },
     {
       "tradeDate": "2026-10-16",
       "newsAayi": 0,
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "UNVERIFIED_OR_NOISE": 3
+        "UNVERIFIED_OR_NOISE": 4
       },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:53:26.821Z"
     },
     {
@@ -6811,9 +6849,9 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "UNVERIFIED_OR_NOISE": 2
+        "UNVERIFIED_OR_NOISE": 3
       },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:53:26.821Z"
     },
     {
@@ -6822,9 +6860,9 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 2
+        "OUTSIDE_WINDOW": 3
       },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:53:26.821Z"
     },
     {
@@ -6833,9 +6871,9 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "UNVERIFIED_OR_NOISE": 2
+        "UNVERIFIED_OR_NOISE": 3
       },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:53:26.821Z"
     },
     {
@@ -6855,9 +6893,9 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "UNVERIFIED_OR_NOISE": 3
+        "UNVERIFIED_OR_NOISE": 4
       },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:53:26.821Z"
     },
     {
@@ -6877,24 +6915,24 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 16,
-        "UNVERIFIED_OR_NOISE": 19,
-        "DUPLICATE_STORY": 8
+        "OUTSIDE_WINDOW": 27,
+        "UNVERIFIED_OR_NOISE": 26,
+        "DUPLICATE_STORY": 14
       },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:59:58.815Z"
     },
     {
       "tradeDate": "2026-12-07",
-      "newsAayi": 342,
+      "newsAayi": 504,
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "UNVERIFIED_OR_NOISE": 39,
-        "DUPLICATE_STORY": 12,
-        "OTHER": 4
+        "UNVERIFIED_OR_NOISE": 62,
+        "DUPLICATE_STORY": 17,
+        "OTHER": 6
       },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:59:58.815Z"
     },
     {
@@ -6903,11 +6941,11 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 32,
-        "UNVERIFIED_OR_NOISE": 13,
-        "OTHER": 2
+        "OUTSIDE_WINDOW": 46,
+        "UNVERIFIED_OR_NOISE": 22,
+        "OTHER": 3
       },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:59:58.815Z"
     },
     {
@@ -6916,10 +6954,10 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 12,
-        "UNVERIFIED_OR_NOISE": 17
+        "OUTSIDE_WINDOW": 16,
+        "UNVERIFIED_OR_NOISE": 26
       },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:59:58.815Z"
     },
     {
@@ -6928,9 +6966,9 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "UNVERIFIED_OR_NOISE": 3
+        "UNVERIFIED_OR_NOISE": 4
       },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:59:58.815Z"
     },
     {
@@ -6939,9 +6977,9 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 1
+        "OUTSIDE_WINDOW": 2
       },
-      "updatedAt": "2026-12-05T15:59:58.815Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:59:58.815Z"
     },
     {
@@ -6950,9 +6988,9 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "UNVERIFIED_OR_NOISE": 2
+        "UNVERIFIED_OR_NOISE": 3
       },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T15:59:58.815Z"
     },
     {
@@ -6961,11 +6999,11 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "DUPLICATE_STORY": 1,
-        "OUTSIDE_WINDOW": 18,
-        "UNVERIFIED_OR_NOISE": 20
+        "DUPLICATE_STORY": 2,
+        "OUTSIDE_WINDOW": 29,
+        "UNVERIFIED_OR_NOISE": 35
       },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T16:04:43.403Z"
     },
     {
@@ -6974,11 +7012,11 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "DUPLICATE_STORY": 1,
-        "OUTSIDE_WINDOW": 8,
-        "UNVERIFIED_OR_NOISE": 6
+        "DUPLICATE_STORY": 2,
+        "OUTSIDE_WINDOW": 16,
+        "UNVERIFIED_OR_NOISE": 12
       },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T16:04:43.403Z"
     },
     {
@@ -6998,9 +7036,9 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 1
+        "OUTSIDE_WINDOW": 2
       },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T16:04:43.403Z"
     },
     {
@@ -7009,9 +7047,9 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 1
+        "OUTSIDE_WINDOW": 2
       },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T16:04:43.403Z"
     },
     {
@@ -7020,9 +7058,9 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
-        "OUTSIDE_WINDOW": 1
+        "OUTSIDE_WINDOW": 2
       },
-      "updatedAt": "2026-12-05T16:04:43.403Z",
+      "updatedAt": "2026-12-06T01:38:33.610Z",
       "expiresAt": "2026-12-12T16:04:43.403Z"
     },
     {
@@ -7042,10 +7080,99 @@
       "callBani": 0,
       "entryHui": 0,
       "kaaranWiseGinti": {
+        "OUTSIDE_WINDOW": 2
+      },
+      "updatedAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2026-12-12T18:10:51.042Z"
+    },
+    {
+      "tradeDate": "2012-11-06",
+      "newsAayi": 0,
+      "callBani": 0,
+      "entryHui": 0,
+      "kaaranWiseGinti": {
         "OUTSIDE_WINDOW": 1
       },
-      "updatedAt": "2026-12-05T18:10:51.042Z",
-      "expiresAt": "2026-12-12T18:10:51.042Z"
+      "updatedAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2026-12-13T01:38:33.610Z"
+    },
+    {
+      "tradeDate": "2025-01-31",
+      "newsAayi": 0,
+      "callBani": 0,
+      "entryHui": 0,
+      "kaaranWiseGinti": {
+        "OUTSIDE_WINDOW": 1
+      },
+      "updatedAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2026-12-13T01:38:33.610Z"
+    },
+    {
+      "tradeDate": "2025-08-22",
+      "newsAayi": 0,
+      "callBani": 0,
+      "entryHui": 0,
+      "kaaranWiseGinti": {
+        "OUTSIDE_WINDOW": 1
+      },
+      "updatedAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2026-12-13T01:38:33.610Z"
+    },
+    {
+      "tradeDate": "2025-05-13",
+      "newsAayi": 0,
+      "callBani": 0,
+      "entryHui": 0,
+      "kaaranWiseGinti": {
+        "OUTSIDE_WINDOW": 1
+      },
+      "updatedAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2026-12-13T01:38:33.610Z"
+    },
+    {
+      "tradeDate": "2025-04-07",
+      "newsAayi": 0,
+      "callBani": 0,
+      "entryHui": 0,
+      "kaaranWiseGinti": {
+        "OUTSIDE_WINDOW": 1
+      },
+      "updatedAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2026-12-13T01:38:33.610Z"
+    },
+    {
+      "tradeDate": "2026-05-06",
+      "newsAayi": 0,
+      "callBani": 0,
+      "entryHui": 0,
+      "kaaranWiseGinti": {
+        "OUTSIDE_WINDOW": 1
+      },
+      "updatedAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2026-12-13T01:38:33.610Z"
+    },
+    {
+      "tradeDate": "2025-10-10",
+      "newsAayi": 0,
+      "callBani": 0,
+      "entryHui": 0,
+      "kaaranWiseGinti": {
+        "OUTSIDE_WINDOW": 1
+      },
+      "updatedAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2026-12-13T01:38:33.610Z"
+    },
+    {
+      "tradeDate": "2025-07-25",
+      "newsAayi": 0,
+      "callBani": 0,
+      "entryHui": 0,
+      "kaaranWiseGinti": {
+        "UNVERIFIED_OR_NOISE": 1,
+        "OUTSIDE_WINDOW": 1
+      },
+      "updatedAt": "2026-12-06T01:38:33.610Z",
+      "expiresAt": "2026-12-13T01:38:33.610Z"
     }
   ]
 }

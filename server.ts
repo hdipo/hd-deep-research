@@ -2373,11 +2373,12 @@ ${notes}`,
 
   const distDir = path.resolve(__dirname, 'dist');
   const hasDistIndex = fs.existsSync(path.join(distDir, 'index.html'));
+  const isDevRun =
+    process.env.NODE_ENV === 'development' ||
+    process.env.npm_lifecycle_event === 'dev';
   const isProd =
     process.env.NODE_ENV === 'production' ||
-    (process.env.NODE_ENV !== 'development' &&
-      process.env.npm_lifecycle_event === 'start' &&
-      hasDistIndex);
+    (!isDevRun && hasDistIndex);
   let viteServerRef: { close: () => Promise<void> } | null = null;
 
   if (!isProd) {
@@ -2494,12 +2495,20 @@ self.addEventListener('activate', (event) => {
     } catch {
       // Non-fatal startup backup check
     }
-    startLockedDeskAutoScheduler();
-    startNewsDeskAutoScheduler({
-      onDailyBackup: () => {
-        ensureAutoDailyBackup();
-      },
-    });
+    try {
+      startLockedDeskAutoScheduler();
+    } catch (err) {
+      console.error('Locked desk auto-scheduler startup error:', err);
+    }
+    try {
+      startNewsDeskAutoScheduler({
+        onDailyBackup: () => {
+          ensureAutoDailyBackup();
+        },
+      });
+    } catch (err) {
+      console.error('News desk auto-scheduler startup error:', err);
+    }
   });
 
   const shutdown = () => {
