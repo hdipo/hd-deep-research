@@ -69,6 +69,48 @@ jobs:
               gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "1.2.${runNum}"`);
               fs.writeFileSync(gradlePath, gradle);
             }
+            const mainActivityPath = "android/app/src/main/java/com/hdipo/hddeepresearch/MainActivity.java";
+            if (fs.existsSync(mainActivityPath)) {
+              const patchedMainActivity = [
+                "package com.hdipo.hddeepresearch;",
+                "",
+                "import android.os.Bundle;",
+                "import android.webkit.CookieManager;",
+                "import android.webkit.WebView;",
+                "import com.getcapacitor.BridgeActivity;",
+                "",
+                "public class MainActivity extends BridgeActivity {",
+                "  private void enablePersistentSessionCookies() {",
+                "    CookieManager cookieManager = CookieManager.getInstance();",
+                "    cookieManager.setAcceptCookie(true);",
+                "    if (getBridge() != null && getBridge().getWebView() != null) {",
+                "      WebView webView = getBridge().getWebView();",
+                "      cookieManager.setAcceptThirdPartyCookies(webView, true);",
+                "    }",
+                "  }",
+                "",
+                "  @Override",
+                "  public void onCreate(Bundle savedInstanceState) {",
+                "    super.onCreate(savedInstanceState);",
+                "    enablePersistentSessionCookies();",
+                "  }",
+                "",
+                "  @Override",
+                "  public void onStart() {",
+                "    super.onStart();",
+                "    enablePersistentSessionCookies();",
+                "  }",
+                "",
+                "  @Override",
+                "  public void onPause() {",
+                "    super.onPause();",
+                "    CookieManager.getInstance().flush();",
+                "  }",
+                "}",
+                ""
+              ].join("\n");
+              fs.writeFileSync(mainActivityPath, patchedMainActivity);
+            }
           '
 
       - name: Restore persistent Android signing keystore for seamless in-place updates
@@ -111,16 +153,16 @@ jobs:
           name: HD Deep Research v1.2.${{ github.run_number }} (Android APK)
           body: |
             Standalone real Android APK for HD Deep Research (no Play Store required).
-            All app screens and offline library are bundled directly inside the APK.
+            Auto-syncs live updates directly from https://hd-deep-research.ai.studio — future updates apply automatically without reinstalling the APK.
 
             **What is new in v1.2.${{ github.run_number }}:**
-            - 24/7 automatic News Desk IST scheduler (night ingest, 08:45 scan, 09:12 lock, 15:15 exit & daily audit) with zero manual buttons.
-            - Live Tier-1 verified news feed with real Stock Price (CMP) and simple Hinglish main point on every card.
-            - Clean 4-box Pending grid (Exact Entry, Stoploss, Target, Qty Guide) with a single 09:12 IST lock indicator.
-            - Automatic background sync across News, Swing & Long Term desks plus stability and security hardening.
+            - Automatic live updates inside the mobile app whenever the web app is republished (zero repeat APK downloads needed).
+            - Seamless 24-hour once-a-day login session persistence across app restarts.
+            - Gemini AI smart News Desk reader & beneficiary filter with 24/7 weekend/holiday news scan and clean Hinglish main points.
+            - Clean header layout with permanent 1-tap Share APK Anywhere link.
 
             **Install steps:**
             1. Download **HD-Deep-Research.apk** below.
             2. Tap the downloaded file on your Android phone and tap Update/Install.
-            3. Your saved setups and reports stay intact on your device.
+            3. All future app updates will appear automatically when you open the app.
           files: HD-Deep-Research.apk

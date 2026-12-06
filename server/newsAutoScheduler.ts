@@ -6,8 +6,9 @@ import { resolveAutoTickMode, runNewsTickV3, type NewsTickResult } from './newsS
  *
  * Eliminates any need for manual Force Tick or external cron setup:
  * - Warm-up tick runs automatically shortly after server boot.
+ * - On-demand wake-up refresh runs automatically when News tab opens after Cloud Run sleep.
  * - Coordinator checks every 1 minute on IST boundaries (all intervals from NEWS_DESK_CONFIG):
- *   - NIGHT_INGEST (15:30–08:44 IST, daily incl. weekends/holidays): every NIGHT_INGEST_INTERVAL_MIN (15m)
+ *   - NIGHT_INGEST (15:30–08:44 IST + 24/7 on weekends/NSE holidays): every NIGHT_INGEST_INTERVAL_MIN (15m)
  *   - PRE_OPEN STAGE1 (08:45–09:10 IST, trading days): every MARKET_BAR_INTERVAL_MIN (5m) & on entry
  *   - PRE_OPEN STAGE2 (09:12–09:14 IST, trading days): every 1m (never misses 09:12 NSE equilibrium lock)
  *   - PRE_OPEN FALLBACK (09:16–09:19 IST, trading days): every 1m (never misses 09:16 fallback/cleanup)
@@ -48,6 +49,9 @@ const schedulerState: NewsAutoSchedulerState = {
 
 let coordinatorTimer: ReturnType<typeof setInterval> | null = null;
 let warmupTimer: ReturnType<typeof setTimeout> | null = null;
+let activeTickPromise: Promise<void> | null = null;
+let registeredRunner: ((nowUtcMs: number, mode: 'AUTO' | 'NIGHT_INGEST') => Promise<NewsTickResult>) | null = null;
+let registeredOnDailyBackup: (() => void) | undefined;
 
 export function shouldRunAutoNewsTickAt(
   nowUtcMs: number,
@@ -59,12 +63,28 @@ export function shouldRunAutoNewsTickAt(
   const ist = getIstClock(nowUtcMs);
   const resolved = resolveAutoTickMode(nowUtcMs);
 
+  // On weekends & NSE holidays daytime (08:45–15:29 IST), keep 24/7 NIGHT_INGEST watchlist scan active
+  // (never runs PRE_OPEN / MARKET / AUDIT on non-trading days!)
   if (resolved.mode === 'SKIPPED_NON_TRADING_DAY') {
+    const weekendStage = 'WEEKEND_WATCHLIST_INGEST';
+    if (state.lastRunAtMs === null) {
+      return {
+        shouldRun: true,
+        mode: 'NIGHT_INGEST',
+        stage: weekendStage,
+        reason: 'Initial 24/7 weekend/holiday watchlist ingest',
+      };
+    }
+    const elapsedMs = Math.max(0, nowUtcMs - state.lastRunAtMs);
+    const intervalMs = NEWS_DESK_CONFIG.NIGHT_INGEST_INTERVAL_MIN * 60_000;
+    const due = state.lastRunStage !== weekendStage || elapsedMs >= intervalMs - 5_000;
     return {
-      shouldRun: false,
-      mode: resolved.mode,
-      stage: resolved.stage,
-      reason: 'Daytime skipped on NSE weekend/holiday',
+      shouldRun: due,
+      mode: 'NIGHT_INGEST',
+      stage: weekendStage,
+      reason: due
+        ? '24/7 weekend/holiday watchlist ingest interval due'
+        : 'Weekend watchlist ingest interval not yet elapsed',
     };
   }
 
@@ -168,39 +188,49 @@ export function getNewsDeskAutoSchedulerState(): NewsAutoSchedulerState {
   return { ...schedulerState };
 }
 
-export function startNewsDeskAutoScheduler(options?: {
-  warmupDelayMs?: number;
-  checkIntervalMs?: number;
-  onDailyBackup?: () => void;
-  tickRunner?: (nowUtcMs: number) => Promise<NewsTickResult>;
-}): void {
-  if (schedulerState.started) return;
-  schedulerState.started = true;
+async function runSingleFlightAutoTick(forceInitial = false): Promise<void> {
+  if (activeTickPromise) return activeTickPromise;
+  if (schedulerState.running) return;
 
-  const warmupDelayMs = options?.warmupDelayMs ?? 5_000;
-  const checkIntervalMs = options?.checkIntervalMs ?? 60_000;
-  const runner =
-    options?.tickRunner ?? ((nowUtcMs: number) => runNewsTickV3({ mode: 'AUTO', nowUtcMs }));
-
-  const executeIfDue = async (forceInitial = false) => {
-    if (schedulerState.running) return;
-    const nowUtcMs = Date.now();
-    const ist = getIstClock(nowUtcMs);
-    const decision = forceInitial
-      ? {
-          ...resolveAutoTickMode(nowUtcMs),
-          shouldRun: resolveAutoTickMode(nowUtcMs).mode !== 'SKIPPED_NON_TRADING_DAY',
-          reason: 'Startup warm-up automatic tick',
+  const nowUtcMs = Date.now();
+  const ist = getIstClock(nowUtcMs);
+  const decision = forceInitial
+    ? (() => {
+        const resolved = resolveAutoTickMode(nowUtcMs);
+        if (resolved.mode === 'SKIPPED_NON_TRADING_DAY') {
+          return {
+            shouldRun: true,
+            mode: 'NIGHT_INGEST' as const,
+            stage: 'WEEKEND_WATCHLIST_INGEST',
+            reason: 'Startup 24/7 weekend/holiday watchlist warm-up',
+          };
         }
-      : shouldRunAutoNewsTickAt(nowUtcMs, schedulerState);
+        return {
+          shouldRun: true,
+          mode: resolved.mode,
+          stage: resolved.stage,
+          reason: 'Startup warm-up automatic tick',
+        };
+      })()
+    : shouldRunAutoNewsTickAt(nowUtcMs, schedulerState);
 
-    if (!decision.shouldRun) return;
+  if (!decision.shouldRun) return;
 
-    schedulerState.running = true;
+  const runner =
+    registeredRunner ??
+    ((ts: number, mode: 'AUTO' | 'NIGHT_INGEST') => runNewsTickV3({ mode, nowUtcMs: ts }));
+  const execMode: 'AUTO' | 'NIGHT_INGEST' =
+    decision.stage === 'WEEKEND_WATCHLIST_INGEST' ? 'NIGHT_INGEST' : 'AUTO';
+
+  schedulerState.running = true;
+  activeTickPromise = (async () => {
     try {
-      const result = await runner(nowUtcMs);
+      const result = await runner(nowUtcMs, execMode);
       schedulerState.lastRunAtMs = nowUtcMs;
-      schedulerState.lastRunStage = result.stage || decision.stage;
+      schedulerState.lastRunStage =
+        decision.stage === 'WEEKEND_WATCHLIST_INGEST'
+          ? 'WEEKEND_WATCHLIST_INGEST'
+          : result.stage || decision.stage;
       schedulerState.lastRunMode = result.modeExecuted || decision.mode;
       schedulerState.lastError = null;
       schedulerState.totalRuns += 1;
@@ -208,7 +238,7 @@ export function startNewsDeskAutoScheduler(options?: {
       if (result.modeExecuted === 'AUDIT') {
         schedulerState.lastAuditDateIso = ist.dateIso;
         try {
-          options?.onDailyBackup?.();
+          registeredOnDailyBackup?.();
         } catch {
           // Non-fatal daily backup error
         }
@@ -224,16 +254,69 @@ export function startNewsDeskAutoScheduler(options?: {
       console.error('[NewsDeskAutoScheduler] Tick error:', schedulerState.lastError);
     } finally {
       schedulerState.running = false;
+      activeTickPromise = null;
     }
-  };
+  })();
+
+  return activeTickPromise;
+}
+
+/**
+ * Triggered automatically when a user opens the News tab (handles Cloud Run scale-to-zero wake-ups).
+ * - If no tick has run since server boot or data is stale, kicks off a single-flight refresh.
+ * - If activeCallCount === 0 (empty screen on fresh wake-up), waits up to maxWaitMs so fresh stocks
+ *   appear immediately on the first load; otherwise refreshes seamlessly in the background.
+ */
+export async function triggerWakeUpNewsRefreshIfStale(options?: {
+  activeCallCount?: number;
+  maxWaitMs?: number;
+}): Promise<boolean> {
+  const nowUtcMs = Date.now();
+  const activeCount = options?.activeCallCount ?? 0;
+  const maxWaitMs = options?.maxWaitMs ?? 8_000;
+
+  const decision = shouldRunAutoNewsTickAt(nowUtcMs, schedulerState);
+  const emptyAndStale =
+    activeCount === 0 &&
+    (schedulerState.lastRunAtMs === null || nowUtcMs - schedulerState.lastRunAtMs >= 3 * 60_000);
+
+  if (!decision.shouldRun && !emptyAndStale) {
+    return false;
+  }
+
+  const p = runSingleFlightAutoTick(emptyAndStale);
+  if (activeCount === 0 && maxWaitMs > 0) {
+    await Promise.race([
+      p,
+      new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
+    ]);
+  }
+  return true;
+}
+
+export function startNewsDeskAutoScheduler(options?: {
+  warmupDelayMs?: number;
+  checkIntervalMs?: number;
+  onDailyBackup?: () => void;
+  tickRunner?: (nowUtcMs: number) => Promise<NewsTickResult>;
+}): void {
+  if (schedulerState.started) return;
+  schedulerState.started = true;
+
+  const warmupDelayMs = options?.warmupDelayMs ?? 5_000;
+  const checkIntervalMs = options?.checkIntervalMs ?? 60_000;
+  registeredOnDailyBackup = options?.onDailyBackup;
+  registeredRunner = options?.tickRunner
+    ? (ts) => options.tickRunner!(ts)
+    : (ts, mode) => runNewsTickV3({ mode, nowUtcMs: ts });
 
   warmupTimer = setTimeout(() => {
-    void executeIfDue(true);
+    void runSingleFlightAutoTick(true);
   }, warmupDelayMs);
   warmupTimer.unref();
 
   coordinatorTimer = setInterval(() => {
-    void executeIfDue(false);
+    void runSingleFlightAutoTick(false);
   }, checkIntervalMs);
   coordinatorTimer.unref();
 }
@@ -247,6 +330,9 @@ export function stopNewsDeskAutoSchedulerForTest(): void {
     clearInterval(coordinatorTimer);
     coordinatorTimer = null;
   }
+  activeTickPromise = null;
+  registeredRunner = null;
+  registeredOnDailyBackup = undefined;
   schedulerState.started = false;
   schedulerState.running = false;
   schedulerState.lastRunAtMs = null;

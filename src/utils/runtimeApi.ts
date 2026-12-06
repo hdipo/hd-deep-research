@@ -5,7 +5,7 @@ import {
 } from '../config/appConfig';
 import { authFetch } from './authSession';
 
-export function isBundledNativeApk(): boolean {
+export function isNativeCapacitorApp(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } };
   if (w.Capacitor?.isNativePlatform?.()) return true;
@@ -16,6 +16,18 @@ export function isBundledNativeApk(): boolean {
     return true;
   }
   return false;
+}
+
+export function isBundledNativeApk(): boolean {
+  if (typeof window === 'undefined') return false;
+  // Live-hosted Capacitor APKs load https://hd-deep-research.ai.studio directly, so they auto-update
+  // on every Republish and already talk to the backend on the exact same first-party origin.
+  const host = window.location.hostname.toLowerCase();
+  const isLocalBundledOrigin =
+    window.location.protocol === 'capacitor:' ||
+    window.location.protocol === 'file:' ||
+    (host === 'localhost' && window.location.port === '');
+  return isLocalBundledOrigin;
 }
 
 export function resolveBackendApiBase(remoteApiBaseUrl?: string): string {

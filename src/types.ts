@@ -913,6 +913,8 @@ export interface NewsIntradayCall {
   newsTitle: string;
   newsSource: string;
   newsUrl?: string;
+  aiSummaryHinglish?: string;
+  aiVerified?: boolean;
   newsTime: string; // ISO timestamp when source published news
   filterTime: string; // ISO timestamp when app processed news
   score: number; // 0-10

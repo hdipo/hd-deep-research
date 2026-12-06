@@ -2,6 +2,13 @@
   "appId": "com.hdipo.hddeepresearch",
   "appName": "HD Deep Research",
   "webDir": "dist",
+  "server": {
+    "url": "https://hd-deep-research.ai.studio",
+    "cleartext": false,
+    "allowNavigation": [
+      "hd-deep-research.ai.studio"
+    ]
+  },
   "android": {
     "backgroundColor": "#0B0F17",
     "allowMixedContent": false,

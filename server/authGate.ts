@@ -9,10 +9,27 @@ const __dirname = path.dirname(__filename);
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
 const AUTH_STORE_PATH = path.resolve(DATA_DIR, 'app-auth.json');
 
-// Ephemeral in-memory fallback signing secret when SESSION_SECRET env var is unset
-const SIGNING_KEY = process.env.SESSION_SECRET?.trim()
-  ? crypto.createHash('sha256').update(process.env.SESSION_SECRET.trim()).digest()
-  : crypto.randomBytes(32);
+// Derive a stable signing key from server-side process.env secrets so Cloud Run cold starts
+// do not invalidate active 24-hour HttpOnly sessions when SESSION_SECRET is unset
+function resolveServerSigningKey(): Buffer {
+  const explicitSecret = process.env.SESSION_SECRET?.trim();
+  if (explicitSecret) {
+    return crypto.createHash('sha256').update(explicitSecret).digest();
+  }
+  const stableEnvSeed =
+    process.env.APP_ACCESS_PASSWORD?.trim() ||
+    process.env.GEMINI_API_KEY?.trim() ||
+    '';
+  if (stableEnvSeed && stableEnvSeed !== 'MY_GEMINI_API_KEY') {
+    return crypto
+      .createHmac('sha256', stableEnvSeed)
+      .update('hd-deep-research-session-signing-v1')
+      .digest();
+  }
+  return crypto.randomBytes(32);
+}
+
+const SIGNING_KEY = resolveServerSigningKey();
 
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours (once-a-day login)
 const TOKEN_TTL_SECONDS = 24 * 60 * 60;

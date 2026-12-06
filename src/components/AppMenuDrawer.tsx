@@ -29,7 +29,7 @@ import {
   pickHigherVersion,
 } from '../config/appConfig';
 import { SessionRole } from './PasswordGateScreen';
-import { isBundledNativeApk } from '../utils/runtimeApi';
+import { isBundledNativeApk, isNativeCapacitorApp } from '../utils/runtimeApi';
 import { toSafeHttpUrl } from '../utils/safeHelpers';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
@@ -86,9 +86,10 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
 
   if (!open) return null;
 
-  const isNativeApk = isBundledNativeApk();
+  const isNativeApk = isNativeCapacitorApp();
+  const isLiveAutoUpdateApk = isNativeApk && !isBundledNativeApk();
   const latestTag = pickHigherVersion(syncStatus?.latestReleaseTag, remoteConfig?.latestAppVersion);
-  const hasUpdate = Boolean(latestTag && isNewerReleaseTag(latestTag, APP_VERSION));
+  const hasUpdate = !isLiveAutoUpdateApk && Boolean(latestTag && isNewerReleaseTag(latestTag, APP_VERSION));
   const publicBaseUrl =
     remoteConfig?.apiBaseUrl && remoteConfig.apiBaseUrl.startsWith('https://')
       ? remoteConfig.apiBaseUrl.replace(/\/+$/, '')
@@ -332,15 +333,21 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-600 dark:text-slate-400">Latest Release</span>
+                <span className="text-slate-600 dark:text-slate-400">
+                  {isLiveAutoUpdateApk ? 'Update Mode' : 'Latest Release'}
+                </span>
                 <span
                   className={`font-mono font-bold ${
-                    hasUpdate
+                    isLiveAutoUpdateApk || hasUpdate
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : 'text-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  {latestTag ? formatVersionTag(latestTag) : 'Up to date'}
+                  {isLiveAutoUpdateApk
+                    ? 'Auto-Update Active'
+                    : latestTag
+                      ? formatVersionTag(latestTag)
+                      : 'Up to date'}
                 </span>
               </div>
 

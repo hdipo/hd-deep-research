@@ -18,8 +18,16 @@ function extractHeadlinePercent(title: string): string | null {
  * verified news headline, category, and side. Never invents numbers or facts.
  */
 export function buildSimpleNewsSummaryHinglish(
-  call: Pick<NewsIntradayCall, 'symbol' | 'companyName' | 'category' | 'side' | 'newsTitle'>
+  call: Pick<
+    NewsIntradayCall,
+    'symbol' | 'companyName' | 'category' | 'side' | 'newsTitle' | 'aiSummaryHinglish'
+  >
 ): string {
+  const aiSummary = typeof call.aiSummaryHinglish === 'string' ? call.aiSummaryHinglish.trim() : '';
+  if (aiSummary.length >= 12) {
+    return aiSummary;
+  }
+
   const title = String(call.newsTitle || '').trim();
   const low = title.toLowerCase();
   const amt = extractHeadlineAmount(title);

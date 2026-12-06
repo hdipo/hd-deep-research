@@ -53,8 +53,10 @@ class RootErrorBoundary extends React.Component<
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   try {
-    if (import.meta.env.DEV) {
-      // Clear any stale service worker cached on dev preview so preview never shows a blank screen
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    const isNativeShell = Boolean(cap?.isNativePlatform?.());
+    if (import.meta.env.DEV || isNativeShell) {
+      // Clear any stale service worker in dev preview or native Android shell so live Republish updates load instantly
       navigator.serviceWorker
         .getRegistrations()
         .then((regs) => Promise.all(regs.map((r) => r.unregister())))

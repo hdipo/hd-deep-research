@@ -33,7 +33,7 @@ await test('A1: Initial startup tick runs immediately during NIGHT_INGEST (even 
   assert.equal(d.mode, 'NIGHT_INGEST');
 });
 
-await test('A2: NIGHT_INGEST respects 15-minute central interval & weekend daytime skips cleanly', () => {
+await test('A2: NIGHT_INGEST respects 15-minute central interval & runs 24/7 on weekend daytime too', () => {
   const satNight1 = istMs('2026-12-05', 21, 0);
   const satNight10m = istMs('2026-12-05', 21, 10);
   const satNight15m = istMs('2026-12-05', 21, 15);
@@ -61,8 +61,9 @@ await test('A2: NIGHT_INGEST respects 15-minute central interval & weekend dayti
     lastAuditDateIso: null,
     lastHardExitDateIso: null,
   });
-  assert.equal(dWeekendDay.shouldRun, false);
-  assert.equal(dWeekendDay.mode, 'SKIPPED_NON_TRADING_DAY');
+  assert.equal(dWeekendDay.shouldRun, true);
+  assert.equal(dWeekendDay.mode, 'NIGHT_INGEST');
+  assert.equal(dWeekendDay.stage, 'WEEKEND_WATCHLIST_INGEST');
 });
 
 await test('A3: Critical PRE_OPEN 09:12 Stage 2 lock & 09:16 fallback run every 1 minute', () => {

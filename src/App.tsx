@@ -26,12 +26,11 @@ import { NewsDeskView } from './components/NewsDeskView';
 import { AppMenuDrawer } from './components/AppMenuDrawer';
 import { PasswordGateScreen, SessionRole } from './components/PasswordGateScreen';
 import { OwnerControlModal } from './components/OwnerControlModal';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { DEFAULT_GITHUB_REPO_URL, RemoteAppConfig } from './config/appConfig';
 import { fetchAppUpdateSync, isBundledNativeApk, resolveBackendApiBase } from './utils/runtimeApi';
-import { clearAuthToken, setAuthToken, subscribeUnauthorized } from './utils/authSession';
+import { authFetch, clearAuthToken, setAuthToken, subscribeUnauthorized } from './utils/authSession';
 import { getIstDateIso, normalizeExchangeSymbol } from './utils/safeHelpers';
 import { isUiV2Enabled } from './utils/newsUiV2Config';
 
@@ -160,15 +159,13 @@ export default function App() {
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const lastUpdateCheckRef = useRef<number>(0);
 
-  // Check server-side auth gate status on startup (reuses valid 24h HttpOnly session cookie)
+  // Check server-side auth gate status on startup (reuses valid 24h HttpOnly session cookie or active Bearer token)
   const checkAuthStatus = useCallback(async () => {
     try {
       const apiBase = resolveBackendApiBase(remoteConfig?.apiBaseUrl);
-      const res = await fetch(`${apiBase}/api/auth/status`, {
-        credentials: 'include',
-      });
+      const res = await authFetch(`${apiBase}/api/auth/status`);
       if (!res.ok) {
-        setAuthPhase('locked');
+        setAuthPhase((prev) => (prev === 'unlocked' ? prev : 'locked'));
         return;
       }
       const data = (await res.json()) as {
@@ -193,7 +190,7 @@ export default function App() {
         setAuthPhase('locked');
       }
     } catch {
-      setAuthPhase('locked');
+      setAuthPhase((prev) => (prev === 'unlocked' ? prev : 'locked'));
     }
   }, [remoteConfig?.apiBaseUrl]);
 
@@ -553,7 +550,6 @@ export default function App() {
               <span>Owner Admin</span>
             </button>
           )}
-          <PWAInstallButton />
         </div>
       </header>
 
@@ -592,7 +588,6 @@ export default function App() {
                 <ShieldCheck className="w-5 h-5" />
               </button>
             )}
-            <PWAInstallButton compact />
           </div>
         </div>
       </header>

@@ -34,7 +34,10 @@ import {
   type InjectedQuoteSnapshot,
   type NewsTickMode,
 } from './server/newsScheduler.ts';
-import { startNewsDeskAutoScheduler } from './server/newsAutoScheduler.ts';
+import {
+  startNewsDeskAutoScheduler,
+  triggerWakeUpNewsRefreshIfStale,
+} from './server/newsAutoScheduler.ts';
 import type { Intraday5mIntervalBar } from './server/newsIntradayEngine.ts';
 import { mountAuthGate } from './server/authGate.ts';
 import {
@@ -63,10 +66,43 @@ function parseCliArg(flag: string): string | undefined {
   return prefixed ? prefixed.slice(flag.length + 1) : undefined;
 }
 
-const PORT = Number(parseCliArg('--port') || process.env.PORT || 3000);
+const parsedPort = Number(parseCliArg('--port') || process.env.PORT || 3000);
+const PORT = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 3000;
 const HOST = parseCliArg('--host') || process.env.HOST || '0.0.0.0';
 const MODEL_FREE = 'gemini-4-hydrogen';
 const MODEL_FALLBACK = 'gemini-3.1-flash-lite';
+
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? reason.message : String(reason || 'Unhandled promise rejection');
+  console.error('[Server] Unhandled promise rejection:', msg);
+  try {
+    recordRuntimeError({
+      method: 'INTERNAL',
+      path: 'unhandledRejection',
+      statusCode: 500,
+      source: 'server',
+      message: msg.slice(0, 300),
+    });
+  } catch {
+    // non-fatal
+  }
+});
+
+process.on('uncaughtException', (err) => {
+  const msg = err instanceof Error ? err.message : String(err || 'Uncaught exception');
+  console.error('[Server] Uncaught exception:', msg);
+  try {
+    recordRuntimeError({
+      method: 'INTERNAL',
+      path: 'uncaughtException',
+      statusCode: 500,
+      source: 'server',
+      message: msg.slice(0, 300),
+    });
+  } catch {
+    // non-fatal
+  }
+});
 
 function createGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -2289,14 +2325,22 @@ ${notes}`,
   });
 
   // Intraday News Desk v3.1.1 Ledger (Morning Intraday · Live News · Closed 90-Day Ledger)
-  app.get('/api/news/calls', (req, res) => {
+  app.get('/api/news/calls', async (req, res) => {
     const rawCapital = Number(req.query.capital);
     const rawRiskPct = Number(req.query.riskPct);
     const capital = Number.isFinite(rawCapital) && rawCapital > 0 ? rawCapital : undefined;
     const riskPct = Number.isFinite(rawRiskPct) && rawRiskPct > 0 ? rawRiskPct : undefined;
 
     try {
-      const result = getNewsDeskResponseV3({ capital, riskPct });
+      const initial = getNewsDeskResponseV3({ capital, riskPct });
+      const activeCount = initial.today.length + initial.live.length;
+      const triggered = await triggerWakeUpNewsRefreshIfStale({
+        activeCallCount: activeCount,
+        maxWaitMs: 8_000,
+      });
+      const result = triggered && activeCount === 0
+        ? getNewsDeskResponseV3({ capital, riskPct })
+        : initial;
       res.json(result);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'News calls ledger load failed.';
@@ -2579,11 +2623,16 @@ self.addEventListener('activate', (event) => {
 
   const httpServer = app.listen(PORT, HOST, () => {
     console.log(`HD Deep Research server listening on http://${HOST}:${PORT}`);
-    try {
-      ensureAutoDailyBackup();
-    } catch {
-      // Non-fatal startup backup check
-    }
+    // Defer disk/network background warmups so Cloud Run rollout health checks complete with minimal RAM/CPU
+    const startupBackupTimer = setTimeout(() => {
+      try {
+        ensureAutoDailyBackup();
+      } catch {
+        // Non-fatal startup backup check
+      }
+    }, 15_000);
+    startupBackupTimer.unref();
+
     try {
       startLockedDeskAutoScheduler();
     } catch (err) {
@@ -2591,6 +2640,7 @@ self.addEventListener('activate', (event) => {
     }
     try {
       startNewsDeskAutoScheduler({
+        warmupDelayMs: 45_000,
         onDailyBackup: () => {
           ensureAutoDailyBackup();
         },
@@ -2615,4 +2665,7 @@ self.addEventListener('activate', (event) => {
   process.once('SIGINT', shutdown);
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('Fatal server startup error:', err);
+  process.exit(1);
+});

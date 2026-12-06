@@ -48,6 +48,10 @@ import {
   matchNifty500StocksInHeadline,
   maybeRefreshOfficialNifty500InBackground,
 } from './nifty500Universe.ts';
+import {
+  reviewNewsCandidatesWithAi,
+  type AiNewsCandidateInput,
+} from './newsAiFilter.ts';
 import type {
   NewsIntradayCall,
   NewsMarketRegimeSnapshot,
@@ -199,6 +203,14 @@ function decodeXmlEntities(raw: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .trim();
+}
+
+function stripHtmlSnippet(raw: string): string {
+  return decodeXmlEntities(raw)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 280);
 }
 
 function emptySummary(): NewsTickSummary {
@@ -708,7 +720,7 @@ async function fetchOfficialNseCorporateFilings(nowUtcMs: number): Promise<Injec
 }
 
 async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNewsItem[]> {
-  void maybeRefreshOfficialNifty500InBackground();
+  maybeRefreshOfficialNifty500InBackground().catch(() => undefined);
   const items: InjectedNewsItem[] = [];
   const seenKey = new Set<string>();
   const pushUnique = (item: InjectedNewsItem) => {
@@ -718,11 +730,13 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
     items.push(item);
   };
 
-  // Layer 1 & 2 (Parallel): Market-wide catalyst RSS matched against ALL ~500 Nifty 500 stocks + Official NSE Filings
-  const [nseFilings] = await Promise.all([
-    fetchOfficialNseCorporateFilings(nowUtcMs),
-    Promise.all(
-      NIFTY500_MARKET_CATALYST_QUERIES.map(async (q) => {
+  // Layer 1 & 2: Official NSE Filings + Market-wide catalyst RSS in polite batches of 4 (low RAM burst on Cloud Run)
+  const nseFilingsPromise = fetchOfficialNseCorporateFilings(nowUtcMs).catch(() => []);
+  const catalystBatchSize = 4;
+  for (let qi = 0; qi < NIFTY500_MARKET_CATALYST_QUERIES.length; qi += catalystBatchSize) {
+    const qBatch = NIFTY500_MARKET_CATALYST_QUERIES.slice(qi, qi + catalystBatchSize);
+    await Promise.all(
+      qBatch.map(async (q) => {
         const url = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-IN&gl=IN&ceid=IN:en`;
         try {
           const res = await fetch(url, {
@@ -735,10 +749,12 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
           for (const m of matches) {
             const block = m[1];
             const rawTitle = block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '';
+            const rawDesc = block.match(/<description>([\s\S]*?)<\/description>/)?.[1] || '';
             const rawLink = block.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '';
             const rawDate = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] || '';
             const rawSource = block.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || '';
             const title = decodeXmlEntities(rawTitle).replace(/\s+-\s+[^-]+$/, '');
+            const snippet = stripHtmlSnippet(rawDesc);
             const source = decodeXmlEntities(rawSource);
             const parsedDate = rawDate ? Date.parse(rawDate) : NaN;
             if (!title || !source || !Number.isFinite(parsedDate)) continue;
@@ -751,6 +767,7 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
                 companyName: stock.name,
                 exchange: 'NSE',
                 title,
+                summary: snippet || undefined,
                 source,
                 url: decodeXmlEntities(rawLink),
                 newsTimeIso: new Date(parsedDate).toISOString(),
@@ -761,17 +778,18 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
           // Ignore transient RSS fetch failure
         }
       })
-    ),
-  ]);
+    );
+  }
 
+  const nseFilings = await nseFilingsPromise;
   for (const filing of nseFilings) {
     pushUnique(filing);
   }
 
   // Layer 3: Rotating targeted per-stock RSS slice across ALL official Nifty 500 stocks
-  // (30 stocks per tick in polite batches of 10 -> covers every Nifty 500 small/mid/large-cap over scheduled ticks)
+  // (20 stocks per tick in polite batches of 5 -> low RAM footprint while covering full Nifty 500)
   const fullNifty500 = getOfficialNifty500Stocks();
-  const sliceSize = 30;
+  const sliceSize = 20;
   const slice: Array<{ symbol: string; name: string }> = [];
   if (fullNifty500.length > 0) {
     for (let i = 0; i < Math.min(sliceSize, fullNifty500.length); i += 1) {
@@ -781,7 +799,7 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
     nifty500NewsRotationCursor = (nifty500NewsRotationCursor + sliceSize) % fullNifty500.length;
   }
 
-  const batchSize = 10;
+  const batchSize = 5;
   for (let i = 0; i < slice.length; i += batchSize) {
     const batch = slice.slice(i, i + batchSize);
     await Promise.all(
@@ -800,10 +818,12 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
           for (const m of matches) {
             const block = m[1];
             const rawTitle = block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '';
+            const rawDesc = block.match(/<description>([\s\S]*?)<\/description>/)?.[1] || '';
             const rawLink = block.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '';
             const rawDate = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] || '';
             const rawSource = block.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || '';
             const title = decodeXmlEntities(rawTitle).replace(/\s+-\s+[^-]+$/, '');
+            const snippet = stripHtmlSnippet(rawDesc);
             const source = decodeXmlEntities(rawSource);
             const parsedDate = rawDate ? Date.parse(rawDate) : NaN;
             if (!title || !source || !Number.isFinite(parsedDate)) continue;
@@ -814,6 +834,7 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
               companyName: entry.name,
               exchange: 'NSE',
               title,
+              summary: snippet || undefined,
               source,
               url: decodeXmlEntities(rawLink),
               newsTimeIso: new Date(parsedDate).toISOString(),
@@ -1119,6 +1140,20 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
     let funnelVerified = 0;
     let funnelScorePassed = 0;
 
+    type NightQualifiedCandidate = {
+      item: InjectedNewsItem;
+      symbol: string;
+      itemTradeDate: string;
+      docId: string;
+      storyHash: string;
+      side: 'BUY' | 'SELL';
+      category: NewsVerifiedCategory;
+      breakdown: NewsScoreBreakdown;
+    };
+    const qualifiedCandidates: NightQualifiedCandidate[] = [];
+    const seenCandidateDocIds = new Set<string>();
+    const seenCandidateHashes = new Set<string>();
+
     for (const item of feed) {
       const symbol = normalizeNewsSymbol(item.symbol);
       const newsMs = Date.parse(item.newsTimeIso);
@@ -1242,8 +1277,9 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
 
       const docId = makeNewsCallDocId(itemTradeDate, symbol, 'MORNING');
       const storyHash = buildStoryHash(symbol, item.title, cls.category);
-      const isStorySeenBefore = listAllCallsV3().some((c) => c.storyHash === storyHash);
-      if (getCallByIdV3(docId) || isStorySeenBefore) {
+      const isStorySeenBefore =
+        seenCandidateHashes.has(storyHash) || listAllCallsV3().some((c) => c.storyHash === storyHash);
+      if (seenCandidateDocIds.has(docId) || getCallByIdV3(docId) || isStorySeenBefore) {
         logRejectV3({
           tradeDate: itemTradeDate,
           symbol,
@@ -1260,6 +1296,140 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
         });
         summary.rejected += 1;
         continue;
+      }
+
+      seenCandidateDocIds.add(docId);
+      seenCandidateHashes.add(storyHash);
+      qualifiedCandidates.push({
+        item,
+        symbol,
+        itemTradeDate,
+        docId,
+        storyHash,
+        side: cls.side,
+        category: cls.category,
+        breakdown: scored.breakdown,
+      });
+    }
+
+    // Batched Gemini AI reading & beneficiary verification (live runs only — unit tests remain deterministic)
+    const existingUnverifiedWatchlist = !params.injectedNews
+      ? listCallsForTradeDateV3(activeTradeDate).filter(
+          (c) => c.status === 'WATCHLIST' && !c.aiVerified
+        )
+      : [];
+
+    const aiBatchInputs: AiNewsCandidateInput[] = [];
+    if (!params.injectedNews) {
+      for (let idx = 0; idx < qualifiedCandidates.length; idx += 1) {
+        const q = qualifiedCandidates[idx];
+        aiBatchInputs.push({
+          id: `new_${idx}`,
+          symbol: q.symbol,
+          companyName: q.item.companyName || q.symbol,
+          title: q.item.title,
+          summary: q.item.summary,
+          source: q.item.source,
+          ruleSide: q.side,
+          ruleCategory: q.category,
+        });
+      }
+      for (const ex of existingUnverifiedWatchlist) {
+        aiBatchInputs.push({
+          id: `existing_${ex.id}`,
+          symbol: ex.symbol,
+          companyName: ex.companyName || ex.symbol,
+          title: ex.newsTitle,
+          source: ex.newsSource,
+          ruleSide: ex.side,
+          ruleCategory: ex.category,
+        });
+      }
+    }
+
+    const aiReviews =
+      aiBatchInputs.length > 0 ? await reviewNewsCandidatesWithAi(aiBatchInputs) : new Map();
+
+    // Audit any existing unverified WATCHLIST calls (removes false beneficiaries like client-side mentions & upgrades Hinglish summary)
+    for (const ex of existingUnverifiedWatchlist) {
+      const rev = aiReviews.get(`existing_${ex.id}`);
+      if (!rev) continue;
+      if (!rev.keep || !rev.isCorrectBeneficiary || rev.direction === 'NEUTRAL') {
+        moveUnlockedCallToRejectsV3(
+          ex.id,
+          'NIGHT',
+          `AI_FILTER: ${rev.rejectReason}`,
+          nowUtcMs
+        );
+        summary.rejected += 1;
+        continue;
+      }
+      const nextSide = rev.direction === 'SELL' ? 'SELL' : 'BUY';
+      const recheckSide = validateSideEligibilityV3(ex.symbol, nextSide);
+      if (!recheckSide.passed) {
+        moveUnlockedCallToRejectsV3(
+          ex.id,
+          'NIGHT',
+          `AI_FILTER: ${recheckSide.rejectReason || 'SELL blocked on cash-only stock'}`,
+          nowUtcMs
+        );
+        summary.rejected += 1;
+        continue;
+      }
+      upsertNewsCallV3({
+        ...ex,
+        side: nextSide,
+        aiVerified: true,
+        aiSummaryHinglish: rev.hinglishSummary || ex.aiSummaryHinglish,
+        updatedAt: nowIso,
+      });
+    }
+
+    for (let idx = 0; idx < qualifiedCandidates.length; idx += 1) {
+      const q = qualifiedCandidates[idx];
+      const { item, symbol, itemTradeDate, docId, storyHash, category, breakdown } = q;
+      let finalSide = q.side;
+      let aiSummaryHinglish: string | undefined;
+      let aiVerified: boolean | undefined;
+
+      const rev = aiReviews.get(`new_${idx}`);
+      if (rev) {
+        if (!rev.keep || !rev.isCorrectBeneficiary || rev.direction === 'NEUTRAL') {
+          logRejectV3({
+            tradeDate: itemTradeDate,
+            symbol,
+            source: 'MORNING',
+            stage: 'NIGHT',
+            newsTitle: item.title,
+            newsSource: item.source,
+            newsTime: item.newsTimeIso,
+            filterTime: nowIso,
+            reason: `AI_FILTER: ${rev.rejectReason}`,
+            nowUtcMs,
+          });
+          summary.rejected += 1;
+          continue;
+        }
+        finalSide = rev.direction === 'SELL' ? 'SELL' : 'BUY';
+        const aiSideGate = validateSideEligibilityV3(symbol, finalSide);
+        if (!aiSideGate.passed) {
+          logRejectV3({
+            tradeDate: itemTradeDate,
+            symbol,
+            source: 'MORNING',
+            stage: 'NIGHT',
+            newsTitle: item.title,
+            newsSource: item.source,
+            newsTime: item.newsTimeIso,
+            filterTime: nowIso,
+            reason: `AI_FILTER: ${aiSideGate.rejectReason || 'SELL blocked on cash-only stock'}`,
+            nowUtcMs,
+          });
+          summary.rejected += 1;
+          continue;
+        }
+        aiSummaryHinglish = rev.hinglishSummary || undefined;
+        aiVerified = true;
       }
 
       // Populate real last-close / CMP stock price for WATCHLIST display (zero mock/fake values)
@@ -1293,15 +1463,17 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
         symbol,
         companyName: item.companyName || symbol,
         exchange: item.exchange || 'NSE',
-        side: cls.side,
-        category: cls.category,
+        side: finalSide,
+        category,
         newsTitle: item.title.trim().slice(0, 300),
         newsSource: item.source.trim().slice(0, 100),
         newsUrl: item.url || undefined,
+        ...(aiSummaryHinglish ? { aiSummaryHinglish } : {}),
+        ...(aiVerified ? { aiVerified } : {}),
         newsTime: item.newsTimeIso,
         filterTime: nowIso,
-        score: scored.breakdown.total,
-        scoreBreakdown: scored.breakdown,
+        score: breakdown.total,
+        scoreBreakdown: breakdown,
         impactTag: 'PENDING_CHECK',
         entry: null,
         sl: null,
@@ -1317,7 +1489,7 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
         rank: NEWS_DESK_CONFIG.WATCHLIST_RANK,
         rankScore: 0,
         source: 'MORNING',
-        storyHash: buildStoryHash(symbol, item.title, cls.category),
+        storyHash,
         createdAt: nowIso,
         expiresAt: computeExpiresAt90Days(nowUtcMs),
         updatedAt: nowIso,
@@ -2142,6 +2314,44 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
           continue;
         }
 
+        let liveAiSummary: string | undefined;
+        let liveAiVerified: boolean | undefined;
+        if (!params.injectedNews) {
+          const liveAiMap = await reviewNewsCandidatesWithAi([
+            {
+              id: liveDocId,
+              symbol,
+              companyName: item.companyName || symbol,
+              title: item.title,
+              summary: item.summary,
+              source: item.source,
+              ruleSide: cls.side,
+              ruleCategory: cls.category,
+            },
+          ]);
+          const liveRev = liveAiMap.get(liveDocId);
+          if (liveRev) {
+            if (!liveRev.keep || !liveRev.isCorrectBeneficiary || liveRev.direction === 'NEUTRAL') {
+              logRejectV3({
+                tradeDate,
+                symbol,
+                source: 'LIVE',
+                stage: 'LIVE',
+                newsTitle: item.title,
+                newsSource: item.source,
+                newsTime: item.newsTimeIso,
+                filterTime: nowIso,
+                reason: `AI_FILTER: ${liveRev.rejectReason}`,
+                nowUtcMs,
+              });
+              summary.rejected += 1;
+              continue;
+            }
+            liveAiSummary = liveRev.hinglishSummary || undefined;
+            liveAiVerified = true;
+          }
+        }
+
         const nextLiveRank = liveCount + 1;
         const rankScore = computeRankScoreV3({
           newsScore: scored.breakdown.total,
@@ -2162,6 +2372,8 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
           newsTitle: item.title.trim().slice(0, 300),
           newsSource: item.source.trim().slice(0, 100),
           newsUrl: item.url || undefined,
+          ...(liveAiSummary ? { aiSummaryHinglish: liveAiSummary } : {}),
+          ...(liveAiVerified ? { aiVerified: liveAiVerified } : {}),
           newsTime: item.newsTimeIso,
           filterTime: nowIso,
           score: scored.breakdown.total,

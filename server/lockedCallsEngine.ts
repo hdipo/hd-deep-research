@@ -2158,7 +2158,7 @@ export function startLockedDeskAutoScheduler(): void {
     if (lockedAutoScanRunning) return;
     lockedAutoScanRunning = true;
     try {
-      void maybeRefreshOfficialNifty500InBackground();
+      maybeRefreshOfficialNifty500InBackground().catch(() => undefined);
       const marketSession = getIndianMarketSessionState();
       const store = readLockedStore();
       const evalSwing =
@@ -2195,10 +2195,10 @@ export function startLockedDeskAutoScheduler(): void {
     }
   };
 
-  // Gentle status-only warm-up 30s after startup (NEVER spawns surprise new calls on container boot/restart!)
+  // Gentle status-only warm-up 60s after startup (NEVER spawns surprise new calls on container boot/restart!)
   const warmup = setTimeout(() => {
     void runTick(false);
-  }, 30_000);
+  }, 60_000);
   warmup.unref();
 
   const timer = setInterval(() => {
