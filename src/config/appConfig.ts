@@ -1,6 +1,6 @@
 export const APP_VERSION = (
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_APP_VERSION ||
-  '1.1.0'
+  '1.2.0'
 ).trim();
 export const DEFAULT_GITHUB_REPO_URL = 'https://github.com/hdipo/hd-deep-research';
 export const DEFAULT_SHARED_BACKEND_URL = (
