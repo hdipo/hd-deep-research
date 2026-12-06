@@ -49,6 +49,7 @@ import {
   maybeRefreshOfficialNifty500InBackground,
 } from './nifty500Universe.ts';
 import {
+  isAiNewsFilterAvailable,
   reviewNewsCandidatesWithAi,
   type AiNewsCandidateInput,
 } from './newsAiFilter.ts';
@@ -183,9 +184,13 @@ const NIFTY500_MARKET_CATALYST_QUERIES: string[] = [
   `${TIER1_SITES_A} ("order win" OR "wins order" OR "bags order" OR "contract worth" OR "letter of award") when:2d`,
   `${TIER1_SITES_A} ("net profit" OR "quarterly results" OR "PAT" OR "EBITDA") (jumps OR surges OR falls OR beats OR misses) when:2d`,
   `${TIER1_SITES_B} ("net profit" OR "quarterly results" OR "acquisition" OR "demerger" OR "buyback") when:2d`,
-  `${TIER1_SITES_A} (acquires OR acquisition OR demerger OR buyback OR "special dividend" OR "bonus issue") when:2d`,
+  `${TIER1_SITES_A} (acquires OR "completes acquisition" OR demerger OR buyback OR "special dividend" OR "bonus issue") when:2d`,
   `${TIER1_SITES_A} ("bulk deal" OR "block deal" OR "target price" OR upgrade OR downgrade) when:2d`,
-  `${TIER1_SITES_A} (SEBI OR RBI OR DGCA OR "CCI approval" OR penalty OR "gets nod") India when:2d`,
+  `${TIER1_SITES_A} (SEBI OR RBI OR DGCA OR NCLT OR "CCI approval" OR penalty OR "gets nod") India when:2d`,
+  `${TIER1_SITES_A} ("approves" OR "capex" OR "commissions" OR "greenfield" OR "joint venture" OR "signs MoU") crore India when:2d`,
+  `${TIER1_SITES_B} ("approves" OR "capex" OR "commissions" OR "completes acquisition" OR "NCLT" OR "bags order") crore India when:2d`,
+  `${TIER1_SITES_A} ("plant fire" OR "factory fire" OR "plant shutdown" OR "tax demand" OR "GST demand" OR "raids") India when:2d`,
+  `${TIER1_SITES_B} ("wins order" OR "bags order" OR "gets nod" OR "SEBI" OR "RBI" OR "penalty" OR "joint venture") India when:2d`,
 ];
 
 let nifty500NewsRotationCursor = 0;
@@ -730,9 +735,9 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
     items.push(item);
   };
 
-  // Layer 1 & 2: Official NSE Filings + Market-wide catalyst RSS in polite batches of 4 (low RAM burst on Cloud Run)
+  // Layer 1 & 2: Official NSE Filings + Market-wide catalyst RSS in lean batches of 2 (low RAM burst on Cloud Run)
   const nseFilingsPromise = fetchOfficialNseCorporateFilings(nowUtcMs).catch(() => []);
-  const catalystBatchSize = 4;
+  const catalystBatchSize = 2;
   for (let qi = 0; qi < NIFTY500_MARKET_CATALYST_QUERIES.length; qi += catalystBatchSize) {
     const qBatch = NIFTY500_MARKET_CATALYST_QUERIES.slice(qi, qi + catalystBatchSize);
     await Promise.all(
@@ -745,8 +750,10 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
           });
           if (!res.ok) return;
           const xml = await res.text();
-          const matches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 40);
-          for (const m of matches) {
+          let itemCount = 0;
+          for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+            itemCount += 1;
+            if (itemCount > 35) break;
             const block = m[1];
             const rawTitle = block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '';
             const rawDesc = block.match(/<description>([\s\S]*?)<\/description>/)?.[1] || '';
@@ -787,9 +794,9 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
   }
 
   // Layer 3: Rotating targeted per-stock RSS slice across ALL official Nifty 500 stocks
-  // (20 stocks per tick in polite batches of 5 -> low RAM footprint while covering full Nifty 500)
+  // (12 stocks per tick in lean batches of 3 -> minimal RAM footprint while rotating across full Nifty 500)
   const fullNifty500 = getOfficialNifty500Stocks();
-  const sliceSize = 20;
+  const sliceSize = 12;
   const slice: Array<{ symbol: string; name: string }> = [];
   if (fullNifty500.length > 0) {
     for (let i = 0; i < Math.min(sliceSize, fullNifty500.length); i += 1) {
@@ -799,7 +806,7 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
     nifty500NewsRotationCursor = (nifty500NewsRotationCursor + sliceSize) % fullNifty500.length;
   }
 
-  const batchSize = 5;
+  const batchSize = 3;
   for (let i = 0; i < slice.length; i += batchSize) {
     const batch = slice.slice(i, i + batchSize);
     await Promise.all(
@@ -814,8 +821,10 @@ async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNews
           });
           if (!res.ok) return;
           const xml = await res.text();
-          const matches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 3);
-          for (const m of matches) {
+          let itemCount = 0;
+          for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+            itemCount += 1;
+            if (itemCount > 3) break;
             const block = m[1];
             const rawTitle = block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '';
             const rawDesc = block.match(/<description>([\s\S]*?)<\/description>/)?.[1] || '';
@@ -1577,7 +1586,56 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
 
     // Stage 1 (08:45–09:10): Shortlist top 15 -> DRAFT (UI hidden). Levels MUST stay null before 09:12!
     if (m <= NEWS_DESK_CONFIG.STAGE1_DRAFT_END_MIN) {
-      const candidates = morningCalls
+      // Final live AI verification sweep before 09:12 lock so zero unverified calls enter Stage 2
+      if (!params.injectedNews && !params.injectedQuotes && isAiNewsFilterAvailable()) {
+        const unverifiedStage1 = morningCalls.filter(
+          (c) => (c.status === 'WATCHLIST' || c.status === 'DRAFT') && !c.aiVerified
+        );
+        if (unverifiedStage1.length > 0) {
+          const s1Reviews = await reviewNewsCandidatesWithAi(
+            unverifiedStage1.map((u) => ({
+              id: u.id,
+              symbol: u.symbol,
+              companyName: u.companyName || u.symbol,
+              title: u.newsTitle,
+              source: u.newsSource,
+              ruleSide: u.side,
+              ruleCategory: u.category,
+            }))
+          );
+          for (const u of unverifiedStage1) {
+            const rev = s1Reviews.get(u.id);
+            if (!rev) continue;
+            if (!rev.keep || !rev.isCorrectBeneficiary || rev.direction === 'NEUTRAL') {
+              moveUnlockedCallToRejectsV3(u.id, 'STAGE1', `AI_FILTER: ${rev.rejectReason}`, nowUtcMs);
+              summary.rejected += 1;
+              continue;
+            }
+            const nextSide = rev.direction === 'SELL' ? 'SELL' : 'BUY';
+            const sideCheck = validateSideEligibilityV3(u.symbol, nextSide);
+            if (!sideCheck.passed) {
+              moveUnlockedCallToRejectsV3(
+                u.id,
+                'STAGE1',
+                `AI_FILTER: ${sideCheck.rejectReason || 'SELL blocked on cash-only stock'}`,
+                nowUtcMs
+              );
+              summary.rejected += 1;
+              continue;
+            }
+            upsertNewsCallV3({
+              ...u,
+              side: nextSide,
+              aiVerified: true,
+              aiSummaryHinglish: rev.hinglishSummary || u.aiSummaryHinglish,
+              updatedAt: nowIso,
+            });
+          }
+        }
+      }
+
+      const freshMorningStage1 = listCallsForTradeDateV3(tradeDate, 'MORNING');
+      const candidates = freshMorningStage1
         .filter((c) => c.status === 'WATCHLIST' || c.status === 'DRAFT')
         .sort((a, b) => {
           if (b.score !== a.score) return b.score - a.score;
@@ -1704,6 +1762,62 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
 
       let stage2LiquidityPassed = 0;
       let stage2PricedInPassed = 0;
+
+      // Strict Stage 2 AI safety gate on live runs: verify any still-unverified draft before 09:12 lock
+      if (!params.injectedNews && !params.injectedQuotes && isAiNewsFilterAvailable()) {
+        const unverifiedDrafts = drafts.filter((d) => !d.aiVerified);
+        if (unverifiedDrafts.length > 0) {
+          const s2Reviews = await reviewNewsCandidatesWithAi(
+            unverifiedDrafts.map((u) => ({
+              id: u.id,
+              symbol: u.symbol,
+              companyName: u.companyName || u.symbol,
+              title: u.newsTitle,
+              source: u.newsSource,
+              ruleSide: u.side,
+              ruleCategory: u.category,
+            }))
+          );
+          for (const u of unverifiedDrafts) {
+            const rev = s2Reviews.get(u.id);
+            if (!rev) {
+              moveUnlockedCallToRejectsV3(
+                u.id,
+                'STAGE2',
+                'AI_FILTER: Unverified call blocked from 09:12 lock (AI check unavailable)',
+                nowUtcMs
+              );
+              summary.rejected += 1;
+              continue;
+            }
+            if (!rev.keep || !rev.isCorrectBeneficiary || rev.direction === 'NEUTRAL') {
+              moveUnlockedCallToRejectsV3(u.id, 'STAGE2', `AI_FILTER: ${rev.rejectReason}`, nowUtcMs);
+              summary.rejected += 1;
+              continue;
+            }
+            const nextSide = rev.direction === 'SELL' ? 'SELL' : 'BUY';
+            const sideCheck = validateSideEligibilityV3(u.symbol, nextSide);
+            if (!sideCheck.passed) {
+              moveUnlockedCallToRejectsV3(
+                u.id,
+                'STAGE2',
+                `AI_FILTER: ${sideCheck.rejectReason || 'SELL blocked on cash-only stock'}`,
+                nowUtcMs
+              );
+              summary.rejected += 1;
+              continue;
+            }
+            upsertNewsCallV3({
+              ...u,
+              side: nextSide,
+              aiVerified: true,
+              aiSummaryHinglish: rev.hinglishSummary || u.aiSummaryHinglish,
+              updatedAt: nowIso,
+            });
+          }
+          drafts = listCallsForTradeDateV3(tradeDate, 'MORNING').filter((c) => c.status === 'DRAFT');
+        }
+      }
 
       for (const draft of drafts) {
         const quote = await resolveQuoteForSymbol(draft.symbol, params.injectedQuotes, {
@@ -2330,6 +2444,22 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
             },
           ]);
           const liveRev = liveAiMap.get(liveDocId);
+          if (!liveRev && isAiNewsFilterAvailable()) {
+            logRejectV3({
+              tradeDate,
+              symbol,
+              source: 'LIVE',
+              stage: 'LIVE',
+              newsTitle: item.title,
+              newsSource: item.source,
+              newsTime: item.newsTimeIso,
+              filterTime: nowIso,
+              reason: 'AI_FILTER: AI verification unavailable — skipped unverified live lock',
+              nowUtcMs,
+            });
+            summary.rejected += 1;
+            continue;
+          }
           if (liveRev) {
             if (!liveRev.keep || !liveRev.isCorrectBeneficiary || liveRev.direction === 'NEUTRAL') {
               logRejectV3({
@@ -2342,6 +2472,22 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
                 newsTime: item.newsTimeIso,
                 filterTime: nowIso,
                 reason: `AI_FILTER: ${liveRev.rejectReason}`,
+                nowUtcMs,
+              });
+              summary.rejected += 1;
+              continue;
+            }
+            if (liveRev.direction !== cls.side) {
+              logRejectV3({
+                tradeDate,
+                symbol,
+                source: 'LIVE',
+                stage: 'LIVE',
+                newsTitle: item.title,
+                newsSource: item.source,
+                newsTime: item.newsTimeIso,
+                filterTime: nowIso,
+                reason: `AI_FILTER: Direction mismatch (rule=${cls.side}, ai=${liveRev.direction}) — blocked unsafe live lock`,
                 nowUtcMs,
               });
               summary.rejected += 1;

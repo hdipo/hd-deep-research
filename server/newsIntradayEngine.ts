@@ -155,20 +155,20 @@ const UNVERIFIED_SOCIAL_RUMOR_RX =
   /\b(whatsapp|telegram|twitter|x\.com|reddit|instagram|rumou?r|unconfirmed|sources say|people familiar|reportedly mulling|buzz suggests|afwah|market chatter|social media|speculation)\b/i;
 
 const AUTO_REJECT_ROUTINE_RX =
-  /\b(board meeting|board\s+to\s+meet|meeting date|results date|earnings date|to consider(?:\s+and\s+approve)?\s+(?:the\s+)?(?:unaudited|audited|financial|quarterly|q[1-4]|fy\d+)?\s*results?|trading window|closure of trading window|window closure|agm notice|egm notice|annual general meeting|postal ballot|record date reminder|ex-date reminder|record date intimation|ex-dividend reminder|book closure|routine ncd|working capital loan|working-capital loan|ncd issue|non-convertible debenture|debentures? issue|commercial paper|market wrap|closing bell|opening bell|midday wrap|stocks to watch|stocks in focus|buzzing stocks|top gainers|top losers|analyst meet|investor meet|earnings call|conference call|results preview)\b/i;
+  /\b(board meeting|board\s+to\s+meet|meeting date|results date|earnings date|to consider(?:\s+and\s+approve)?\s+(?:the\s+)?(?:unaudited|audited|financial|quarterly|q[1-4]|fy\d+)?\s*results?|trading window|closure of trading window|window closure|agm notice|egm notice|annual general meeting|postal ballot|record date reminder|ex-date reminder|record date intimation|ex-dividend reminder|book closure|routine ncd|working capital loan|working-capital loan|ncd issue|non-convertible debenture|debentures? issue|commercial paper|market wrap|closing bell|opening bell|midday wrap|ahead of market|things that will decide|stocks to watch|stocks in focus|buzzing stocks|top gainers|top losers|analyst meet|investor meet|earnings call|conference call|results preview)\b/i;
 
 const VERIFIED_SOURCE_RX =
-  /\b(nse|bse|nseindia|bseindia|exchange filing|corporate filing|regulatory filing|official pr|press release|sebi|rbi|usfda|reuters|bloomberg|economic times|et(?:pharma|auto|energy\w*|telecom|realty|bfsi|retail|manufacturing|infra|health|now)?\b|business standard|financial express|business\s*line|mint|livemint|moneycontrol|cnbc(?:\s*tv\s*18)?|ndtv profit|pti)\b/i;
+  /\b(nse|bse|nseindia|bseindia|exchange filing|corporate filing|regulatory filing|official pr|press release|sebi|rbi|usfda|reuters|bloomberg|economic\s*times|economictimes|et\s*(?:pharma|auto|energy\w*|telecom|realty|bfsi|retail|manufacturing|infra|health|now|markets)?\b|business standard|business\s*today|financial express|(?:the\s*hindu\s*)?business\s*line|thehindubusinessline|mint|livemint|money\s*control|cnbc(?:\s*tv\s*18)?|ndtv\s*profit|pti)\b/i;
 
 const RESULTS_RX =
   /\b(q[1-4]|fy\d{2}|quarterly results|financial results|net profit|pat\b|ebitda|revenue|earnings)\b/i;
 const ORDER_WIN_RX =
-  /\b(order win|(?:wins?|bags?|secures?|awarded|clinches?)[\s\w₹,.+-]{0,60}(?:order|contract|project|tender|deal)|contract worth|order worth|letter of award|loa\b|work order|epc order|tender win|project win|mou worth|signed mou|supply agreement|l1 bidder|order cancell?ed|contract terminated)\b/i;
+  /\b(order win|(?:wins?|bags?|secures?|awarded|clinches?)[\s\w₹,.+-]{0,60}(?:order|contract|project|tender|deal)|contract worth|order worth|letter of award|loa\b|work order|epc order|tender win|project win|mou worth|signed mou|supply agreement|l1 bidder|order cancell?ed|contract terminated|approves?[\s\w₹,.+-]{0,55}(?:projects?|capex|plant|expansion|investment)|commissions?[\s\w₹,.+-]{0,45}(?:plant|project|capacity|mw|gw)|(?:greenfield|brownfield)\s+(?:plant|facility)|joint venture|signs?[\s\w₹,.+-]{0,45}(?:agreement|deal|mou|pact|contract))\b/i;
 const MA_DEMERGER_RX =
-  /\b(acquires?|acquisition|merger|demerger|amalgamation|scheme of arrangement|spin-off|buyout|divestment|hive-off|stake acquisition)\b/i;
+  /\b(acquires?|acquisition|completes?[\s\w₹,.+-]{0,30}acquisition|nclt\s+(?:nod|approval)|merger|demerger|amalgamation|scheme of arrangement|spin-off|buyout|divestment|hive-off|stake acquisition|stake\s+(?:buy|purchase|sale)|buys?[\s\w₹,.+-]{0,25}stake|sells?[\s\w₹,.+-]{0,25}stake|qip\b|fund\s*rais(?:e|ing))\b/i;
 const BULK_BLOCK_RX = /\b(bulk deal|block deal)\b/i;
 const REGULATORY_RX =
-  /\b(us\s*fda|fda\b|sebi\b|rbi\b|dcgi\b|dgca\b|cci\s+approval|govt\b|government|ministry|subsidy|pli\s+scheme|regulatory approval|licence|license|eir received|form 483|import alert|warning letter|oai\b|penalty|ban\b|inspection clearance|inspection)\b/i;
+  /\b(us\s*fda|fda\b|sebi\b|rbi\b|dcgi\b|dgca\b|nclt\b|cci\s+(?:approval|penalty|fine)|govt\b|government|ministry|subsidy|pli\s+scheme|regulatory approval|licence|license|eir received|form 483|import alert|warning letter|oai\b|penalty|tax demand|gst demand|ban\b|inspection clearance|inspection|plant\s+(?:fire|shutdown|closure|halt)|factory\s+fire|raids?\b)\b/i;
 const BROKERAGE_GUIDANCE_RX =
   /\b(upgrade[ds]?|downgrade[ds]?|target price raised|target price cut|hikes? target|slashes? target|raises? guidance|cuts? guidance|lowers? guidance|management guidance|fy\d{2} guidance|outlook raised|outlook cut|initiates? coverage)\b/i;
 const BUYBACK_RX = /\b(buyback|share buyback)\b/i;
@@ -176,10 +176,10 @@ const BONUS_SPLIT_RX = /\b(bonus issue|bonus shares|stock split|sub-division of 
 const DIVIDEND_RX = /\b(dividend)\b/i;
 
 const NEGATIVE_NEWS_RX =
-  /\b(miss(?:es|ed)? estimates|below estimates|net loss|posts loss|swings to loss|profit falls|profit drops|profit declines|pat falls|pat drops|pat down|revenue falls|revenue drops|downgrade[ds]?|cuts? target|slashes? target|cuts? guidance|lowers? guidance|outlook cut|order cancell?ed|contract terminated|usfda warning|warning letter|import alert|form 483|oai\b|sebi ban|sebi penalty|rbi penalty|rbi curb|rbi restriction|fraud|default|insolvency|promoter sells|promoter sold|fii sells|mf sells|large holder sells|block deal sell|bulk deal sell)\b/i;
+  /\b(miss(?:es|ed)? estimates|below estimates|net loss|posts loss|swings to loss|profit falls|profit drops|profit declines|pat falls|pat drops|pat down|revenue falls|revenue drops|downgrade[ds]?|cuts? target|slashes? target|cuts? guidance|lowers? guidance|outlook cut|order cancell?ed|contract terminated|usfda warning|warning letter|import alert|form 483|oai\b|sebi ban|sebi penalty|rbi penalty|rbi curb|rbi restriction|cci\s+(?:penalty|fine)|receives?\s+penalty|imposes?\s+penalty|slaps?\s+fine|tax demand|gst demand|plant\s+(?:fire|shutdown|closure|halt)|factory\s+fire|explosion\s+at|ed\s+(?:raid|search|probe)|it\s+raid|cbi\s+probe|suspends?\s+(?:operations|production)|fraud|default|insolvency|promoter sells|promoter sold|fii sells|mf sells|large holder sells|block deal sell|bulk deal sell)\b/i;
 
 const POSITIVE_NEWS_RX =
-  /\b(beats? estimates|above estimates|profit jumps|profit rises|profit surges|profit grows|pat jumps|pat up|pat rises|revenue jumps|revenue rises|order win|(?:wins?|bags?|secures?|awarded|clinches?)[\s\w₹,.+-]{0,60}(?:order|contract|project|tender|deal)|letter of award|us\s*fda\s+(?:approval|nod|clearance|eir)|final approval|clears?[\s\w-]{0,25}inspection|(?:nil|zero|no)\s+observations|eir received|gets?[\s\w₹,.-]{0,30}(?:nod|approval|clearance|subsidy|grant)|receives?[\s\w₹,.-]{0,30}(?:nod|approval|clearance|eir)|upgrade[ds]?|raises? target|hikes? target|raises? guidance|hikes? guidance|buyback|bonus|split|special dividend|bumper dividend|promoter buys|promoter bought|fii buys|mf buys|mutual fund buys|bulk deal buy|block deal buy|acquires?|demerger)\b/i;
+  /\b(beats? estimates|above estimates|profit jumps|profit rises|profit surges|profit grows|pat jumps|pat up|pat rises|revenue jumps|revenue rises|order win|(?:wins?|bags?|secures?|awarded|clinches?)[\s\w₹,.+-]{0,60}(?:order|contract|project|tender|deal)|letter of award|us\s*fda\s+(?:approval|nod|clearance|eir)|final approval|clears?[\s\w-]{0,25}inspection|(?:nil|zero|no)\s+observations|eir received|gets?[\s\w₹,.-]{0,35}(?:nod|approval|clearance|subsidy|grant|order|contract|loa|award|nclt)|receives?[\s\w₹,.-]{0,35}(?:nod|approval|clearance|eir|order|contract|loa|subsidy|grant|award)|approves?[\s\w₹,.+-]{0,55}(?:projects?|capex|plant|expansion|investment)|commissions?[\s\w₹,.+-]{0,45}(?:plant|project|capacity|mw|gw)|signs?[\s\w₹,.+-]{0,45}(?:agreement|deal|mou|pact|contract)|joint venture|completes?[\s\w₹,.+-]{0,30}acquisition|nclt\s+(?:nod|approval)|upgrade[ds]?|raises? target|hikes? target|raises? guidance|hikes? guidance|buyback|bonus|split|special dividend|bumper dividend|promoter buys|promoter bought|fii buys|mf buys|mutual fund buys|bulk deal buy|block deal buy|acquires?|demerger)\b/i;
 
 export interface VerifiedNewsInputV3 {
   symbol: string;
@@ -332,8 +332,12 @@ export function classifyVerifiedNewsV3(
   }
 
   // Determine direction for Categories 1, 2, 3, 5, 6
-  const hasNeg = NEGATIVE_NEWS_RX.test(combined);
-  const hasPos = POSITIVE_NEWS_RX.test(combined);
+  const isRegulatoryReliefPos =
+    /\b(lifts?\s+(?:sebi\s+|rbi\s+|trading\s+)?ban|revokes?\s+ban|quashes?\s+(?:penalty|fine|demand)|sets?\s+aside\s+(?:penalty|fine|order)|drops?\s+(?:penalty|charges)|withdraws?\s+warning|clears?\s+(?:charges|allegations)|swings?\s+to\s+(?:net\s+)?profit)\b/i.test(
+      combined
+    );
+  const hasNeg = !isRegulatoryReliefPos && NEGATIVE_NEWS_RX.test(combined);
+  const hasPos = isRegulatoryReliefPos || POSITIVE_NEWS_RX.test(combined);
   if (hasNeg && hasPos) {
     return { passed: false, rejectReason: 'AUTO-REJECT: Mixed/unclear sentiment' };
   }

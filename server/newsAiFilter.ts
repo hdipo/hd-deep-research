@@ -58,6 +58,11 @@ function setCachedReview(symbol: string, title: string, result: AiNewsReviewResu
   }
 }
 
+export function isAiNewsFilterAvailable(): boolean {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  return Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+}
+
 function createServerGeminiClient(): GoogleGenAI | null {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
@@ -120,16 +125,26 @@ const AI_NEWS_REVIEW_SCHEMA = {
   },
 };
 
-const SYSTEM_INSTRUCTION = `You are a strict Indian NSE/BSE equity news analyst filtering real stock-moving catalysts for intraday/next-day watchlists.
+const SYSTEM_INSTRUCTION = `You are a strict Indian NSE/BSE equity news analyst filtering real stock-moving catalysts for 1-day intraday/next-day watchlists. Zero mistakes allowed.
 
-For EVERY candidate item in the JSON array, read the headline and snippet carefully and judge strictly:
-1. BENEFICIARY CHECK (CRITICAL): Verify whether the matched NSE stock (symbol/companyName) is the PRIMARY company receiving the order/approval/earnings/deal/penalty.
-   - Example: "HCC bags repeat ₹204 crore order from Hindalco" -> If matched stock is HINDALCO, set isCorrectBeneficiary=false, keep=false, rejectReason="Order winner is HCC, Hindalco is only the client giving the order".
-   - Example: "Dr Reddy's gets USFDA nod for biosimilars" -> For DRREDDY, isCorrectBeneficiary=true, direction="BUY", keep=true.
-2. GENUINE CATALYST CHECK: Keep ONLY material stock-specific news: USFDA/SEBI/RBI/govt approvals or penalties, major order wins, acquisitions/demergers, quarterly results beats/misses, buybacks/bonus/special dividends, big subsidies, or promoter/institutional block deals.
-   - Reject routine commentary, "stocks to watch" listicles, generic sector opinion, market wraps, unverified rumors, or weak trivial mentions (keep=false, impactScore < 6).
-3. DIRECTION CHECK: Output direction as "BUY" (clearly positive for matched stock), "SELL" (clearly negative for matched stock), or "NEUTRAL" (unclear/mixed/routine -> keep=false).
-4. HINGLISH MAIN POINT: Write hinglishSummary as ONE very simple, natural Hinglish sentence (max 135 chars) stating the exact main news point strictly from the provided headline/snippet. NEVER invent any rupee amount, percentage, or fact not present in the input.`;
+For EVERY candidate item in the JSON array, verify ALL 5 angles carefully from the headline and snippet:
+1. PRIMARY BENEFICIARY CHECK (CRITICAL): Verify whether the matched NSE stock (symbol/companyName) is the PRIMARY company winning/losing from the event.
+   - Example: "HCC bags repeat ₹204 crore order from Hindalco" -> For HINDALCO, isCorrectBeneficiary=false, keep=false ("Order winner is HCC, Hindalco is only the client").
+   - Example: "Tata Power secures 40-year SJVN contract" -> For SJVN, isCorrectBeneficiary=false, keep=false ("Contract winner is Tata Power, SJVN is the client").
+   - Reject peer/competitor/incidental mentions.
+2. POSITIVE vs NEGATIVE NUANCE & TRAP CHECK:
+   - Handle NEGATIONS accurately: "SEBI/RBI lifts ban", "quashes penalty", "drops fine", "withdraws warning", "clears charges", "swings from loss to profit" are BUY (positive), NEVER SELL.
+   - Detect TRAPS: "Profit jumps only due to one-time/exceptional gain while revenue/core EBITDA falls" -> direction="NEUTRAL", keep=false.
+   - "Deep-discount QIP / heavy equity dilution / promoter pledging / distress debt restructuring / regulatory probe / plant fire / shutdown" -> SELL or NEUTRAL, NEVER BUY.
+   - "Capex/project approval" -> BUY ONLY when it is a major strategic growth/expansion approval (like IOC ₹16,649 cr green ammonia/projects or Coal India ₹6,254 cr gasification), NOT routine maintenance or forced remediation spend.
+3. COMPANY-SIZE MATERIALITY CHECK:
+   - Judge rupee value against company scale. A tiny ₹5–40 crore order or minor ₹1–2 crore penalty for a mega-cap (Reliance, TCS, Infosys, HDFC Bank, L&T, SBI, ITC, Adani Ports, IOC, Coal India) does NOT move the stock -> impactScore < 6, keep=false.
+   - Material orders/subsidies/approvals for mid/small-caps or large multi-thousand-crore deals/USFDA approvals for large-caps -> impactScore >= 7, keep=true.
+4. ALREADY PRICED-IN / STALE RALLY CHECK:
+   - If the headline or snippet explicitly says the stock ALREADY surged/crashed on this news (e.g. "shares surged 10% yesterday on...", "stock already rallied 8% after...", "hits upper circuit after...") -> keep=false, rejectReason="Move appears already priced in".
+   - STRICTLY reject routine commentary, "stocks to watch" / "ahead of market" listicles, generic sector-wide articles, market wraps, or unverified rumors.
+5. CRISP HINGLISH MAIN POINT:
+   - Write hinglishSummary as ONE simple, natural Hinglish sentence (max 135 chars) stating the exact verified news fact strictly from the given headline/snippet. NEVER invent any number or claim not present in the input.`;
 
 async function callGeminiBatchReview(
   ai: GoogleGenAI,

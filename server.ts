@@ -25,7 +25,7 @@ import {
   startLockedDeskAutoScheduler,
 } from './server/lockedCallsEngine.ts';
 import { isHealthLabelEnabled } from './server/healthLabelV2.ts';
-import { getNewsDeskResponseV3 } from './server/newsCallsStore.ts';
+import { flushNewsStoreToDisk, getNewsDeskResponseV3 } from './server/newsCallsStore.ts';
 import {
   runNewsTickV3,
   verifyCronSecretHeader,
@@ -220,6 +220,42 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, model: MODEL_FREE });
+  });
+
+  // Schedule-gated, single-flight keep-alive endpoint for automated Cloud Run wake-up pings.
+  // Never exposes private data and strictly enforces existing IST cooldown intervals (15m night / 5m market / 1m pre-open lock).
+  app.get('/api/keepalive', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    // Boot grace window: never launch heavy RSS/Yahoo/AI scans during Cloud Run DEPLOYMENT_ROLLOUT
+    if (process.uptime() < 45) {
+      res.json({
+        ok: true,
+        awake: true,
+        warmingUp: true,
+        tickTriggered: false,
+        at: new Date().toISOString(),
+      });
+      return;
+    }
+    try {
+      const tickTriggered = await triggerWakeUpNewsRefreshIfStale({
+        activeCallCount: 1,
+        maxWaitMs: 12_000,
+      });
+      res.json({
+        ok: true,
+        awake: true,
+        tickTriggered,
+        at: new Date().toISOString(),
+      });
+    } catch {
+      res.json({
+        ok: true,
+        awake: true,
+        tickTriggered: false,
+        at: new Date().toISOString(),
+      });
+    }
   });
 
   // Permanent 1-tap direct APK download links (always serves latest GitHub Release APK, zero auth required)
@@ -2334,11 +2370,14 @@ ${notes}`,
     try {
       const initial = getNewsDeskResponseV3({ capital, riskPct });
       const activeCount = initial.today.length + initial.live.length;
-      const triggered = await triggerWakeUpNewsRefreshIfStale({
-        activeCallCount: activeCount,
-        maxWaitMs: 8_000,
-      });
-      const result = triggered && activeCount === 0
+      const inBootGraceWithData = process.uptime() < 45 && activeCount > 0;
+      const triggered = inBootGraceWithData
+        ? false
+        : await triggerWakeUpNewsRefreshIfStale({
+            activeCallCount: activeCount,
+            maxWaitMs: 10_000,
+          });
+      const result = triggered
         ? getNewsDeskResponseV3({ capital, riskPct })
         : initial;
       res.json(result);
@@ -2651,6 +2690,11 @@ self.addEventListener('activate', (event) => {
   });
 
   const shutdown = () => {
+    try {
+      flushNewsStoreToDisk(false);
+    } catch {
+      // non-fatal shutdown flush
+    }
     httpServer.close(() => {
       if (viteServerRef) {
         viteServerRef.close().finally(() => process.exit(0));

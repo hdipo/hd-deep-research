@@ -196,35 +196,72 @@ export function reloadNewsStoreV3FromDisk(): void {
   hydrateNewsStoreFromDiskOnce();
 }
 
-function persistNewsStoreToDisk(): void {
-  if (!diskPersistenceEnabled) return;
+let persistDirty = false;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+const MAX_STORED_REJECTS = 350;
+const MAX_STORED_WAIT_ITEMS = 200;
+
+function trimMapToLimit<K, V>(map: Map<K, V>, maxEntries: number): void {
+  while (map.size > maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
+export function flushNewsStoreToDisk(force = false): void {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (!diskPersistenceEnabled) {
+    persistDirty = false;
+    return;
+  }
+  if (!force && !persistDirty) return;
+  persistDirty = false;
   try {
     const dir = path.dirname(NEWS_V3_STORE_PATH);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    const payload = JSON.stringify(
-      {
-        version: '3.1.1',
-        updatedAt: new Date().toISOString(),
-        lastTickAtIso,
-        lastTickStage,
-        marketRegimeSnapshot,
-        pipelineTelemetry,
-        calls: Array.from(callsById.values()),
-        rejects: Array.from(rejectsById.values()).slice(-600),
-        waitItems: Array.from(waitItemsById.values()).slice(-300),
-        debugCounters: Array.from(debugCountersByDate.values()).slice(-30),
-      },
-      null,
-      2
-    );
+    trimMapToLimit(rejectsById, MAX_STORED_REJECTS);
+    trimMapToLimit(waitItemsById, MAX_STORED_WAIT_ITEMS);
+    const payload = JSON.stringify({
+      version: '3.1.1',
+      updatedAt: new Date().toISOString(),
+      lastTickAtIso,
+      lastTickStage,
+      marketRegimeSnapshot,
+      pipelineTelemetry,
+      calls: Array.from(callsById.values()),
+      rejects: Array.from(rejectsById.values()),
+      waitItems: Array.from(waitItemsById.values()),
+      debugCounters: Array.from(debugCountersByDate.values()).slice(-30),
+    });
     const tmpPath = `${NEWS_V3_STORE_PATH}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmpPath, payload, 'utf-8');
     fs.renameSync(tmpPath, NEWS_V3_STORE_PATH);
   } catch {
     // Best-effort atomic disk snapshot
   }
+}
+
+function schedulePersistNewsStoreToDisk(): void {
+  if (!diskPersistenceEnabled) return;
+  persistDirty = true;
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    flushNewsStoreToDisk(false);
+  }, 250);
+  persistTimer.unref?.();
+}
+
+function persistNewsStoreToDisk(): void {
+  if (!diskPersistenceEnabled) return;
+  persistDirty = true;
+  flushNewsStoreToDisk(true);
 }
 
 hydrateNewsStoreFromDiskOnce();
@@ -282,7 +319,7 @@ export function recordNewsPipelineTelemetryV1(patch: {
     base.liquidityPassed = patch.liquidityPassed;
   }
   pipelineTelemetry = base;
-  persistNewsStoreToDisk();
+  schedulePersistNewsStoreToDisk();
 }
 
 export function getPipelineStatusSnapshotV3(params?: {
@@ -339,7 +376,7 @@ export function recordDebugCounterDeltaV2(params: {
     next.kaaranWiseGinti[params.reasonCode] = (next.kaaranWiseGinti[params.reasonCode] ?? 0) + 1;
   }
   debugCountersByDate.set(params.tradeDate, next);
-  persistNewsStoreToDisk();
+  schedulePersistNewsStoreToDisk();
   return { ...next, kaaranWiseGinti: { ...next.kaaranWiseGinti } };
 }
 
@@ -416,12 +453,13 @@ export function recordWaitItemV2(params: {
   };
 
   waitItemsById.set(id, item);
+  trimMapToLimit(waitItemsById, MAX_STORED_WAIT_ITEMS);
   recordDebugCounterDeltaV2({
     tradeDate: params.tradeDate,
     nowUtcMs: nowMs,
     reasonCode,
   });
-  persistNewsStoreToDisk();
+  schedulePersistNewsStoreToDisk();
   return { ...item };
 }
 
@@ -570,7 +608,8 @@ export function logRejectV3(params: {
       nowUtcMs: nowMs,
     });
   } else {
-    persistNewsStoreToDisk();
+    trimMapToLimit(rejectsById, MAX_STORED_REJECTS);
+    schedulePersistNewsStoreToDisk();
   }
   return { ...rec };
 }
@@ -677,12 +716,17 @@ export function pruneExpiredNewsRecordsV3(nowUtcMs = Date.now()): {
   }
 
   if (removedCalls > 0 || removedRejects > 0 || removedWaitOrDebug > 0) {
-    persistNewsStoreToDisk();
+    schedulePersistNewsStoreToDisk();
   }
   return { removedCalls, removedRejects };
 }
 
 export function clearNewsStoreV3ForTest(): void {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  persistDirty = false;
   diskPersistenceEnabled = false;
   storeHydrated = true;
   callsById.clear();

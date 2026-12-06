@@ -263,9 +263,9 @@ async function runSingleFlightAutoTick(forceInitial = false): Promise<void> {
 
 /**
  * Triggered automatically when a user opens the News tab (handles Cloud Run scale-to-zero wake-ups).
- * - If no tick has run since server boot or data is stale, kicks off a single-flight refresh.
- * - If activeCallCount === 0 (empty screen on fresh wake-up), waits up to maxWaitMs so fresh stocks
- *   appear immediately on the first load; otherwise refreshes seamlessly in the background.
+ * - If no tick has run since server boot or the scheduled interval is due, kicks off a single-flight refresh.
+ * - Awaits up to maxWaitMs when stale/cold-booted so Cloud Run completes the fresh scan before throttling CPU
+ *   and immediately returns newly approved stocks on the same request.
  */
 export async function triggerWakeUpNewsRefreshIfStale(options?: {
   activeCallCount?: number;
@@ -273,23 +273,33 @@ export async function triggerWakeUpNewsRefreshIfStale(options?: {
 }): Promise<boolean> {
   const nowUtcMs = Date.now();
   const activeCount = options?.activeCallCount ?? 0;
-  const maxWaitMs = options?.maxWaitMs ?? 8_000;
+  const maxWaitMs = options?.maxWaitMs ?? 10_000;
 
   const decision = shouldRunAutoNewsTickAt(nowUtcMs, schedulerState);
+  const neverRanSinceBoot = schedulerState.lastRunAtMs === null;
   const emptyAndStale =
     activeCount === 0 &&
-    (schedulerState.lastRunAtMs === null || nowUtcMs - schedulerState.lastRunAtMs >= 3 * 60_000);
+    (neverRanSinceBoot || nowUtcMs - (schedulerState.lastRunAtMs ?? 0) >= 3 * 60_000);
 
   if (!decision.shouldRun && !emptyAndStale) {
     return false;
   }
 
-  const p = runSingleFlightAutoTick(emptyAndStale);
-  if (activeCount === 0 && maxWaitMs > 0) {
-    await Promise.race([
-      p,
-      new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
-    ]);
+  const p = runSingleFlightAutoTick(emptyAndStale || neverRanSinceBoot);
+  const shouldWait = maxWaitMs > 0 && (activeCount === 0 || neverRanSinceBoot || decision.shouldRun);
+  if (shouldWait) {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        p,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, maxWaitMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
   return true;
 }
