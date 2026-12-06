@@ -1,0 +1,946 @@
+export type TradingSection = 'swing' | 'short_term' | 'long_term' | 'mtf';
+
+export type LockedCallSection = 'swing' | 'long_term';
+
+export type NavTab =
+  | 'deep_research'
+  | 'swing'
+  | 'long_term'
+  | 'portfolio'
+  | 'news_desk';
+
+export type ResearchLanguage = 'auto' | 'en' | 'hi' | 'hinglish';
+
+export type SwingMarket = 'NSE' | 'BSE';
+
+export type UniverseMode = 'nifty500' | 'nifty1000';
+
+export type TradeStatus = 'watching' | 'entered' | 'target_hit' | 'sl_hit' | 'closed';
+
+export type LiveExitSignal =
+  | 'WAIT_ENTRY'
+  | 'HOLD'
+  | 'TRAIL_SL'
+  | 'BOOK_PARTIAL'
+  | 'EXIT_NOW';
+
+export interface GroundingSource {
+  index: number;
+  title: string;
+  uri: string;
+  domain: string;
+}
+
+export type ParameterStatus = 'pass' | 'caution' | 'fail';
+
+export type ParameterCategory =
+  | 'Technical'
+  | 'Price Action'
+  | 'Fundamental'
+  | 'News'
+  | 'Safety';
+
+export interface ParameterCheck {
+  category: ParameterCategory;
+  name: string;
+  value: string;
+  status: ParameterStatus;
+  note: string;
+}
+
+export interface AngleScores {
+  technical: number;
+  priceAction: number;
+  fundamentals: number;
+  news?: number;
+  safety: number;
+}
+
+export interface LiveRecheckUpdate {
+  latestPrice: number;
+  prevClose: number;
+  actionSignal: LiveExitSignal;
+  suggestedTrailingSl?: number;
+  exitReason: string;
+  newsAlert: string;
+  checkedAt: string;
+}
+
+export interface TradeSetup {
+  id: string;
+  section: TradingSection;
+  universe?: UniverseMode;
+  symbol: string;
+  companyName: string;
+  exchange: string;
+  sector: string;
+  currency: '₹';
+  direction: 'Long' | 'Short';
+  currentPrice: number;
+  prevClose?: number;
+  dayChangePct?: number;
+  asOfDate?: string;
+  callDate?: string;
+  callExpiryDate?: string;
+  hdRating: number; // Out of 10
+  angleScores?: AngleScores;
+  parameters?: ParameterCheck[];
+  entryMin: number;
+  entryMax: number;
+  stopLoss: number;
+  target1: number;
+  target2: number;
+  riskReward: string;
+  holdingWindow: string;
+  expiryDays?: number;
+  slLogic?: string;
+  targetLogic?: string;
+  expiryLogic?: string;
+  setupType: string;
+  entryRule: string;
+  exitRule: string;
+  rationale: string;
+  strengths?: string[];
+  weaknesses?: string[];
+  trapWarning?: string;
+  newsSummary?: string;
+  mtfLeverage?: string;
+  status: TradeStatus;
+  liveCheck?: LiveRecheckUpdate;
+  userNotes?: string;
+  actualEntry?: string;
+  actualExit?: string;
+  actualQty?: string;
+  enteredAt?: string;
+  exitedAt?: string;
+  sources: GroundingSource[];
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface SectionPlan {
+  id: string;
+  section: TradingSection;
+  monthKey: string;
+  monthLabel: string;
+  market: SwingMarket;
+  universe?: UniverseMode;
+  language: ResearchLanguage;
+  asOfDate?: string;
+  marketNote?: string;
+  setups: TradeSetup[];
+  generatedAt: string;
+}
+
+export interface DeepAngleDetail {
+  score: number; // 0 to 10
+  summary: string;
+  highlights: string[];
+}
+
+export interface KeyIndicatorItem {
+  label: string;
+  value: string;
+}
+
+export interface MomentumMetric {
+  period: string;
+  returnPct: string;
+}
+
+export interface StockNewsItem {
+  title: string;
+  date: string;
+  summary: string;
+  importance: number; // 1 to 10
+  sentiment: 'Positive' | 'Neutral' | 'Negative';
+}
+
+export type RsiEntryStatus =
+  | 'CMP_ENTRY_ALLOWED'
+  | 'WAIT_PULLBACK_EMA20'
+  | 'WAIT_RSI_65_68'
+  | 'NO_FRESH_BUY_LOW_RSI'
+  | 'INVALID_LEVELS';
+
+export type SuitabilityTag =
+  | 'Suitable for Short-Term Only'
+  | 'Suitable for Long-Term Only'
+  | 'Suitable for Both Short-Term & Long-Term'
+  | 'Avoid Both (Weak / Risky)';
+
+export interface HorizonAnalysis {
+  horizon: 'short_term' | 'long_term';
+  label: string;
+  timeframe: string;
+  rating: number;
+  recommendation: 'BUY' | 'WAIT' | 'AVOID';
+  actionLabel: string;
+  summary: string;
+  entryMin: number;
+  entryMax: number;
+  entryMid: number;
+  stopLoss: number;
+  target1: number;
+  target2: number;
+  riskReward: string;
+  levelsValid: boolean;
+}
+
+export interface TrendBreakdown {
+  shortTermTrend: string;
+  longTermTrend: string;
+  momentumStatus: string;
+  volumeConfirmation: string;
+}
+
+export interface SectorFundamentalItem {
+  label: string;
+  value: string;
+  status: ParameterStatus;
+  note: string;
+}
+
+export interface ExchangeDataIntegrity {
+  requestedExchange: SwingMarket;
+  resolvedExchange: string;
+  yahooSymbol: string;
+  asOfDate: string;
+  isStale: boolean;
+  staleWarning?: string;
+  marketCapCrossCheckNote?: string;
+}
+
+export interface SectionRiskSnapshot {
+  entryMin: number;
+  entryMax: number;
+  entryMid?: number;
+  stopLoss: number;
+  target1: number;
+  target2: number;
+  riskReward: string;
+  holdingWindow: string;
+  expiryDays: number;
+  slLogic: string;
+  targetLogic: string;
+  expiryLogic: string;
+  actionLabel?: string;
+  rsiEntryStatus?: RsiEntryStatus;
+  buySignalAllowed?: boolean;
+  levelsValid?: boolean;
+  atrRs?: number;
+  trailedSlAfterT1?: number;
+}
+
+export interface StockDeepReport {
+  id: string;
+  query: string;
+  symbol: string;
+  companyName: string;
+  exchange: string;
+  sector: string;
+  currency: '₹';
+  currentPrice: number;
+  prevClose: number;
+  dayChangePct?: number;
+  asOfDate: string;
+  hdRating: number; // 0 to 10
+  fairValue?: number;
+  fairValueUpsidePct?: number;
+  verdict: string;
+  actionLabel?: string;
+  rsiEntryStatus?: RsiEntryStatus;
+  buySignalAllowed?: boolean;
+  levelsValid?: boolean;
+  suitabilityTag?: SuitabilityTag;
+  shortTermAnalysis?: HorizonAnalysis;
+  longTermAnalysis?: HorizonAnalysis;
+  trendBreakdown?: TrendBreakdown;
+  sectorFundamentals?: {
+    mode: 'banking' | 'non_banking';
+    items: SectorFundamentalItem[];
+  };
+  dataIntegrity?: ExchangeDataIntegrity;
+  bestFitSection: TradingSection | 'avoid';
+  mtfEligible: boolean;
+  simpleSummary: string;
+  keyIndicators?: KeyIndicatorItem[];
+  technicalSummary?: {
+    overall: string;
+    movingAverages: string;
+    indicators: string;
+  };
+  momentum?: MomentumMetric[];
+  strengths: string[];
+  weaknesses: string[];
+  bullCase?: string[];
+  bearCase?: string[];
+  swot?: {
+    strengths: string[];
+    weaknesses: string[];
+    opportunities: string[];
+    threats: string[];
+  };
+  recentNews?: StockNewsItem[];
+  trapAlert: string;
+  entryMin: number;
+  entryMax: number;
+  entryMid?: number;
+  stopLoss: number;
+  trailedSlAfterT1?: number;
+  target1: number;
+  target2: number;
+  riskReward: string;
+  holdingWindow: string;
+  expiryDays?: number;
+  slLogic?: string;
+  targetLogic?: string;
+  expiryLogic?: string;
+  mtfLeverage?: string;
+  sectionPlans?: Record<TradingSection, SectionRiskSnapshot>;
+  entryRule: string;
+  exitRule: string;
+  angles: {
+    technical: DeepAngleDetail;
+    priceAction: DeepAngleDetail;
+    fundamentals: DeepAngleDetail;
+    news?: DeepAngleDetail;
+    safety: DeepAngleDetail;
+  };
+  parameters?: ParameterCheck[];
+  sources: GroundingSource[];
+  language: ResearchLanguage;
+  market: SwingMarket;
+  createdAt: string;
+}
+
+export interface GitHubSyncStatus {
+  latestCommitSha: string;
+  latestCommitMessage: string;
+  latestCommitDate: string;
+  hasWorkflow: boolean;
+  hasCapacitorConfig: boolean;
+  hasSharedData?: boolean;
+  latestReleaseTag: string;
+  latestReleaseUrl: string;
+  releaseNotes?: string;
+  apkDownloadUrl: string;
+  apkFileName: string;
+  apkSize: number;
+  remoteReportsCount: number;
+  syncedAt: string;
+}
+
+// ============================================================================
+// LOCKED HIGH-CONVICTION SYSTEM CALLS (SWING 1W–2M & LONG TERM 1Y+)
+// ============================================================================
+export type LockedCallStatus =
+  | 'ACTIVE'
+  | 'TARGET_1_HIT'
+  | 'TARGET_2_HIT'
+  | 'T1_CLOSED_PROFIT'
+  | 'SL_HIT'
+  | 'EXPIRED';
+
+export interface LockedSystemCall {
+  id: string;
+  section: LockedCallSection;
+  market: SwingMarket;
+  symbol: string;
+  companyName: string;
+  exchange: string;
+  sector: string;
+  currency: '₹';
+  calledAt: string; // ISO date when system locked this call
+  callDateLabel: string; // e.g. "28 NOV 2026"
+  expiryAt: string; // ISO date when call window ends
+  callExpiryLabel: string; // e.g. "25 JAN 2027"
+  expiryDays: number;
+  holdingWindow: string;
+  entryPriceRef: number; // Locked midpoint entry at call issuance
+  entryMin: number;
+  entryMax: number;
+  stopLoss: number;
+  target1: number;
+  target2: number;
+  riskReward: string;
+  slLogic: string;
+  targetLogic: string;
+  expiryLogic?: string;
+  hdRating: number;
+  accuracyScore?: number;
+  rank?: number;
+  passCount: number;
+  totalChecks: number;
+  setupType: string;
+  entryRule: string;
+  exitRule: string;
+  rationale: string;
+  parameters: ParameterCheck[];
+  sources: GroundingSource[];
+  // Live tracked status (static call levels never change!)
+  status: LockedCallStatus;
+  isClosed: boolean;
+  outcome?: 'WIN' | 'LOSS' | 'NEUTRAL';
+  currentPrice: number;
+  dayChangePct: number;
+  liveReturnPct: number;
+  highestPriceSinceCall: number;
+  lowestPriceSinceCall: number;
+  t1HitAt?: string;
+  t1HitDateLabel?: string;
+  closedAt?: string;
+  closedDateLabel?: string;
+  closedPrice?: number;
+  closedReason?: string;
+  daysHeld: number;
+  lastCheckedAt: string;
+  // 90-day never-disappear retention + live parameter deterioration warning
+  retentionUntil?: string;
+  healthStatus?: CallHealthStatus;
+  parameterWarning?: string;
+  parameterWarningReasons?: string[];
+  parameterWarningAt?: string;
+  // Feature-flagged 2-day health persistence tracking (additive, backward-compatible)
+  healthWeakStreakDays?: number;
+  healthWeakLastDate?: string;
+  rawHealthStatus?: CallHealthStatus;
+}
+
+export type CallHealthStatus = 'INTACT' | 'CAUTION_WATCH' | 'DETERIORATED_WARN';
+
+export interface LockedMarketSession {
+  isOpen: boolean;
+  statusLabel: string;
+  sessionWord: 'Aaj' | 'Last session';
+  lastTradingDate: string;
+}
+
+export interface LockedDeskSummary {
+  liveCount: number;
+  closedCount: number;
+  winsCount: number;
+  lossesCount: number;
+  t2HitCount: number;
+  t1BookedCount: number;
+  slHitCount: number;
+  winRatePct: number | null;
+  avgClosedReturnPct: number | null;
+  maxLiveSlots: number;
+  cadenceLabel: string;
+  retentionDays: number;
+  deterioratedCount?: number;
+}
+
+export interface LockedDeskResponse {
+  section: LockedCallSection;
+  market: SwingMarket;
+  language: ResearchLanguage;
+  syncedAt: string;
+  lastAutoScanAt?: string;
+  nextAutoScanAt?: string;
+  autoScanIntervalMinutes?: number;
+  marketRegime: 'BULLISH' | 'NEUTRAL' | 'WEAK';
+  marketNote: string;
+  marketSession?: LockedMarketSession;
+  newCallIssuedMessage?: string;
+  summary: LockedDeskSummary;
+  liveCalls: LockedSystemCall[];
+  closedCalls: LockedSystemCall[];
+}
+
+// ============================================================================
+// PERSONAL PORTFOLIO ADVISOR (PURPOSE-BASED: SWING VS LONG TERM)
+// ============================================================================
+export type PortfolioPurpose = 'swing' | 'long_term';
+
+export type PortfolioAction =
+  | 'HOLD'
+  | 'DIP_BUY'
+  | 'TRIM_QTY'
+  | 'TRAIL_SL'
+  | 'SELL_EXIT';
+
+export interface UserAppSettings {
+  defaultMarket: SwingMarket;
+  language: ResearchLanguage;
+  compactCards: boolean;
+}
+
+export interface PortfolioHolding {
+  id: string;
+  symbol: string;
+  companyName?: string;
+  market: SwingMarket;
+  entryPrice: number;
+  quantity: number;
+  purpose: PortfolioPurpose;
+  buyDate?: string; // Optional YYYY-MM-DD for bonus/split/dividend calc
+  addedAt: string;
+  notes?: string;
+}
+
+export interface PortfolioHoldingAdvice {
+  id: string;
+  symbol: string;
+  companyName: string;
+  exchange: string;
+  sector: string;
+  market: SwingMarket;
+  currency: '₹';
+  purpose: PortfolioPurpose;
+  buyDate?: string;
+  matchedBuyDate?: string;
+  buyDateSource: 'user' | 'price_match' | 'none';
+  entryPrice: number;
+  quantity: number;
+  effectiveEntryPrice: number;
+  effectiveQuantity: number;
+  splitBonusMultiplier: number;
+  splitBonusNote?: string;
+  dividendsPerShare: number;
+  dividendsEarned: number;
+  dividendCount: number;
+  currentPrice: number;
+  dayChangePct: number;
+  asOfDate: string;
+  investedValue: number;
+  currentValue: number;
+  pnlValue: number;
+  pnlPct: number;
+  totalReturnWithDivValue: number;
+  totalReturnWithDivPct: number;
+  action: PortfolioAction;
+  actionLabel: string;
+  shortReason: string;
+  qtyAdvice: string;
+  supportSl: number;
+  targetOrFairValue: number;
+  targetLabel: string;
+  dipBuyZone?: string;
+  hdRating: number;
+  rsi14: number;
+  ema50: number;
+  ema200: number;
+  roePct: number | null;
+  peRatio: number | null;
+  fairValue: number | null;
+  fairValueUpsidePct: number | null;
+  checkedAt: string;
+}
+
+export interface PortfolioAnalyzeResponse {
+  checkedAt: string;
+  language: ResearchLanguage;
+  items: PortfolioHoldingAdvice[];
+}
+
+// ============================================================================
+// DEDICATED 1-DAY (<= 24H) BREAKING NEWS DESK
+// ============================================================================
+export type NewsImpactStatus = 'STRONG_BUY_ACTIVE' | 'NO_ENTRY_EFFECT_OVER';
+
+export type NewsCallStatus =
+  | 'ACTIVE'
+  | 'UPCOMING_OPEN'
+  | 'WAITING'
+  | 'TARGET_1_HIT'
+  | 'TARGET_2_HIT'
+  | 'T1_CLOSED_PROFIT'
+  | 'SL_HIT'
+  | 'CLOSED';
+
+export type NewsCatalystType =
+  | 'Order Win'
+  | 'Strong Results'
+  | 'Approval / Expansion'
+  | 'Breakout / Upgrade'
+  | 'Corporate Action'
+  | 'Market Catalyst';
+
+export type NewsEventType =
+  | 'RESULTS'
+  | 'ORDER_WIN'
+  | 'APPROVAL'
+  | 'CORPORATE_ACTION'
+  | 'BROKERAGE_UPGRADE'
+  | 'MGMT_CHANGE'
+  | 'BOARD_MEETING_INTIMATION'
+  | 'OTHER';
+
+export type NewsSourceTier = 'EXCHANGE_FILING' | 'TIER1_MEDIA' | 'AGGREGATOR';
+
+export type PricedInVerdict = 'FRESH' | 'PARTIAL' | 'PRICED_IN' | 'NEWS_IGNORED';
+
+export type EntryConfirmationStatus =
+  | 'WAITING'
+  | 'CONFIRMED'
+  | 'SKIPPED'
+  | 'DATA_NOT_AVAILABLE'
+  | 'DISABLED';
+
+export type NewsCallHorizonType = 'INTRADAY' | 'BTST' | 'SHORT_TERM_2_5D' | 'SWING';
+
+export type NewsBatchType = 'MORNING_BATCH' | 'LIVE_MARKET';
+
+export type LiveEntryAvailability =
+  | 'ENTRY_OPEN'
+  | 'PULLBACK_ONLY'
+  | 'ENTRY_MISSED_MOVE_DONE'
+  | 'WAITING_OPEN'
+  | 'CLOSED';
+
+export interface MarketFilterSnapshot {
+  enabled: boolean;
+  statusLabel: string;
+  niftyGapPct: number | null;
+  indiaVix: number | null;
+  blocked: boolean;
+  blockReason?: string;
+  checkedAt: string;
+}
+
+export interface NewsCatalystSetup {
+  id: string;
+  symbol: string;
+  companyName: string;
+  exchange: string;
+  sector: string;
+  currency: '₹';
+  currentPrice: number;
+  prevClose: number;
+  dayChangePct: number;
+  asOfDate: string;
+  hdRating: number;
+  accuracyScore?: number;
+  checksLabel?: string; // Honest "Checks 6/8" instead of fake "% Acc"
+  rank?: number;
+  passCount: number;
+  totalChecks: number;
+  impactStatus: NewsImpactStatus;
+  noEntryReason: string;
+  newsHeadline: string;
+  newsSource: string;
+  newsSourceTier?: NewsSourceTier;
+  newsUrl: string;
+  newsPublishedAt: string; // Earliest publish timestamp across sources
+  newsAgeHours: number;
+  catalystType: NewsCatalystType;
+  eventType?: NewsEventType;
+  yoyPatGrowthPct?: number | null;
+  qoqPatGrowthPct?: number | null;
+  yoyRevenueGrowthPct?: number | null;
+  // Separate Morning Batch (frozen 09:00) vs Live Market News (09:15–15:30)
+  batchType?: NewsBatchType;
+  lockedAt?: string; // Exact timestamp when Entry/SL/T1/T2 were locked
+  atr14Ref?: number; // Locked ATR14 at qualification time for deterministic move checks
+  // Live Move-Remaining vs Entry-Missed Guard (e.g. 10 AM news viewed at 12 PM)
+  entryAvailability?: LiveEntryAvailability;
+  entryAvailabilityReason?: string;
+  t1ProgressPct?: number | null; // % of (Entry_Mid -> T1) already consumed by live CMP
+  // Change 2: Priced-In Guard v2 fields
+  priceAtNewsP0?: number | null;
+  moveSinceNewsPct?: number | null;
+  gapPct?: number | null;
+  pricedInVerdict?: PricedInVerdict;
+  pullbackEntryOnly?: boolean;
+  // Change 3: Real Pre-Open Guard v2 & 15-min VWAP confirmation
+  preOpenPrice?: number | null;
+  preOpenStatus?: 'LIVE_PRE_OPEN' | 'DATA_NOT_AVAILABLE' | 'NOT_PRE_OPEN_WINDOW';
+  entryConfirmationStatus?: EntryConfirmationStatus;
+  first15mClose?: number | null;
+  first15mVwap?: number | null;
+  confirmEntryNote?: string;
+  // Change 4 + BTST / Short Swing Classification
+  callHorizonType?: NewsCallHorizonType;
+  retaggedFromIntraday?: boolean;
+  intradayGateNote?: string;
+  horizonReason?: string;
+  btstOvernightNote?: string;
+  // Change 6: Market & Safety Filter
+  marketFilterStatusLabel?: string;
+  asmGsmStatus?: 'CLEAR' | 'RESTRICTED' | 'DATA NOT AVAILABLE';
+  dailyTurnoverCr?: number;
+  // Nightly closer audit
+  closeResolutionSource?: '1M_OHLC' | 'DAILY_OHLC' | 'LIVE_POLL';
+  impactWindowLabel: string;
+  tradingSessionDate?: string;
+  entryWindowLabel?: string;
+  entryWindowStartAt?: string;
+  entryWindowEndAt?: string;
+  autoCloseAt?: string;
+  marketSessionStatus?: 'LIVE_MARKET_ENTRY' | 'NEXT_MARKET_OPEN' | 'SESSION_CLOSED';
+  calledAt?: string;
+  callDateLabel?: string;
+  entryPriceRef?: number;
+  callStatus?: NewsCallStatus;
+  isClosed?: boolean;
+  outcome?: 'WIN' | 'LOSS' | 'NEUTRAL';
+  liveReturnPct?: number;
+  highestPriceSinceCall?: number;
+  lowestPriceSinceCall?: number;
+  t1HitAt?: string;
+  t1HitDateLabel?: string;
+  closedAt?: string;
+  closedDateLabel?: string;
+  closedPrice?: number;
+  closedReason?: string;
+  entryMin: number;
+  entryMax: number;
+  stopLoss: number;
+  trailedSl?: number;
+  target1: number;
+  target2: number;
+  riskReward: string;
+  holdingWindow: string;
+  expiryDays: number;
+  slLogic: string;
+  targetLogic: string;
+  entryRule: string;
+  exitRule: string;
+  actionLabel?: string;
+  levelsValid?: boolean;
+  rationale: string;
+  parameters: ParameterCheck[];
+  angleScores: AngleScores;
+  mtfLeverage?: string;
+  sources: GroundingSource[];
+  liveCheckedAt?: string;
+  // 90-day never-disappear retention + live parameter deterioration warning
+  retentionUntil?: string;
+  healthStatus?: CallHealthStatus;
+  parameterWarning?: string;
+  parameterWarningReasons?: string[];
+  parameterWarningAt?: string;
+}
+
+export interface NewsCallsRecordSummary {
+  liveCount: number;
+  morningBatchCount?: number;
+  liveMarketCount?: number;
+  newsSwingCount?: number;
+  deterioratedCount?: number;
+  closedCount: number;
+  winsCount: number;
+  lossesCount: number;
+  decidedCount?: number;
+  t2HitCount: number;
+  t1BookedCount: number;
+  slHitCount: number;
+  winRatePct: number | null;
+  winRateLabel?: string; // "Win-rate 62% (n=34)" or "Insufficient data" when n < 20
+  hasSufficientWinRateData?: boolean;
+  avgClosedReturnPct: number | null;
+  retentionDays: number;
+}
+
+export interface NewsDeskScanResponse {
+  scannedAt: string;
+  lastAutoScanAt?: string;
+  nextAutoScanAt?: string;
+  autoScanIntervalMinutes?: number;
+  market: SwingMarket;
+  language: ResearchLanguage;
+  totalHeadlinesScanned: number;
+  matchedStocksEvaluated: number;
+  activeStrongBuyCount: number;
+  expiredNoEntryCount: number;
+  marketNote: string;
+  marketFilter?: MarketFilterSnapshot;
+  confirmEntryEnabled?: boolean;
+  isMarketOpenNow?: boolean;
+  isMorningBatchFrozen?: boolean;
+  setups: NewsCatalystSetup[];
+  liveCalls?: NewsCatalystSetup[];
+  morningBatchCalls?: NewsCatalystSetup[];
+  liveMarketCalls?: NewsCatalystSetup[];
+  newsSwingCalls?: NewsCatalystSetup[];
+  closedCalls?: NewsCatalystSetup[];
+  recordSummary?: NewsCallsRecordSummary;
+}
+
+export interface NewsRecheckUpdate {
+  id: string;
+  latestPrice: number;
+  prevClose: number;
+  dayChangePct: number;
+  newsAgeHours: number;
+  impactStatus: NewsImpactStatus;
+  noEntryReason: string;
+  impactWindowLabel: string;
+  entryWindowLabel?: string;
+  callStatus?: NewsCallStatus;
+  isClosed?: boolean;
+  closedReason?: string;
+  liveReturnPct?: number;
+  preOpenPrice?: number | null;
+  pricedInVerdict?: PricedInVerdict;
+  entryConfirmationStatus?: EntryConfirmationStatus;
+  entryAvailability?: LiveEntryAvailability;
+  entryAvailabilityReason?: string;
+  t1ProgressPct?: number | null;
+  checkedAt: string;
+}
+
+// ============================================================================
+// MASTER SPEC v3.1.1 — STRICT 1-SESSION INTRADAY NEWS DESK TYPES
+// ============================================================================
+export type NewsIntradayStatus =
+  | 'WATCHLIST'
+  | 'DRAFT'
+  | 'PENDING'
+  | 'TRIGGERED'
+  | 'TARGET_HIT'
+  | 'SL_HIT'
+  | 'NOT_TRIGGERED'
+  | 'MISSED_MOVE'
+  | 'CLOSED_1515';
+
+export type NewsIntradaySide = 'BUY' | 'SELL';
+
+export type NewsIntradaySource = 'MORNING' | 'LIVE';
+
+export type NewsVerifiedCategory =
+  | 'RESULTS'
+  | 'ORDER_WIN'
+  | 'MA_DEMERGER'
+  | 'BULK_BLOCK_DEAL'
+  | 'REGULATORY'
+  | 'BROKERAGE_GUIDANCE'
+  | 'CORPORATE_ACTION';
+
+export type NewsImpactTag = 'IMPACT_LEFT' | 'PARTLY_PRICED' | 'PENDING_CHECK';
+
+export type NewsLiquidityTag = 'LIQUID' | 'LOW LIQUIDITY';
+
+export interface NewsScoreBreakdown {
+  freshness: number; // 0 - 2.5
+  surprise: number; // 0 - 2.5
+  earningsImpact: number; // 0 - 3.0
+  sectorTailwind: number; // 0 - 2.0
+  total: number; // 0 - 10.0
+}
+
+export interface NewsIntradayCall {
+  id: string; // {tradeDate}_{SYMBOL} or {tradeDate}_{SYMBOL}_LIVE
+  tradeDate: string; // YYYY-MM-DD (IST next trading day)
+  symbol: string;
+  companyName: string;
+  exchange: 'NSE' | 'BSE';
+  side: NewsIntradaySide;
+  category: NewsVerifiedCategory;
+  newsTitle: string;
+  newsSource: string;
+  newsUrl?: string;
+  newsTime: string; // ISO timestamp when source published news
+  filterTime: string; // ISO timestamp when app processed news
+  score: number; // 0-10
+  scoreBreakdown: NewsScoreBreakdown;
+  impactTag: NewsImpactTag;
+  // Levels: null while WATCHLIST/DRAFT ("Pending 09:12"), locked numbers once PENDING+
+  entry: number | null;
+  sl: number | null;
+  target: number | null;
+  risk: number | null;
+  rr: number | null; // Real R:R after prev-day High/Low path-clear check
+  tag: NewsLiquidityTag;
+  qtyMultiplier: number; // 1.0 normal, 0.5 for PARTLY_PRICED or SELL on Nifty gap > +0.8%, 0.25 if both
+  status: NewsIntradayStatus;
+  statusReason?: string;
+  rank: number; // 999 for WATCHLIST/DRAFT, overwritten to 1..10 at Stage 2 lock
+  rankScore: number;
+  source: NewsIntradaySource; // MORNING | LIVE
+  storyHash?: string;
+  // Quantitative audit snapshots (never fake/default)
+  atr14?: number | null;
+  prevClose?: number | null;
+  preOpenPrice?: number | null;
+  prevDayHigh?: number | null;
+  prevDayLow?: number | null;
+  volumeSurgeRatio?: number | null;
+  gapPct?: number | null;
+  tenDayMoveAtr?: number | null;
+  dailyTurnoverCr?: number | null;
+  // Execution & exit fields
+  triggeredAt?: string | null;
+  triggerPrice?: number | null;
+  liveLtp?: number | null;
+  exitTime?: string | null;
+  exitPrice?: number | null;
+  grossR?: number | null;
+  netR?: number | null;
+  outcome?: 'WIN' | 'LOSS' | 'NEUTRAL' | null;
+  createdAt: string; // ISO timestamp
+  expiresAt: string; // createdAt + 90 days (Firestore TTL field)
+  updatedAt: string;
+}
+
+export interface NewsRejectRecord {
+  id: string;
+  tradeDate: string;
+  symbol: string;
+  source: NewsIntradaySource;
+  stage: 'NIGHT' | 'STAGE1' | 'STAGE2' | 'FALLBACK_0916' | 'LIVE';
+  newsTitle: string;
+  newsSource: string;
+  newsTime: string;
+  filterTime: string;
+  reason: string;
+  createdAt: string;
+  expiresAt: string; // createdAt + 90 days (Firestore TTL)
+}
+
+export interface NewsLedgerMetrics {
+  decidedCount: number; // TARGET_HIT + SL_HIT + CLOSED_1515
+  winsCount: number;
+  lossesCount: number;
+  targetHitCount: number;
+  slHitCount: number;
+  closed1515Count: number;
+  accuracyLabel: string; // "Insufficient data" when decidedCount < 20
+  winRate: number | null; // 0..100 when decidedCount >= 20, else null
+  avgRR: number | null; // Average locked R:R across decided calls
+  avgR: number | null; // Average net R across decided calls
+  netR: number; // Sum of net R across decided calls
+  breakEvenWinRate: number | null; // (1 + COST_R) / (1 + avgRR) * 100
+  costR: number;
+}
+
+export interface NewsDayRiskState {
+  todayDecidedCount?: number;
+  todaySlHits: number;
+  todayNetR: number;
+  todayNetPnlInr?: number;
+  todayNetCapitalPct?: number;
+  stopForToday: boolean;
+  stopReason?: string;
+  triggeredConditions?: Array<'SL_LIMIT' | 'NET_R_LIMIT' | 'CAPITAL_PCT_LIMIT'>;
+}
+
+export interface NewsMarketRegimeSnapshot {
+  niftyGapPct: number | null;
+  indiaVix: number | null;
+  buyBlocked: boolean;
+  sellHalfQty: boolean;
+  note: string;
+  checkedAt: string;
+}
+
+export interface NewsIntradayDeskResponse {
+  tradeDate: string;
+  serverTimeIst: string;
+  isTradingDay: boolean;
+  stage: 'NIGHT' | 'STAGE1_DRAFT' | 'STAGE2_LOCK' | 'FALLBACK_0916' | 'MARKET_LIVE' | 'POST_CLOSE';
+  today: NewsIntradayCall[]; // Morning WATCHLIST + PENDING+ (DRAFT hidden), rank ASC, score DESC
+  live: NewsIntradayCall[]; // Live News (09:30-14:30), max 2/day
+  closed: NewsIntradayCall[]; // 90-day closed ledger, tradeDate DESC
+  accuracyLabel: string;
+  winRate: number | null;
+  avgR: number | null;
+  netR: number;
+  breakEvenWinRate: number | null;
+  metrics: NewsLedgerMetrics;
+  dayRisk: NewsDayRiskState;
+  marketRegime: NewsMarketRegimeSnapshot;
+}
+

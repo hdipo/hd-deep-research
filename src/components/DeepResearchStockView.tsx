@@ -33,6 +33,7 @@ import { RemoteAppConfig } from '../config/appConfig';
 import { resolveBackendApiBase } from '../utils/runtimeApi';
 import { authFetch } from '../utils/authSession';
 import { downloadDeepReportPdf } from '../utils/pdfExport';
+import { getIstDateIso, toSafeHttpUrl } from '../utils/safeHelpers';
 import { ParameterAuditList, SectionRulesModal } from './ParameterChecklist';
 
 interface DeepResearchStockViewProps {
@@ -63,19 +64,17 @@ const SECTION_LABELS: Record<TradingSection | 'avoid', string> = {
 
 const QUICK_SYMBOLS = ['TATASTEEL', 'TRENT', 'BEL', 'HAL', 'HDFCBANK'];
 
-function formatPrice(val: number, currency: '₹' | '$'): string {
+function formatPrice(val: number, _currency: '₹' = '₹'): string {
   if (!Number.isFinite(val) || val <= 0) return '—';
-  const locale = currency === '₹' ? 'en-IN' : 'en-US';
-  return `${currency}${val.toLocaleString(locale, {
+  return `₹${val.toLocaleString('en-IN', {
     minimumFractionDigits: val < 100 ? 2 : 0,
     maximumFractionDigits: 2,
   })}`;
 }
 
-function fmtCompactPrice(val: number, currency: '₹' | '$'): string {
+function fmtCompactPrice(val: number, _currency: '₹' = '₹'): string {
   if (!Number.isFinite(val) || val <= 0) return '—';
-  const locale = currency === '₹' ? 'en-IN' : 'en-US';
-  return `${currency}${val.toLocaleString(locale, {
+  return `₹${val.toLocaleString('en-IN', {
     minimumFractionDigits: 0,
     maximumFractionDigits: val >= 500 ? 0 : 1,
   })}`;
@@ -296,10 +295,11 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
     onConsumePendingSymbol();
     if (sym) {
       setQuery(sym);
+      const todayIst = getIstDateIso();
       const existingToday = reports.find(
         (r) =>
           r.symbol.toUpperCase() === sym.toUpperCase() &&
-          r.createdAt.slice(0, 10) === new Date().toISOString().slice(0, 10)
+          getIstDateIso(new Date(r.createdAt)) === todayIst
       );
       if (existingToday) {
         setActiveReportId(existingToday.id);
@@ -316,7 +316,7 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
   };
 
   const handleAddPortfolioClick = (report: StockDeepReport, purpose: PortfolioPurpose) => {
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getIstDateIso();
     onAddToPortfolio({
       symbol: report.symbol,
       companyName: report.companyName,
@@ -1282,18 +1282,22 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
               {activeReport.sources && activeReport.sources.length > 0 && (
                 <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                   <span>Sources:</span>
-                  {activeReport.sources.slice(0, 6).map((src) => (
-                    <a
-                      key={`${activeReport.id}-${src.index}`}
-                      href={src.uri}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 hover:underline"
-                    >
-                      <span className="truncate max-w-[160px]">{src.domain}</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </a>
-                  ))}
+                  {activeReport.sources.slice(0, 6).map((src) => {
+                    const safeHref = toSafeHttpUrl(src.uri);
+                    if (!safeHref) return null;
+                    return (
+                      <a
+                        key={`${activeReport.id}-${src.index}`}
+                        href={safeHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 hover:underline"
+                      >
+                        <span className="truncate max-w-[160px]">{src.domain}</span>
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                      </a>
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -1,0 +1,51 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "news_intraday_calls",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "tradeDate", "order": "ASCENDING" },
+        { "fieldPath": "rank", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "news_intraday_calls",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "tradeDate", "order": "ASCENDING" },
+        { "fieldPath": "rank", "order": "ASCENDING" },
+        { "fieldPath": "score", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "news_intraday_calls",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "tradeDate", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "news_intraday_calls",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerUid", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "news_intraday_calls",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "news_rejects",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    }
+  ]
+}

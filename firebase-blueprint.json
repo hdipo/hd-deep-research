@@ -1,0 +1,249 @@
+{
+  "entities": {
+    "NewsIntradayCall": {
+      "title": "NewsIntradayCall",
+      "description": "Strict 1-session Intraday News Desk call document with 90-day TTL (expiresAt).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 5, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tradeDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 30, "pattern": "^[A-Z0-9&\\-]+$" },
+        "companyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "exchange": { "type": "string", "enum": ["NSE", "BSE"] },
+        "side": { "type": "string", "enum": ["BUY", "SELL"] },
+        "category": {
+          "type": "string",
+          "enum": [
+            "RESULTS",
+            "ORDER_WIN",
+            "MA_DEMERGER",
+            "BULK_BLOCK_DEAL",
+            "REGULATORY",
+            "BROKERAGE_GUIDANCE",
+            "CORPORATE_ACTION"
+          ]
+        },
+        "newsTitle": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "newsSource": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "newsTime": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "filterTime": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "score": { "type": "number" },
+        "impactTag": { "type": "string", "enum": ["IMPACT_LEFT", "PARTLY_PRICED", "PENDING_CHECK"] },
+        "entry": { "type": "number" },
+        "sl": { "type": "number" },
+        "target": { "type": "number" },
+        "risk": { "type": "number" },
+        "rr": { "type": "number" },
+        "tag": { "type": "string", "enum": ["LIQUID", "LOW LIQUIDITY"] },
+        "qtyMultiplier": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": [
+            "WATCHLIST",
+            "DRAFT",
+            "PENDING",
+            "TRIGGERED",
+            "TARGET_HIT",
+            "SL_HIT",
+            "NOT_TRIGGERED",
+            "MISSED_MOVE",
+            "CLOSED_1515"
+          ]
+        },
+        "statusReason": { "type": "string", "maxLength": 280 },
+        "rank": { "type": "number" },
+        "rankScore": { "type": "number" },
+        "source": { "type": "string", "enum": ["MORNING", "LIVE"] },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "exitPrice": { "type": "number" },
+        "grossR": { "type": "number" },
+        "netR": { "type": "number" },
+        "outcome": { "type": "string", "enum": ["WIN", "LOSS", "NEUTRAL"] },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Firestore Timestamp (or legacy ISO-8601 string) for native 90-day TTL" },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": [
+        "id",
+        "tradeDate",
+        "symbol",
+        "side",
+        "newsTitle",
+        "newsSource",
+        "newsTime",
+        "filterTime",
+        "score",
+        "impactTag",
+        "tag",
+        "status",
+        "rank",
+        "source",
+        "ownerUid",
+        "createdAt",
+        "expiresAt",
+        "updatedAt"
+      ]
+    },
+    "NewsRejectRecord": {
+      "title": "NewsRejectRecord",
+      "description": "Audit log of skipped or rejected intraday news items with 90-day TTL.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 5, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tradeDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "source": { "type": "string", "enum": ["MORNING", "LIVE"] },
+        "stage": { "type": "string", "enum": ["NIGHT", "STAGE1", "STAGE2", "FALLBACK_0916", "LIVE"] },
+        "newsTitle": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "newsSource": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "newsTime": { "type": "string", "maxLength": 40 },
+        "filterTime": { "type": "string", "maxLength": 40 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Firestore Timestamp (or legacy ISO-8601 string) for native 90-day TTL" }
+      },
+      "required": [
+        "id",
+        "tradeDate",
+        "symbol",
+        "source",
+        "stage",
+        "newsTitle",
+        "newsSource",
+        "reason",
+        "ownerUid",
+        "createdAt",
+        "expiresAt"
+      ]
+    },
+    "LockedSystemCall": {
+      "title": "LockedSystemCall",
+      "description": "Persistent locked Swing (1W-2M) or Long Term (1Y+) system call with immutable entry, stop-loss, and targets.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 5, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "section": { "type": "string", "enum": ["swing", "long_term"] },
+        "market": { "type": "string", "enum": ["NSE", "BSE"] },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 30, "pattern": "^[A-Z0-9&\\-]+$" },
+        "companyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "exchange": { "type": "string", "maxLength": 10 },
+        "sector": { "type": "string", "maxLength": 60 },
+        "currency": { "type": "string", "minLength": 1, "maxLength": 6 },
+        "calledAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "callDateLabel": { "type": "string", "maxLength": 24 },
+        "expiryAt": { "type": "string", "maxLength": 40 },
+        "callExpiryLabel": { "type": "string", "maxLength": 24 },
+        "expiryDays": { "type": "number" },
+        "holdingWindow": { "type": "string", "maxLength": 60 },
+        "entryPriceRef": { "type": "number" },
+        "entryMin": { "type": "number" },
+        "entryMax": { "type": "number" },
+        "stopLoss": { "type": "number" },
+        "target1": { "type": "number" },
+        "target2": { "type": "number" },
+        "riskReward": { "type": "string", "maxLength": 24 },
+        "slLogic": { "type": "string", "maxLength": 160 },
+        "targetLogic": { "type": "string", "maxLength": 160 },
+        "expiryLogic": { "type": "string", "maxLength": 160 },
+        "hdRating": { "type": "number" },
+        "accuracyScore": { "type": "number" },
+        "passCount": { "type": "number" },
+        "totalChecks": { "type": "number" },
+        "setupType": { "type": "string", "maxLength": 80 },
+        "entryRule": { "type": "string", "maxLength": 280 },
+        "exitRule": { "type": "string", "maxLength": 280 },
+        "rationale": { "type": "string", "maxLength": 400 },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "TARGET_1_HIT", "TARGET_2_HIT", "T1_CLOSED_PROFIT", "SL_HIT", "EXPIRED"]
+        },
+        "isClosed": { "type": "boolean" },
+        "outcome": { "type": "string", "enum": ["WIN", "LOSS", "NEUTRAL"] },
+        "t1HitAt": { "type": "string", "maxLength": 40 },
+        "t1HitDateLabel": { "type": "string", "maxLength": 24 },
+        "closedAt": { "type": "string", "maxLength": 40 },
+        "closedDateLabel": { "type": "string", "maxLength": 24 },
+        "closedPrice": { "type": "number" },
+        "closedReason": { "type": "string", "maxLength": 280 },
+        "currentPrice": { "type": "number" },
+        "dayChangePct": { "type": "number" },
+        "liveReturnPct": { "type": "number" },
+        "highestPriceSinceCall": { "type": "number" },
+        "lowestPriceSinceCall": { "type": "number" },
+        "daysHeld": { "type": "number" },
+        "lastCheckedAt": { "type": "string", "maxLength": 40 },
+        "retentionUntil": { "type": "string", "maxLength": 40 },
+        "healthStatus": { "type": "string", "enum": ["INTACT", "CAUTION_WATCH", "DETERIORATED_WARN"] },
+        "healthWeakStreakDays": { "type": "number" },
+        "healthWeakLastDate": { "type": "string", "maxLength": 10 },
+        "rawHealthStatus": { "type": "string", "enum": ["INTACT", "CAUTION_WATCH", "DETERIORATED_WARN"] },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": [
+        "id",
+        "section",
+        "market",
+        "symbol",
+        "companyName",
+        "currency",
+        "calledAt",
+        "entryPriceRef",
+        "entryMin",
+        "entryMax",
+        "stopLoss",
+        "target1",
+        "target2",
+        "hdRating",
+        "status",
+        "isClosed",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted admin allowlist document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": ["role", "createdAt"]
+    },
+    "TestConnection": {
+      "title": "TestConnection",
+      "description": "Startup Firestore connectivity probe document.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "maxLength": 20 }
+      },
+      "required": ["status"]
+    }
+  },
+  "firestore": {
+    "/news_intraday_calls/{callId}": {
+      "schema": { "$ref": "#/entities/NewsIntradayCall" },
+      "description": "Locked and watchlist intraday news calls (Doc ID: {tradeDate}_{SYMBOL} or {tradeDate}_{SYMBOL}_LIVE), TTL on expiresAt."
+    },
+    "/news_rejects/{rejectId}": {
+      "schema": { "$ref": "#/entities/NewsRejectRecord" },
+      "description": "Skipped/rejected news audit trail with 90-day TTL on expiresAt."
+    },
+    "/locked_system_calls/{callId}": {
+      "schema": { "$ref": "#/entities/LockedSystemCall" },
+      "description": "Persistent Swing (1W-2M) & Long Term (1Y+) locked calls with immutable levels so calls never vanish across restarts."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin role allowlist documents."
+    },
+    "/test/{docId}": {
+      "schema": { "$ref": "#/entities/TestConnection" },
+      "description": "Read-only connectivity probe path."
+    }
+  }
+}

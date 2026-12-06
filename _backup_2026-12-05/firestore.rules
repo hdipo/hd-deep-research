@@ -1,0 +1,357 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened global primitives
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'prajapatih000@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isTerminalStatus(status) {
+      return status in ['TARGET_HIT', 'SL_HIT', 'NOT_TRIGGERED', 'MISSED_MOVE', 'CLOSED_1515'];
+    }
+
+    function isValidOptionalNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidExpiresAt(val) {
+      return val is timestamp || (val is string && val.size() >= 10 && val.size() <= 40);
+    }
+
+    function isValidNewsIntradayCall(data) {
+      return data.keys().hasAll([
+          'id', 'tradeDate', 'symbol', 'side', 'newsTitle', 'newsSource',
+          'newsTime', 'filterTime', 'score', 'impactTag', 'tag', 'status',
+          'rank', 'source', 'ownerUid', 'createdAt', 'expiresAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tradeDate', 'symbol', 'companyName', 'exchange', 'side', 'category',
+          'newsTitle', 'newsSource', 'newsUrl', 'newsTime', 'filterTime', 'score',
+          'impactTag', 'entry', 'sl', 'target', 'risk', 'rr', 'tag', 'qtyMultiplier',
+          'status', 'statusReason', 'rank', 'rankScore', 'source', 'ownerUid',
+          'atr14', 'prevClose', 'preOpenPrice', 'volumeSurgeRatio', 'gapPct',
+          'tenDayMoveAtr', 'dailyTurnoverCr', 'triggeredAt', 'triggerPrice',
+          'exitTime', 'exitPrice', 'grossR', 'netR', 'outcome',
+          'createdAt', 'expiresAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() >= 5 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.tradeDate is string && data.tradeDate.size() == 10 && data.tradeDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 30 && data.symbol.matches('^[A-Z0-9&\\-]+$') &&
+        data.side in ['BUY', 'SELL'] &&
+        data.newsTitle is string && data.newsTitle.size() >= 3 && data.newsTitle.size() <= 300 &&
+        data.newsSource is string && data.newsSource.size() >= 2 && data.newsSource.size() <= 100 &&
+        data.newsTime is string && data.newsTime.size() >= 10 && data.newsTime.size() <= 40 &&
+        data.filterTime is string && data.filterTime.size() >= 10 && data.filterTime.size() <= 40 &&
+        data.score is number && data.score >= 0 && data.score <= 10 &&
+        data.impactTag in ['IMPACT_LEFT', 'PARTLY_PRICED', 'PENDING_CHECK'] &&
+        data.tag in ['LIQUID', 'LOW LIQUIDITY'] &&
+        data.status in ['WATCHLIST', 'DRAFT', 'PENDING', 'TRIGGERED', 'TARGET_HIT', 'SL_HIT', 'NOT_TRIGGERED', 'MISSED_MOVE', 'CLOSED_1515'] &&
+        data.rank is number && data.rank >= 1 && data.rank <= 999 &&
+        data.source in ['MORNING', 'LIVE'] &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 && data.ownerUid == request.auth.uid &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
+        isValidExpiresAt(data.expiresAt) &&
+        data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40 &&
+        isValidOptionalString(data, 'companyName', 120) &&
+        isValidOptionalString(data, 'exchange', 10) &&
+        isValidOptionalString(data, 'category', 40) &&
+        isValidOptionalString(data, 'newsUrl', 500) &&
+        isValidOptionalString(data, 'statusReason', 280) &&
+        isValidOptionalString(data, 'triggeredAt', 40) &&
+        isValidOptionalString(data, 'exitTime', 40) &&
+        isValidOptionalString(data, 'outcome', 16) &&
+        isValidOptionalNumber(data, 'entry') &&
+        isValidOptionalNumber(data, 'sl') &&
+        isValidOptionalNumber(data, 'target') &&
+        isValidOptionalNumber(data, 'risk') &&
+        isValidOptionalNumber(data, 'rr') &&
+        isValidOptionalNumber(data, 'qtyMultiplier') &&
+        isValidOptionalNumber(data, 'rankScore') &&
+        isValidOptionalNumber(data, 'atr14') &&
+        isValidOptionalNumber(data, 'prevClose') &&
+        isValidOptionalNumber(data, 'preOpenPrice') &&
+        isValidOptionalNumber(data, 'volumeSurgeRatio') &&
+        isValidOptionalNumber(data, 'gapPct') &&
+        isValidOptionalNumber(data, 'tenDayMoveAtr') &&
+        isValidOptionalNumber(data, 'dailyTurnoverCr') &&
+        isValidOptionalNumber(data, 'triggerPrice') &&
+        isValidOptionalNumber(data, 'exitPrice') &&
+        isValidOptionalNumber(data, 'grossR') &&
+        isValidOptionalNumber(data, 'netR');
+    }
+
+    function isValidNewsRejectRecord(data) {
+      return data.keys().hasAll([
+          'id', 'tradeDate', 'symbol', 'source', 'stage', 'newsTitle',
+          'newsSource', 'reason', 'ownerUid', 'createdAt', 'expiresAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tradeDate', 'symbol', 'source', 'stage', 'newsTitle',
+          'newsSource', 'newsTime', 'filterTime', 'reason', 'ownerUid',
+          'createdAt', 'expiresAt'
+        ]) &&
+        data.id is string && data.id.size() >= 5 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.tradeDate is string && data.tradeDate.size() == 10 && data.tradeDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 30 &&
+        data.source in ['MORNING', 'LIVE'] &&
+        data.stage in ['NIGHT', 'STAGE1', 'STAGE2', 'FALLBACK_0916', 'LIVE'] &&
+        data.newsTitle is string && data.newsTitle.size() >= 1 && data.newsTitle.size() <= 300 &&
+        data.newsSource is string && data.newsSource.size() >= 1 && data.newsSource.size() <= 100 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 300 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 && data.ownerUid == request.auth.uid &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
+        isValidExpiresAt(data.expiresAt) &&
+        isValidOptionalString(data, 'newsTime', 40) &&
+        isValidOptionalString(data, 'filterTime', 40);
+    }
+
+    function isValidLockedSystemCall(data) {
+      return data.keys().hasAll([
+          'id', 'section', 'market', 'symbol', 'companyName', 'currency',
+          'calledAt', 'entryPriceRef', 'entryMin', 'entryMax', 'stopLoss',
+          'target1', 'target2', 'hdRating', 'status', 'isClosed',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'section', 'market', 'symbol', 'companyName', 'exchange', 'sector', 'currency',
+          'calledAt', 'callDateLabel', 'expiryAt', 'callExpiryLabel', 'expiryDays', 'holdingWindow',
+          'entryPriceRef', 'entryMin', 'entryMax', 'stopLoss', 'target1', 'target2',
+          'riskReward', 'slLogic', 'targetLogic', 'expiryLogic',
+          'hdRating', 'accuracyScore', 'passCount', 'totalChecks', 'setupType',
+          'entryRule', 'exitRule', 'rationale', 'status', 'isClosed', 'outcome',
+          't1HitAt', 't1HitDateLabel', 'closedAt', 'closedDateLabel', 'closedPrice', 'closedReason',
+          'currentPrice', 'dayChangePct', 'liveReturnPct', 'highestPriceSinceCall', 'lowestPriceSinceCall',
+          'daysHeld', 'lastCheckedAt', 'retentionUntil',
+          'healthStatus', 'healthWeakStreakDays', 'healthWeakLastDate', 'rawHealthStatus',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() >= 5 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.section in ['swing', 'long_term'] &&
+        data.market in ['NSE', 'BSE'] &&
+        data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 30 && data.symbol.matches('^[A-Z0-9&\\-]+$') &&
+        data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
+        data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 6 &&
+        data.calledAt is string && data.calledAt.size() >= 10 && data.calledAt.size() <= 40 &&
+        data.entryPriceRef is number && data.entryPriceRef > 0 &&
+        data.entryMin is number && data.entryMin > 0 &&
+        data.entryMax is number && data.entryMax >= data.entryMin &&
+        data.stopLoss is number && data.stopLoss > 0 && data.stopLoss < data.entryPriceRef &&
+        data.target1 is number && data.target1 > data.entryPriceRef &&
+        data.target2 is number && data.target2 >= data.target1 &&
+        data.hdRating is number && data.hdRating >= 1 && data.hdRating <= 10 &&
+        data.status in ['ACTIVE', 'TARGET_1_HIT', 'TARGET_2_HIT', 'T1_CLOSED_PROFIT', 'SL_HIT', 'EXPIRED'] &&
+        data.isClosed is bool &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 && data.ownerUid == request.auth.uid &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40 &&
+        isValidOptionalString(data, 'exchange', 10) &&
+        isValidOptionalString(data, 'sector', 60) &&
+        isValidOptionalString(data, 'callDateLabel', 24) &&
+        isValidOptionalString(data, 'expiryAt', 40) &&
+        isValidOptionalString(data, 'callExpiryLabel', 24) &&
+        isValidOptionalString(data, 'holdingWindow', 60) &&
+        isValidOptionalString(data, 'riskReward', 24) &&
+        isValidOptionalString(data, 'slLogic', 160) &&
+        isValidOptionalString(data, 'targetLogic', 160) &&
+        isValidOptionalString(data, 'expiryLogic', 160) &&
+        isValidOptionalString(data, 'setupType', 80) &&
+        isValidOptionalString(data, 'entryRule', 280) &&
+        isValidOptionalString(data, 'exitRule', 280) &&
+        isValidOptionalString(data, 'rationale', 400) &&
+        isValidOptionalString(data, 'outcome', 16) &&
+        isValidOptionalString(data, 't1HitAt', 40) &&
+        isValidOptionalString(data, 't1HitDateLabel', 24) &&
+        isValidOptionalString(data, 'closedAt', 40) &&
+        isValidOptionalString(data, 'closedDateLabel', 24) &&
+        isValidOptionalString(data, 'closedReason', 280) &&
+        isValidOptionalString(data, 'lastCheckedAt', 40) &&
+        isValidOptionalString(data, 'retentionUntil', 40) &&
+        isValidOptionalString(data, 'healthStatus', 24) &&
+        isValidOptionalString(data, 'healthWeakLastDate', 10) &&
+        isValidOptionalString(data, 'rawHealthStatus', 24) &&
+        isValidOptionalNumber(data, 'expiryDays') &&
+        isValidOptionalNumber(data, 'accuracyScore') &&
+        isValidOptionalNumber(data, 'passCount') &&
+        isValidOptionalNumber(data, 'totalChecks') &&
+        isValidOptionalNumber(data, 'closedPrice') &&
+        isValidOptionalNumber(data, 'currentPrice') &&
+        isValidOptionalNumber(data, 'dayChangePct') &&
+        isValidOptionalNumber(data, 'liveReturnPct') &&
+        isValidOptionalNumber(data, 'highestPriceSinceCall') &&
+        isValidOptionalNumber(data, 'lowestPriceSinceCall') &&
+        isValidOptionalNumber(data, 'daysHeld') &&
+        isValidOptionalNumber(data, 'healthWeakStreakDays');
+    }
+
+    // 1. Intraday News Calls Ledger (90-day TTL on expiresAt)
+    match /news_intraday_calls/{callId} {
+      allow get: if isVerifiedUser() && isValidId(callId) &&
+        (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser() &&
+        (resource.data.ownerUid == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(callId) &&
+        isValidNewsIntradayCall(incoming()) &&
+        incoming().id == callId;
+
+      allow update: if isVerifiedUser() && isValidId(callId) &&
+        isValidNewsIntradayCall(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().tradeDate == existing().tradeDate &&
+        incoming().symbol == existing().symbol &&
+        incoming().source == existing().source &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().expiresAt == existing().expiresAt &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            !isTerminalStatus(existing().status) &&
+            (
+              // Action 1: Stage 1 / Stage 2 lock transition from WATCHLIST/DRAFT
+              (
+                existing().status in ['WATCHLIST', 'DRAFT'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'statusReason', 'rank', 'rankScore', 'impactTag',
+                  'entry', 'sl', 'target', 'risk', 'rr', 'tag', 'qtyMultiplier',
+                  'atr14', 'prevClose', 'preOpenPrice', 'volumeSurgeRatio',
+                  'gapPct', 'tenDayMoveAtr', 'dailyTurnoverCr', 'updatedAt'
+                ])
+              ) ||
+              // Action 2: Execution & exit transition (levels stay immutable!)
+              (
+                existing().status in ['PENDING', 'TRIGGERED'] &&
+                incoming().entry == existing().entry &&
+                incoming().sl == existing().sl &&
+                incoming().target == existing().target &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'statusReason', 'triggeredAt', 'triggerPrice',
+                  'exitTime', 'exitPrice', 'grossR', 'netR', 'outcome', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(callId) &&
+        (
+          isAdmin() ||
+          (existing().ownerUid == request.auth.uid && existing().status in ['WATCHLIST', 'DRAFT'])
+        );
+    }
+
+    // 2. Rejected / Skipped News Audit Trail (90-day TTL on expiresAt)
+    match /news_rejects/{rejectId} {
+      allow get: if isVerifiedUser() && isValidId(rejectId) &&
+        (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser() &&
+        (resource.data.ownerUid == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(rejectId) &&
+        isValidNewsRejectRecord(incoming()) &&
+        incoming().id == rejectId;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(rejectId);
+    }
+
+    // 3. Persistent Locked Swing & Long-Term System Calls (immutable levels, never-vanish ledger)
+    match /locked_system_calls/{callId} {
+      allow get: if isVerifiedUser() && isValidId(callId) &&
+        (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser() &&
+        (resource.data.ownerUid == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(callId) &&
+        isValidLockedSystemCall(incoming()) &&
+        incoming().id == callId;
+
+      allow update: if isVerifiedUser() && isValidId(callId) &&
+        isValidLockedSystemCall(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().section == existing().section &&
+        incoming().market == existing().market &&
+        incoming().symbol == existing().symbol &&
+        incoming().calledAt == existing().calledAt &&
+        incoming().entryPriceRef == existing().entryPriceRef &&
+        incoming().entryMin == existing().entryMin &&
+        incoming().entryMax == existing().entryMax &&
+        incoming().stopLoss == existing().stopLoss &&
+        incoming().target1 == existing().target1 &&
+        incoming().target2 == existing().target2 &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            existing().isClosed == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'isClosed', 'outcome',
+              't1HitAt', 't1HitDateLabel',
+              'closedAt', 'closedDateLabel', 'closedPrice', 'closedReason',
+              'currentPrice', 'dayChangePct', 'liveReturnPct',
+              'highestPriceSinceCall', 'lowestPriceSinceCall',
+              'daysHeld', 'lastCheckedAt',
+              'healthStatus', 'healthWeakStreakDays', 'healthWeakLastDate', 'rawHealthStatus',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(callId);
+    }
+
+    // 4. Trusted Admin Allowlist (never client-writable)
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) &&
+        (request.auth.uid == uid || isBootstrapAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // 5. Connectivity probe document (read-only)
+    match /test/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+  }
+}

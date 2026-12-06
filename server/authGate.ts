@@ -20,8 +20,27 @@ const SESSION_COOKIE_NAME = 'hd_session';
 const RATE_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
 const RATE_MAX_ATTEMPTS = 10;
 const MAX_USER_KEYS = 30;
+const MAX_LOGIN_AUDIT_LOGS = 80;
+const PRIMARY_NORMAL_KEY_ID = 'normal_primary';
 
 export type AuthRole = 'owner' | 'user';
+export type LoginAuditOutcome =
+  | 'success'
+  | 'wrong_password'
+  | 'paused'
+  | 'expired'
+  | 'rate_limited'
+  | 'owner_only_denied';
+
+export interface LoginAuditEntry {
+  id: string;
+  at: string;
+  outcome: LoginAuditOutcome;
+  role: AuthRole | null;
+  label: string;
+  clientMask: string;
+  detail: string;
+}
 
 interface UserAccessKeyRecord {
   id: string;
@@ -39,10 +58,18 @@ interface StoredAuthRecord {
   ownerSalt?: string;
   ownerHash?: string;
   ownerTokenVersion: number;
+  ownerLastLoginAt?: string;
+  normalSalt?: string;
+  normalHash?: string;
+  normalActive: boolean;
+  normalPasswordVersion: number;
+  normalUpdatedAt?: string;
+  normalLastUsedAt?: string;
   lockEnabled: boolean;
   lockMessage: string;
   globalUserVersion: number;
   userKeys: UserAccessKeyRecord[];
+  loginAuditLogs: LoginAuditEntry[];
   createdAt: string;
   updatedAt: string;
 }
@@ -69,14 +96,21 @@ function getEnvPassword(): string {
   return (process.env.APP_ACCESS_PASSWORD || '').trim();
 }
 
+function getEnvNormalPassword(): string {
+  return (process.env.APP_USER_PASSWORD || '').trim();
+}
+
 function defaultStore(): StoredAuthRecord {
   const now = new Date().toISOString();
   return {
     ownerTokenVersion: 1,
+    normalActive: true,
+    normalPasswordVersion: 1,
     lockEnabled: true,
     lockMessage: 'Ye private research app hai. Access ke liye owner se password lein.',
     globalUserVersion: 1,
     userKeys: [],
+    loginAuditLogs: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -87,7 +121,6 @@ function readStoredAuth(): StoredAuthRecord | null {
     if (!fs.existsSync(AUTH_STORE_PATH)) return null;
     const raw = fs.readFileSync(AUTH_STORE_PATH, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<StoredAuthRecord> & {
-      // Backwards-compatible migration from earlier { salt, hash, tokenVersion } format
       salt?: string;
       hash?: string;
       tokenVersion?: number;
@@ -112,6 +145,15 @@ function readStoredAuth(): StoredAuthRecord | null {
         ? Number(parsed.tokenVersion)
         : 1;
 
+    const normalSalt =
+      typeof parsed.normalSalt === 'string' && parsed.normalSalt.length >= 16
+        ? parsed.normalSalt
+        : undefined;
+    const normalHash =
+      typeof parsed.normalHash === 'string' && parsed.normalHash.length >= 64
+        ? parsed.normalHash
+        : undefined;
+
     const rawKeys = Array.isArray(parsed.userKeys) ? parsed.userKeys : [];
     const userKeys: UserAccessKeyRecord[] = rawKeys
       .filter(
@@ -135,11 +177,40 @@ function readStoredAuth(): StoredAuthRecord | null {
         lastUsedAt: typeof k.lastUsedAt === 'string' && k.lastUsedAt ? k.lastUsedAt : undefined,
       }));
 
+    const rawLogs = Array.isArray(parsed.loginAuditLogs) ? parsed.loginAuditLogs : [];
+    const loginAuditLogs: LoginAuditEntry[] = rawLogs
+      .filter(
+        (l): l is LoginAuditEntry =>
+          Boolean(l) && typeof l.id === 'string' && typeof l.at === 'string' && typeof l.outcome === 'string'
+      )
+      .slice(0, MAX_LOGIN_AUDIT_LOGS)
+      .map((l) => ({
+        id: l.id.slice(0, 48),
+        at: l.at,
+        outcome: l.outcome,
+        role: l.role === 'owner' || l.role === 'user' ? l.role : null,
+        label: String(l.label || 'Unknown').slice(0, 48),
+        clientMask: String(l.clientMask || 'client').slice(0, 32),
+        detail: String(l.detail || '').slice(0, 140),
+      }));
+
     const base = defaultStore();
     return {
       ownerSalt,
       ownerHash,
       ownerTokenVersion,
+      ownerLastLoginAt:
+        typeof parsed.ownerLastLoginAt === 'string' ? parsed.ownerLastLoginAt : undefined,
+      normalSalt,
+      normalHash,
+      normalActive: typeof parsed.normalActive === 'boolean' ? parsed.normalActive : true,
+      normalPasswordVersion: Number.isFinite(parsed.normalPasswordVersion)
+        ? Number(parsed.normalPasswordVersion)
+        : 1,
+      normalUpdatedAt:
+        typeof parsed.normalUpdatedAt === 'string' ? parsed.normalUpdatedAt : undefined,
+      normalLastUsedAt:
+        typeof parsed.normalLastUsedAt === 'string' ? parsed.normalLastUsedAt : undefined,
       lockEnabled: typeof parsed.lockEnabled === 'boolean' ? parsed.lockEnabled : true,
       lockMessage:
         typeof parsed.lockMessage === 'string' && parsed.lockMessage.trim()
@@ -149,6 +220,7 @@ function readStoredAuth(): StoredAuthRecord | null {
         ? Number(parsed.globalUserVersion)
         : 1,
       userKeys,
+      loginAuditLogs,
       createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : base.createdAt,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : base.updatedAt,
     };
@@ -165,7 +237,7 @@ function writeStoredAuth(record: StoredAuthRecord): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
-  const tmpPath = `${AUTH_STORE_PATH}.tmp`;
+  const tmpPath = `${AUTH_STORE_PATH}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(record, null, 2), { mode: 0o600 });
   fs.renameSync(tmpPath, AUTH_STORE_PATH);
 }
@@ -187,24 +259,65 @@ function verifyScryptHash(inputPassword: string, salt: string, hashHex: string):
   }
 }
 
+function constantTimeCompareString(aInput: string, bInput: string): boolean {
+  const a = crypto.createHash('sha256').update(aInput).digest();
+  const b = crypto.createHash('sha256').update(bInput).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
 function isOwnerConfigured(): boolean {
   if (getEnvPassword()) return true;
   const stored = readStoredAuth();
   return Boolean(stored?.ownerSalt && stored?.ownerHash);
 }
 
+function isNormalPasswordConfigured(store: StoredAuthRecord): boolean {
+  if (getEnvNormalPassword()) return true;
+  return Boolean(store.normalSalt && store.normalHash);
+}
+
 function verifyOwnerPassword(inputPassword: string): boolean {
   const envPass = getEnvPassword();
   if (envPass) {
-    // Compare SHA-256 digests so timing never leaks password length
-    const a = crypto.createHash('sha256').update(inputPassword).digest();
-    const b = crypto.createHash('sha256').update(envPass).digest();
-    return crypto.timingSafeEqual(a, b);
+    return constantTimeCompareString(inputPassword, envPass);
   }
 
   const stored = readStoredAuth();
   if (!stored?.ownerSalt || !stored?.ownerHash) return false;
   return verifyScryptHash(inputPassword, stored.ownerSalt, stored.ownerHash);
+}
+
+function verifyPrimaryNormalPassword(
+  inputPassword: string,
+  store: StoredAuthRecord
+): { matched: boolean; pausedReason?: string } {
+  const envNormal = getEnvNormalPassword();
+  if (envNormal) {
+    if (!constantTimeCompareString(inputPassword, envNormal)) {
+      return { matched: false };
+    }
+    if (!store.normalActive) {
+      return {
+        matched: false,
+        pausedReason: 'Normal App Password abhi Owner ne pause kar diya hai.',
+      };
+    }
+    return { matched: true };
+  }
+
+  if (!store.normalSalt || !store.normalHash) {
+    return { matched: false };
+  }
+  if (!verifyScryptHash(inputPassword, store.normalSalt, store.normalHash)) {
+    return { matched: false };
+  }
+  if (!store.normalActive) {
+    return {
+      matched: false,
+      pausedReason: 'Normal App Password abhi Owner ne pause kar diya hai.',
+    };
+  }
+  return { matched: true };
 }
 
 function findMatchingUserKey(
@@ -243,17 +356,37 @@ function getActiveOwnerVersion(store: StoredAuthRecord): number {
   return store.ownerTokenVersion;
 }
 
+function getActiveNormalVersion(store: StoredAuthRecord): number {
+  const envNormal = getEnvNormalPassword();
+  if (envNormal) {
+    const digest = crypto.createHash('sha256').update(envNormal).digest();
+    return (digest.readUInt32BE(0) ^ store.normalPasswordVersion) >>> 0;
+  }
+  return store.normalPasswordVersion;
+}
+
 function signSessionToken(
   role: AuthRole,
   store: StoredAuthRecord,
-  userKey?: UserAccessKeyRecord
+  options?: { userKey?: UserAccessKeyRecord; isPrimaryNormal?: boolean }
 ): { token: string; expiresAt: string } {
   const now = Date.now();
   const exp = now + TOKEN_TTL_MS;
   const payload: VerifiedTokenPayload & { jti: string } = {
     sub: role,
-    ...(role === 'user' && userKey
-      ? { keyId: userKey.id, keyLabel: userKey.label, keyVer: userKey.version }
+    ...(role === 'user' && options?.isPrimaryNormal
+      ? {
+          keyId: PRIMARY_NORMAL_KEY_ID,
+          keyLabel: 'Normal App',
+          keyVer: getActiveNormalVersion(store),
+        }
+      : {}),
+    ...(role === 'user' && options?.userKey
+      ? {
+          keyId: options.userKey.id,
+          keyLabel: options.userKey.label,
+          keyVer: options.userKey.version,
+        }
       : {}),
     ownerVer: getActiveOwnerVersion(store),
     userVer: store.globalUserVersion,
@@ -298,9 +431,16 @@ function verifySessionToken(token: string): VerifiedTokenPayload | null {
       return decoded as VerifiedTokenPayload;
     }
 
-    // User role token must match active globalUserVersion + active non-expired key
+    // User role token must match active globalUserVersion + valid key
     if (decoded.userVer !== store.globalUserVersion) return null;
     if (!decoded.keyId) return null;
+
+    if (decoded.keyId === PRIMARY_NORMAL_KEY_ID) {
+      if (!isNormalPasswordConfigured(store) || !store.normalActive) return null;
+      if (decoded.keyVer !== getActiveNormalVersion(store)) return null;
+      return decoded as VerifiedTokenPayload;
+    }
+
     const key = store.userKeys.find((k) => k.id === decoded.keyId);
     if (!key || !key.active || key.version !== decoded.keyVer) return null;
     if (key.expiresAt) {
@@ -377,11 +517,9 @@ function verifyCsrfForCookieMutation(req: express.Request): boolean {
   const method = req.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
 
-  // Custom header set by SPA fetch client cannot be forged cross-site without CORS preflight approval
   const customHeader = String(req.headers['x-requested-with'] || '').trim();
   if (customHeader === 'HDResearch') return true;
 
-  // Fallback: verify Origin host matches X-Forwarded-Host or Host
   const origin = req.headers.origin;
   const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '')
     .split(',')[0]
@@ -399,13 +537,41 @@ function verifyCsrfForCookieMutation(req: express.Request): boolean {
 }
 
 function getClientKey(req: express.Request): string {
-  const xff = req.headers['x-forwarded-for'];
-  const firstIp = Array.isArray(xff)
-    ? xff[0]
-    : typeof xff === 'string'
-      ? xff.split(',')[0]
-      : req.ip || req.socket.remoteAddress || 'unknown';
-  return String(firstIp).trim().slice(0, 64);
+  // Prefer req.ip resolved via Express `trust proxy: 1` (prevents client X-Forwarded-For spoofing)
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  return String(ip).trim().slice(0, 64);
+}
+
+function maskClientKey(clientKey: string): string {
+  const clean = clientKey.replace(/^::ffff:/, '').trim();
+  if (!clean || clean === 'unknown') return 'client';
+  if (clean === '127.0.0.1' || clean === '::1') return 'localhost';
+  const ipv4 = clean.split('.');
+  if (ipv4.length === 4) {
+    return `${ipv4[0]}.${ipv4[1]}.*.*`;
+  }
+  const shortHash = crypto.createHash('sha256').update(clean).digest('hex').slice(0, 6);
+  return `client-${shortHash}`;
+}
+
+function appendLoginAudit(
+  store: StoredAuthRecord,
+  entry: Omit<LoginAuditEntry, 'id' | 'at' | 'clientMask'>,
+  clientKey: string
+): void {
+  const nowIso = new Date().toISOString();
+  const nextEntry: LoginAuditEntry = {
+    id: `lg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    at: nowIso,
+    outcome: entry.outcome,
+    role: entry.role,
+    label: entry.label.slice(0, 48),
+    clientMask: maskClientKey(clientKey),
+    detail: entry.detail.slice(0, 140),
+  };
+  store.loginAuditLogs = [nextEntry, ...(store.loginAuditLogs || [])].slice(0, MAX_LOGIN_AUDIT_LOGS);
+  store.updatedAt = nowIso;
+  writeStoredAuth(store);
 }
 
 function checkRateLimit(clientKey: string): { allowed: boolean; retryAfterSec: number } {
@@ -456,11 +622,61 @@ function validatePasswordInput(raw: unknown): { ok: true; value: string } | { ok
   return { ok: true, value };
 }
 
+function buildLoginSummary(logs: LoginAuditEntry[]) {
+  const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+  let ownerSuccess24h = 0;
+  let normalSuccess24h = 0;
+  let failed24h = 0;
+  let rateLimited24h = 0;
+  for (const l of logs) {
+    const ts = Date.parse(l.at);
+    if (!Number.isFinite(ts) || ts < cutoff24h) continue;
+    if (l.outcome === 'success') {
+      if (l.role === 'owner') ownerSuccess24h += 1;
+      else normalSuccess24h += 1;
+    } else if (l.outcome === 'rate_limited') {
+      rateLimited24h += 1;
+      failed24h += 1;
+    } else {
+      failed24h += 1;
+    }
+  }
+
+  let activeRateLimitBlocks = 0;
+  const now = Date.now();
+  for (const bucket of loginRateLimits.values()) {
+    if (bucket.count >= RATE_MAX_ATTEMPTS && now < bucket.resetAt) {
+      activeRateLimitBlocks += 1;
+    }
+  }
+
+  return {
+    totalLogs: logs.length,
+    ownerSuccess24h,
+    normalSuccess24h,
+    failed24h,
+    rateLimited24h,
+    activeRateLimitBlocks,
+  };
+}
+
 function serializeOwnerSettings(store: StoredAuthRecord) {
+  const normalEnvManaged = Boolean(getEnvNormalPassword());
+  const normalConfigured = isNormalPasswordConfigured(store);
+  const logs = store.loginAuditLogs || [];
   return {
     envManaged: Boolean(getEnvPassword()),
     lockEnabled: store.lockEnabled,
     lockMessage: store.lockMessage,
+    sessionTtlHours: 24,
+    ownerLastLoginAt: store.ownerLastLoginAt || null,
+    normalPassword: {
+      configured: normalConfigured,
+      envManaged: normalEnvManaged,
+      active: normalConfigured ? store.normalActive : false,
+      updatedAt: store.normalUpdatedAt || null,
+      lastUsedAt: store.normalLastUsedAt || null,
+    },
     activeKeysCount: store.userKeys.filter((k) => k.active).length,
     userKeys: store.userKeys.map((k) => ({
       id: k.id,
@@ -470,6 +686,38 @@ function serializeOwnerSettings(store: StoredAuthRecord) {
       expiresAt: k.expiresAt || null,
       lastUsedAt: k.lastUsedAt || null,
     })),
+    loginSummary: buildLoginSummary(logs),
+    loginAuditLogs: logs.slice(0, 40),
+  };
+}
+
+/**
+ * Safe read-only snapshot used by server/ownerAuditEngine.ts (never exposes passwords, salts, or hashes).
+ */
+export function getAuthAuditSnapshot() {
+  const store = getOrCreateStore();
+  const ownerEnvManaged = Boolean(getEnvPassword());
+  const ownerConfigured = isOwnerConfigured();
+  const normalEnvManaged = Boolean(getEnvNormalPassword());
+  const normalConfigured = isNormalPasswordConfigured(store);
+  const logs = store.loginAuditLogs || [];
+  const summary = buildLoginSummary(logs);
+
+  return {
+    ownerConfigured,
+    ownerEnvManaged,
+    normalConfigured,
+    normalEnvManaged,
+    normalActive: normalConfigured ? store.normalActive : false,
+    lockEnabled: store.lockEnabled,
+    sessionTtlHours: 24,
+    sessionSecretPersisted: Boolean(process.env.SESSION_SECRET?.trim()),
+    activeUserKeysCount: store.userKeys.filter((k) => k.active).length,
+    totalUserKeysCount: store.userKeys.length,
+    ownerLastLoginAt: store.ownerLastLoginAt || null,
+    normalLastUsedAt: store.normalLastUsedAt || null,
+    loginSummary: summary,
+    recentLoginLogs: logs.slice(0, 20),
   };
 }
 
@@ -494,6 +742,7 @@ function requireOwnerSession(
 
 const PUBLIC_API_PATHS = new Set([
   '/api/health',
+  '/api/tick',
   '/api/auth/status',
   '/api/auth/setup',
   '/api/auth/login',
@@ -512,11 +761,13 @@ export function mountAuthGate(app: express.Express): void {
     res.json({
       configured,
       envManaged,
+      normalConfigured: isNormalPasswordConfigured(store) && store.normalActive,
       lockEnabled: store.lockEnabled,
       lockMessage: store.lockMessage,
+      sessionTtlHours: 24,
       authenticated: Boolean(verified),
       role: verified?.sub || null,
-      keyLabel: verified?.keyLabel || null,
+      keyLabel: verified?.keyLabel || (verified?.sub === 'owner' ? 'Owner Admin' : null),
     });
   });
 
@@ -530,7 +781,7 @@ export function mountAuthGate(app: express.Express): void {
     res.json({ ok: true });
   });
 
-  // 2. First-Run One-Time Owner Password Setup (locks itself once claimed or when env var is set)
+  // 2. First-Run One-Time Setup: Claim Owner Password (Password 2) + optional Normal App Password (Password 1)
   app.post('/api/auth/setup', (req, res) => {
     if (getEnvPassword()) {
       res.status(409).json({
@@ -551,24 +802,72 @@ export function mountAuthGate(app: express.Express): void {
       return;
     }
 
-    const body = (req.body || {}) as { password?: unknown };
-    const validated = validatePasswordInput(body.password);
-    if (!validated.ok) {
-      res.status(400).json({ error: validated.error });
+    const body = (req.body || {}) as {
+      password?: unknown;
+      ownerPassword?: unknown;
+      normalPassword?: unknown;
+    };
+    const rawOwnerPass = body.ownerPassword !== undefined ? body.ownerPassword : body.password;
+    const validatedOwner = validatePasswordInput(rawOwnerPass);
+    if (!validatedOwner.ok) {
+      res.status(400).json({ error: `Owner Password: ${validatedOwner.error}` });
       return;
     }
 
-    const { salt, hash } = hashPasswordScrypt(validated.value);
+    let normalSalt: string | undefined;
+    let normalHash: string | undefined;
+    const rawNormal = typeof body.normalPassword === 'string' ? body.normalPassword.trim() : '';
+    if (rawNormal) {
+      const validatedNormal = validatePasswordInput(rawNormal);
+      if (!validatedNormal.ok) {
+        res.status(400).json({ error: `Normal App Password: ${validatedNormal.error}` });
+        return;
+      }
+      if (constantTimeCompareString(validatedNormal.value, validatedOwner.value)) {
+        res.status(400).json({
+          error: 'Normal App Password (Password 1) aur Owner Password (Password 2) alag-alag hone chahiye.',
+        });
+        return;
+      }
+      const hashedNormal = hashPasswordScrypt(validatedNormal.value);
+      normalSalt = hashedNormal.salt;
+      normalHash = hashedNormal.hash;
+    }
+
+    const { salt, hash } = hashPasswordScrypt(validatedOwner.value);
     const nowIso = new Date().toISOString();
+    const clientKey = getClientKey(req);
     const nextStore: StoredAuthRecord = {
       ...(existing || defaultStore()),
       ownerSalt: salt,
       ownerHash: hash,
       ownerTokenVersion: 1,
+      ownerLastLoginAt: nowIso,
+      ...(normalSalt && normalHash
+        ? {
+            normalSalt,
+            normalHash,
+            normalActive: true,
+            normalPasswordVersion: 1,
+            normalUpdatedAt: nowIso,
+          }
+        : {}),
       lockEnabled: true,
       updatedAt: nowIso,
     };
-    writeStoredAuth(nextStore);
+
+    appendLoginAudit(
+      nextStore,
+      {
+        outcome: 'success',
+        role: 'owner',
+        label: 'Owner Admin',
+        detail: normalHash
+          ? 'First-run setup complete (Owner + Normal App password configured)'
+          : 'First-run Owner setup complete',
+      },
+      clientKey
+    );
 
     const session = signSessionToken('owner', nextStore);
     setSessionCookie(req, res, session.token);
@@ -577,12 +876,16 @@ export function mountAuthGate(app: express.Express): void {
       token: session.token,
       expiresAt: session.expiresAt,
       role: 'owner' as AuthRole,
+      keyLabel: 'Owner Admin',
       envManaged: false,
       lockEnabled: nextStore.lockEnabled,
     });
   });
 
-  // 3. Login (accepts either Owner Master Password OR any active User Access Password created by Owner)
+  // 3. Dual-Password Login:
+  //    - Password 2 (Owner Master Password) -> Owner role + Owner Admin Dashboard
+  //    - Password 1 (Normal App Password) -> Normal User role (24h once-a-day session)
+  //    - Extra Owner-created User Keys -> Normal User role (24h once-a-day session)
   app.post('/api/auth/login', (req, res) => {
     const envManaged = Boolean(getEnvPassword());
     if (!isOwnerConfigured()) {
@@ -593,8 +896,19 @@ export function mountAuthGate(app: express.Express): void {
     }
 
     const clientKey = getClientKey(req);
+    const store = getOrCreateStore();
     const rate = checkRateLimit(clientKey);
     if (!rate.allowed) {
+      appendLoginAudit(
+        store,
+        {
+          outcome: 'rate_limited',
+          role: null,
+          label: 'Blocked Client',
+          detail: `Rate limit triggered (${rate.retryAfterSec}s cooldown)`,
+        },
+        clientKey
+      );
       res.status(429).json({
         error: `Bahut zyada galat attempts ho gaye. ${rate.retryAfterSec} seconds baad retry karein.`,
       });
@@ -607,15 +921,36 @@ export function mountAuthGate(app: express.Express): void {
 
     if (!rawPassword || rawPassword.length > 128) {
       recordFailedAttempt(clientKey);
+      appendLoginAudit(
+        store,
+        {
+          outcome: 'wrong_password',
+          role: null,
+          label: ownerOnly ? 'Owner Login' : 'App Login',
+          detail: 'Empty or invalid password submitted',
+        },
+        clientKey
+      );
       res.status(401).json({ error: 'Galat password hai. Sahi password daalein.' });
       return;
     }
 
-    const store = getOrCreateStore();
-
-    // Check Owner Master Password first
+    // 1. Check Owner Master Password (Password 2)
     if (verifyOwnerPassword(rawPassword)) {
       clearRateLimit(clientKey);
+      const nowIso = new Date().toISOString();
+      store.ownerLastLoginAt = nowIso;
+      appendLoginAudit(
+        store,
+        {
+          outcome: 'success',
+          role: 'owner',
+          label: 'Owner Admin',
+          detail: 'Owner Admin Dashboard unlocked (24h session)',
+        },
+        clientKey
+      );
+
       const session = signSessionToken('owner', store);
       setSessionCookie(req, res, session.token);
       res.json({
@@ -623,6 +958,7 @@ export function mountAuthGate(app: express.Express): void {
         token: session.token,
         expiresAt: session.expiresAt,
         role: 'owner' as AuthRole,
+        keyLabel: 'Owner Admin',
         envManaged,
         lockEnabled: store.lockEnabled,
       });
@@ -631,25 +967,101 @@ export function mountAuthGate(app: express.Express): void {
 
     if (ownerOnly) {
       recordFailedAttempt(clientKey);
+      appendLoginAudit(
+        store,
+        {
+          outcome: 'owner_only_denied',
+          role: null,
+          label: 'Owner Login',
+          detail: 'Non-owner password tried on Owner Login prompt',
+        },
+        clientKey
+      );
       res.status(401).json({ error: 'Galat Owner password hai.' });
       return;
     }
 
-    // Check Owner-created User Access Keys
+    // 2. Check Primary Normal App Password (Password 1 — daily 1x login)
+    const normalMatch = verifyPrimaryNormalPassword(rawPassword, store);
+    if (normalMatch.pausedReason) {
+      recordFailedAttempt(clientKey);
+      appendLoginAudit(
+        store,
+        {
+          outcome: 'paused',
+          role: 'user',
+          label: 'Normal App',
+          detail: 'Normal App password login blocked because access is paused',
+        },
+        clientKey
+      );
+      res.status(403).json({ error: normalMatch.pausedReason });
+      return;
+    }
+
+    if (normalMatch.matched) {
+      clearRateLimit(clientKey);
+      const nowIso = new Date().toISOString();
+      store.normalLastUsedAt = nowIso;
+      appendLoginAudit(
+        store,
+        {
+          outcome: 'success',
+          role: 'user',
+          label: 'Normal App',
+          detail: 'Normal App daily login verified (24h session)',
+        },
+        clientKey
+      );
+
+      const session = signSessionToken('user', store, { isPrimaryNormal: true });
+      setSessionCookie(req, res, session.token);
+      res.json({
+        ok: true,
+        token: session.token,
+        expiresAt: session.expiresAt,
+        role: 'user' as AuthRole,
+        keyLabel: 'Normal App',
+        envManaged,
+        lockEnabled: store.lockEnabled,
+      });
+      return;
+    }
+
+    // 3. Check Owner-created Extra User Access Keys
     const match = findMatchingUserKey(rawPassword, store);
     if (match.expiredOrPausedReason) {
       recordFailedAttempt(clientKey);
+      appendLoginAudit(
+        store,
+        {
+          outcome: match.expiredOrPausedReason.includes('expire') ? 'expired' : 'paused',
+          role: 'user',
+          label: 'User Key',
+          detail: match.expiredOrPausedReason,
+        },
+        clientKey
+      );
       res.status(403).json({ error: match.expiredOrPausedReason });
       return;
     }
 
     if (match.key) {
       clearRateLimit(clientKey);
-      match.key.lastUsedAt = new Date().toISOString();
-      store.updatedAt = match.key.lastUsedAt;
-      writeStoredAuth(store);
+      const nowIso = new Date().toISOString();
+      match.key.lastUsedAt = nowIso;
+      appendLoginAudit(
+        store,
+        {
+          outcome: 'success',
+          role: 'user',
+          label: match.key.label,
+          detail: `User key "${match.key.label}" verified (24h session)`,
+        },
+        clientKey
+      );
 
-      const session = signSessionToken('user', store, match.key);
+      const session = signSessionToken('user', store, { userKey: match.key });
       setSessionCookie(req, res, session.token);
       res.json({
         ok: true,
@@ -664,7 +1076,17 @@ export function mountAuthGate(app: express.Express): void {
     }
 
     recordFailedAttempt(clientKey);
-    res.status(401).json({ error: 'Galat password hai. Owner se sahi password lein.' });
+    appendLoginAudit(
+      store,
+      {
+        outcome: 'wrong_password',
+        role: null,
+        label: 'App Login',
+        detail: 'Wrong password entered',
+      },
+      clientKey
+    );
+    res.status(401).json({ error: 'Galat password hai. Sahi Normal ya Owner password daalein.' });
   });
 
   // 4. Server-side Enforcement Middleware on ALL other /api/* routes
@@ -678,7 +1100,7 @@ export function mountAuthGate(app: express.Express): void {
       return;
     }
 
-    // Owner control endpoints ALWAYS require Owner session (even if lockEnabled === false!)
+    // Owner control & audit endpoints ALWAYS require Owner session (even if lockEnabled === false!)
     if (req.path.startsWith('/api/owner/') || req.path === '/api/auth/change-password') {
       if (!requireOwnerSession(req, res)) return;
       next();
@@ -716,7 +1138,7 @@ export function mountAuthGate(app: express.Express): void {
 
   // 5. OWNER CONTROL PANEL ROUTES (Strictly Owner-Only)
 
-  // Get full owner control state
+  // Get full owner control state + login audit logs
   app.get('/api/owner/settings', (_req, res) => {
     const store = getOrCreateStore();
     res.json(serializeOwnerSettings(store));
@@ -738,6 +1160,127 @@ export function mountAuthGate(app: express.Express): void {
     store.updatedAt = new Date().toISOString();
     writeStoredAuth(store);
 
+    res.json({
+      ok: true,
+      ...serializeOwnerSettings(store),
+    });
+  });
+
+  // Set, change, pause/resume, or clear Primary Normal App Password (Password 1)
+  app.post('/api/owner/normal-password', (req, res) => {
+    const body = (req.body || {}) as {
+      action?: 'set' | 'toggle' | 'clear';
+      password?: unknown;
+    };
+    const action = body.action || 'set';
+    const store = getOrCreateStore();
+
+    if (action === 'toggle') {
+      if (!isNormalPasswordConfigured(store)) {
+        res.status(400).json({ error: 'Pehle Normal App Password set karein.' });
+        return;
+      }
+      store.normalActive = !store.normalActive;
+      if (!store.normalActive) {
+        store.normalPasswordVersion += 1;
+      }
+      store.updatedAt = new Date().toISOString();
+      writeStoredAuth(store);
+      res.json({
+        ok: true,
+        message: store.normalActive
+          ? 'Normal App Password active ho gaya.'
+          : 'Normal App Password pause ho gaya aur active sessions logout ho gaye.',
+        ...serializeOwnerSettings(store),
+      });
+      return;
+    }
+
+    if (action === 'clear') {
+      if (getEnvNormalPassword()) {
+        res.status(400).json({
+          error:
+            'Normal App Password Settings > Secrets (APP_USER_PASSWORD) se set hai. Aap ise Pause kar sakte hain ya Secrets se hata sakte hain.',
+        });
+        return;
+      }
+      delete store.normalSalt;
+      delete store.normalHash;
+      store.normalActive = false;
+      store.normalPasswordVersion += 1;
+      store.updatedAt = new Date().toISOString();
+      writeStoredAuth(store);
+      res.json({
+        ok: true,
+        message: 'Normal App Password hata diya gaya.',
+        ...serializeOwnerSettings(store),
+      });
+      return;
+    }
+
+    // Set or update Normal App Password
+    if (getEnvNormalPassword()) {
+      res.status(400).json({
+        error:
+          'Normal App Password abhi Settings > Secrets (APP_USER_PASSWORD) se managed hai. Wahan se badlein ya pause toggle use karein.',
+      });
+      return;
+    }
+
+    const validated = validatePasswordInput(body.password);
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    if (verifyOwnerPassword(validated.value)) {
+      res.status(400).json({
+        error: 'Normal App Password (Password 1), Owner Password (Password 2) se alag hona chahiye.',
+      });
+      return;
+    }
+
+    const dupKey = store.userKeys.some((k) => verifyScryptHash(validated.value, k.salt, k.hash));
+    if (dupKey) {
+      res.status(409).json({
+        error: 'Ye password kisi extra user key me pehle se use ho raha hai. Alag password rakhein.',
+      });
+      return;
+    }
+
+    const { salt, hash } = hashPasswordScrypt(validated.value);
+    const nowIso = new Date().toISOString();
+    store.normalSalt = salt;
+    store.normalHash = hash;
+    store.normalActive = true;
+    store.normalPasswordVersion += 1;
+    store.normalUpdatedAt = nowIso;
+    store.updatedAt = nowIso;
+    writeStoredAuth(store);
+
+    res.json({
+      ok: true,
+      message: 'Normal App Password (Password 1) save ho gaya — din me 1 baar (24h) login chalega.',
+      ...serializeOwnerSettings(store),
+    });
+  });
+
+  // Get Login Audit Logs (Owner-only)
+  app.get('/api/owner/login-logs', (_req, res) => {
+    const store = getOrCreateStore();
+    const logs = store.loginAuditLogs || [];
+    res.json({
+      summary: buildLoginSummary(logs),
+      logs: logs.slice(0, 80),
+    });
+  });
+
+  // Clear Login Audit Logs (Owner-only)
+  app.post('/api/owner/login-logs/clear', (_req, res) => {
+    const store = getOrCreateStore();
+    store.loginAuditLogs = [];
+    store.updatedAt = new Date().toISOString();
+    writeStoredAuth(store);
     res.json({
       ok: true,
       ...serializeOwnerSettings(store),
@@ -772,12 +1315,18 @@ export function mountAuthGate(app: express.Express): void {
     }
 
     const store = getOrCreateStore();
+    if (verifyPrimaryNormalPassword(validatedPass.value, store).matched) {
+      res.status(409).json({
+        error: 'Ye password pehle se Primary Normal App Password (Password 1) ke liye set hai.',
+      });
+      return;
+    }
+
     if (store.userKeys.length >= MAX_USER_KEYS) {
       res.status(400).json({ error: `Max ${MAX_USER_KEYS} access passwords allowed hain. Purane delete karein.` });
       return;
     }
 
-    // Prevent duplicate user password collision
     const dup = store.userKeys.some((k) => verifyScryptHash(validatedPass.value, k.salt, k.hash));
     if (dup) {
       res.status(409).json({ error: 'Ye password pehle se kisi aur user key me use ho raha hai.' });
@@ -815,7 +1364,7 @@ export function mountAuthGate(app: express.Express): void {
     });
   });
 
-  // Pause / Resume or Update Password of an existing User Access Key
+  // Pause / Resume an existing User Access Key
   app.post('/api/owner/keys/:id/toggle', (req, res) => {
     const keyId = String(req.params.id || '').trim();
     const store = getOrCreateStore();
@@ -827,7 +1376,6 @@ export function mountAuthGate(app: express.Express): void {
 
     key.active = !key.active;
     if (!key.active) {
-      // Increment version so active sessions using this key are kicked immediately
       key.version += 1;
     }
     store.updatedAt = new Date().toISOString();
@@ -858,7 +1406,7 @@ export function mountAuthGate(app: express.Express): void {
     });
   });
 
-  // Force Logout All Non-Owner Users Immediately
+  // Force Logout All Non-Owner Users Immediately (Normal App + All Extra Keys)
   app.post('/api/owner/logout-all-users', (_req, res) => {
     const store = getOrCreateStore();
     store.globalUserVersion += 1;
@@ -867,7 +1415,7 @@ export function mountAuthGate(app: express.Express): void {
 
     res.json({
       ok: true,
-      message: 'Sabhi non-owner users turant logout ho gaye hain.',
+      message: 'Sabhi Normal App aur non-owner users turant logout ho gaye hain.',
       ...serializeOwnerSettings(store),
     });
   });
@@ -877,7 +1425,7 @@ export function mountAuthGate(app: express.Express): void {
     if (getEnvPassword()) {
       res.status(400).json({
         error:
-          'Owner Master Password Settings > Secrets (APP_ACCESS_PASSWORD) se set hai. Wahan se badlein — aur user passwords aap yahin Owner Control Panel se jab chahe badal sakte hain.',
+          'Owner Master Password Settings > Secrets (APP_ACCESS_PASSWORD) se set hai. Wahan se badlein — aur Normal/User passwords aap yahin Owner Dashboard se jab chahe badal sakte hain.',
       });
       return;
     }
@@ -898,6 +1446,13 @@ export function mountAuthGate(app: express.Express): void {
     const nextValidated = validatePasswordInput(body.newPassword);
     if (!nextValidated.ok) {
       res.status(400).json({ error: nextValidated.error });
+      return;
+    }
+
+    if (verifyPrimaryNormalPassword(nextValidated.value, store).matched) {
+      res.status(400).json({
+        error: 'Naya Owner Password, Normal App Password (Password 1) se alag hona chahiye.',
+      });
       return;
     }
 

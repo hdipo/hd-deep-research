@@ -11,13 +11,13 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'prompt',
+        registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
           name: 'HD Deep Research',
           short_name: 'HD Research',
-          description: 'Free Android-ready AI deep research app with live web grounding, offline report library, and GitHub source code integration.',
+          description: 'HD Deep Research — Indian NSE/BSE stock research, Swing, Long Term, Intraday News Desk & Portfolio Advisor.',
           theme_color: '#1D4ED8',
           background_color: '#0B0F17',
           display: 'standalone',
@@ -47,6 +47,10 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [

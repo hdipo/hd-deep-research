@@ -27,6 +27,8 @@ import {
   pickHigherVersion,
 } from '../config/appConfig';
 import { SessionRole } from './PasswordGateScreen';
+import { toSafeHttpUrl } from '../utils/safeHelpers';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface AppMenuDrawerProps {
   open: boolean;
@@ -67,6 +69,8 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
 }) => {
   const [shareCopied, setShareCopied] = useState(false);
   const [checkedFeedback, setCheckedFeedback] = useState(false);
+
+  useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;
@@ -123,7 +127,7 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end"
+      className="fixed inset-0 z-50 flex justify-start overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-label="App Menu"
@@ -133,11 +137,11 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
         type="button"
         aria-label="Close menu"
         onClick={onClose}
-        className="fixed inset-0 bg-slate-900/40 dark:bg-black/60 backdrop-blur-[2px]"
+        className="fixed inset-0 bg-slate-900/40 dark:bg-black/60 backdrop-blur-[2px] touch-none"
       />
 
-      {/* Slide-over Panel */}
-      <aside className="relative z-10 w-full max-w-[330px] h-full bg-white dark:bg-[#131A26] border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
+      {/* Slide-over Panel (Left Side) */}
+      <aside className="relative z-10 w-full max-w-[330px] h-full bg-white dark:bg-[#131A26] border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden overscroll-contain">
         {/* Drawer Header */}
         <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 pt-safe">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -170,7 +174,7 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 space-y-5">
           {/* 1. Owner Control Panel & Access Lock */}
           <section className="space-y-2.5">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -343,9 +347,9 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
                   </span>
                 </button>
 
-                {hasUpdate && (
+                {hasUpdate && toSafeHttpUrl(downloadUrl) && (
                   <a
-                    href={downloadUrl}
+                    href={toSafeHttpUrl(downloadUrl) || undefined}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"

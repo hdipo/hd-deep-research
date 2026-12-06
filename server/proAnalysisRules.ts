@@ -46,14 +46,14 @@ function r2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-function fmtCurr(val: number, curr: '₹' | '$'): string {
-  return `${curr}${val.toLocaleString(curr === '₹' ? 'en-IN' : 'en-US', {
+function fmtCurr(val: number, curr: '₹' = '₹'): string {
+  return `${curr}${val.toLocaleString('en-IN', {
     maximumFractionDigits: 2,
   })}`;
 }
 
 export interface CoreRiskMetricsInput {
-  currency: '₹' | '$';
+  currency: '₹';
   currentPrice: number;
   ema20: number;
   ema50: number;

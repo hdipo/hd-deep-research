@@ -3,11 +3,14 @@ import type {
   GroundingSource,
   LiveExitSignal,
   LiveRecheckUpdate,
+  NewsBatchType,
+  NewsCallStatus,
   NewsCatalystSetup,
   NewsCatalystType,
   NewsDeskScanResponse,
   NewsImpactStatus,
   NewsRecheckUpdate,
+  NewsSourceTier,
   ParameterCheck,
   ParameterStatus,
   ResearchLanguage,
@@ -19,6 +22,29 @@ import type {
   TradingSection,
   UniverseMode,
 } from '../src/types.ts';
+import { NEWS_DESK_CONFIG } from './newsDeskConfig.ts';
+import { getOfficialNifty500Stocks } from './nifty500Universe.ts';
+import {
+  classifyNewsEventV2,
+  classifyNewsTradeHorizon,
+  computeBtstWindowDates,
+  computeShortTerm2to5dWindowDates,
+  deduplicateNewsStories,
+  evaluateConfirmEntry15Min,
+  evaluateIntradayFeasibilityGate,
+  evaluateLiveEntryAvailability,
+  evaluatePricedInGuardV2,
+  evaluateStockSafetyFilter,
+  fetchIntraday1mBars,
+  fetchLiveMarketFilterSnapshot,
+  fetchNseAsmGsmSymbols,
+  fetchNsePreOpenIndicativePrice,
+  findPriceAtNewsP0,
+  formatChecksLabel,
+  getIstDateParts,
+  getNewsSourceTier,
+  resolveOriginalNewsUrl,
+} from './newsQuantEngine.ts';
 import {
   BSE_SCRIP_CODE_MAP,
   buildIndependentHorizonAnalyses,
@@ -62,8 +88,8 @@ export interface UniverseStock {
   growthHint: string;
 }
 
-// High-liquidity official NIFTY 500 constituents across all major sectors (64 stocks)
-export const NIFTY_500_UNIVERSE: UniverseStock[] = [
+// Core curated leaders with detailed ROE/growth annotations; merged below with ALL official NSE Nifty 500 constituents
+const NIFTY_500_CORE_LEADERS: UniverseStock[] = [
   { symbol: 'TRENT', name: 'Trent Ltd', sector: 'Retail & Consumer', mtf: true, roeHint: 'ROE ~28%, Low Debt', growthHint: 'Strong YoY retail expansion' },
   { symbol: 'BEL', name: 'Bharat Electronics Ltd', sector: 'Defence & Aerospace', mtf: true, roeHint: 'ROE ~24%, Zero Debt', growthHint: 'Strong defence order book' },
   { symbol: 'HAL', name: 'Hindustan Aeronautics Ltd', sector: 'Defence & Aerospace', mtf: true, roeHint: 'ROE ~26%, Zero Debt', growthHint: 'Consistent revenue & PAT growth' },
@@ -129,6 +155,27 @@ export const NIFTY_500_UNIVERSE: UniverseStock[] = [
   { symbol: 'ULTRACEMCO', name: 'UltraTech Cement Ltd', sector: 'Cement & Building', mtf: true, roeHint: 'ROE ~14%, Market Leader', growthHint: 'Pan-India capacity & infra demand' },
   { symbol: 'INDHOTEL', name: 'Indian Hotels Company Ltd', sector: 'Hospitality', mtf: true, roeHint: 'ROE ~16%, Net Cash', growthHint: 'High occupancy & RevPAR growth' },
 ];
+
+// Full Official NSE NIFTY 500 Universe (~497+ active EQ constituents, deduplicated)
+export const NIFTY_500_UNIVERSE: UniverseStock[] = (() => {
+  const bySymbol = new Map<string, UniverseStock>();
+  for (const leader of NIFTY_500_CORE_LEADERS) {
+    bySymbol.set(leader.symbol.trim().toUpperCase(), leader);
+  }
+  for (const official of getOfficialNifty500Stocks()) {
+    const sym = official.symbol.trim().toUpperCase();
+    if (!sym || bySymbol.has(sym)) continue;
+    bySymbol.set(sym, {
+      symbol: sym,
+      name: official.name,
+      sector: official.sector || 'Diversified',
+      mtf: true,
+      roeHint: 'Live fundamentals verified via NSE/Yahoo',
+      growthHint: `Official Nifty 500 (${official.sector || 'Diversified'})`,
+    });
+  }
+  return Array.from(bySymbol.values());
+})();
 
 // High-beta / High-momentum NSE NIFTY 1000 (Smallcap & Emerging Midcap) universe for High-Risk mode (48 stocks)
 export const NIFTY_1000_HIGH_BETA_UNIVERSE: UniverseStock[] = [
@@ -244,10 +291,12 @@ export interface ChartMetrics {
   yahooSymbol: string;
   companyName: string;
   exchange: string;
-  currency: '₹' | '$';
+  currency: '₹';
   currentPrice: number;
   prevClose: number;
   dayChangePct: number;
+  dayHigh?: number;
+  dayLow?: number;
   asOfDate: string;
   fiftyTwoWeekHigh: number;
   fiftyTwoWeekLow: number;
@@ -264,7 +313,7 @@ export interface ChartMetrics {
   latestVolume: number;
   avgVolume20: number;
   volumeRatio: number;
-  avgTurnoverCr: number; // Approx daily turnover in Crores (INR) or $M (US)
+  avgTurnoverCr: number; // Approx daily turnover in Crores (INR ₹)
   low10: number;
   high20: number;
   low20: number;
@@ -815,7 +864,7 @@ export async function fetchChartMetrics(
   const cacheKey = `${market}:${cleanSym}`;
   if (!bypassCache) {
     const cached = chartMetricsCache.get(cacheKey);
-    if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
+    if (cached && Date.now() - cached.ts < 20 * 60 * 1000) {
       return cached.data;
     }
   }
@@ -968,14 +1017,8 @@ export async function fetchChartMetrics(
         : latestVolume;
     const volumeRatio = avgVolume20 > 0 ? round2(Math.max(latestVolume, avg3Vol) / avgVolume20) : 1;
 
-    const currency: '₹' | '$' =
-      meta.currency === 'INR' || yahooSymbol.endsWith('.NS') || yahooSymbol.endsWith('.BO') || cleanSym.startsWith('^NSE') || cleanSym.startsWith('^BSE')
-        ? '₹'
-        : '$';
-    const avgTurnoverCr =
-      currency === '₹'
-        ? round2((avgVolume20 * currentPrice) / 1e7)
-        : round2((avgVolume20 * currentPrice) / 1e6);
+    const currency: '₹' = '₹';
+    const avgTurnoverCr = round2((avgVolume20 * currentPrice) / 1e7);
 
     const low10 = round2(Math.min(...lows.slice(-10)));
     const high20 = round2(Math.max(...highs.slice(-20)));
@@ -1036,6 +1079,8 @@ export async function fetchChartMetrics(
       currentPrice,
       prevClose,
       dayChangePct,
+      dayHigh: highs.length > 0 ? round2(highs[highs.length - 1]) : undefined,
+      dayLow: lows.length > 0 ? round2(lows[lows.length - 1]) : undefined,
       asOfDate,
       fiftyTwoWeekHigh,
       fiftyTwoWeekLow,
@@ -1517,8 +1562,8 @@ export async function fetchGoogleNews(
   }
 }
 
-export function fmtCurrency(val: number, curr: '₹' | '$'): string {
-  return `${curr}${val.toLocaleString(curr === '₹' ? 'en-IN' : 'en-US', {
+export function fmtCurrency(val: number, curr: '₹' = '₹'): string {
+  return `${curr}${val.toLocaleString('en-IN', {
     maximumFractionDigits: 2,
   })}`;
 }
@@ -2070,11 +2115,8 @@ export function evaluateCandidate(
       m.high20 > 0 ? round2(((m.high20 - m.currentPrice) / m.high20) * 100) : 10;
 
     // 1. Group-1 MTF Liquidity & Dynamic Margin Tier
-    const mtfTurnoverText =
-      m.currency === '₹'
-        ? `₹${m.avgTurnoverCr.toFixed(0)} Cr/d`
-        : `$${m.avgTurnoverCr.toFixed(0)}M/d`;
-    const mtfPassMinTurnover = market === 'NSE' ? 35 : 70;
+    const mtfTurnoverText = `₹${m.avgTurnoverCr.toFixed(0)} Cr/d`;
+    const mtfPassMinTurnover = market === 'NSE' ? 35 : 5;
     parameters.push({
       category: 'Safety',
       name: 'Group-1 MTF Liquidity & Margin Tier',
@@ -2483,13 +2525,17 @@ export async function scanUniverseLive(params: {
   count: number;
   language: ResearchLanguage;
   watchlist?: string;
+  excludedSymbols?: Set<string>;
 }): Promise<{
   asOfDate: string;
   marketNote: string;
   setups: TradeSetup[];
   sources: GroundingSource[];
 }> {
-  const { section, market, count, language, watchlist } = params;
+  const { section, market, count, language, watchlist, excludedSymbols } = params;
+  const normalizedExcluded = new Set<string>(
+    Array.from(excludedSymbols || []).map((s) => s.trim().toUpperCase().replace(/\.(NS|BO)$/i, ''))
+  );
   const universe: UniverseMode = params.universe === 'nifty1000' ? 'nifty1000' : 'nifty500';
   const isNifty1000 = market === 'NSE' && universe === 'nifty1000';
   const universeBase =
@@ -2508,13 +2554,14 @@ export async function scanUniverseLive(params: {
   const candidates: UniverseStock[] = [];
   const seen = new Set<string>();
   for (const sym of extraSymbols) {
-    if (seen.has(sym)) continue;
-    seen.add(sym);
-    const existing = universeBase.find((u) => u.symbol === sym);
+    const cleanSym = sym.replace(/\.(NS|BO)$/i, '');
+    if (seen.has(cleanSym) || normalizedExcluded.has(cleanSym)) continue;
+    seen.add(cleanSym);
+    const existing = universeBase.find((u) => u.symbol.toUpperCase().replace(/\.(NS|BO)$/i, '') === cleanSym);
     candidates.push(
       existing || {
-        symbol: sym,
-        name: sym,
+        symbol: cleanSym,
+        name: cleanSym,
         sector: 'Watchlist Pick',
         mtf: true,
         roeHint: 'Verify quarterly fundamentals',
@@ -2524,8 +2571,10 @@ export async function scanUniverseLive(params: {
   }
   for (const u of universeBase) {
     if (section === 'mtf' && !u.mtf) continue;
-    if (!seen.has(u.symbol)) {
-      seen.add(u.symbol);
+    const cleanSym = u.symbol.trim().toUpperCase().replace(/\.(NS|BO)$/i, '');
+    if (normalizedExcluded.has(cleanSym)) continue;
+    if (!seen.has(cleanSym)) {
+      seen.add(cleanSym);
       candidates.push(u);
     }
   }
@@ -2553,7 +2602,12 @@ export async function scanUniverseLive(params: {
   const latestAsOfDate =
     benchMetrics?.asOfDate ||
     stockMetricsList.find((m) => m !== null)?.asOfDate ||
-    new Date().toISOString().slice(0, 10);
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
 
   const scored: Array<{
     stock: UniverseStock;
@@ -2818,7 +2872,7 @@ export async function recheckSetupsLive(
     id: string;
     symbol: string;
     exchange?: string;
-    currency?: '₹' | '$';
+    currency?: '₹';
     direction?: 'Long' | 'Short';
     entryMin: number;
     entryMax: number;
@@ -3640,9 +3694,12 @@ interface RawBreakingNewsItem {
   title: string;
   sourceName: string;
   link: string;
+  publisherUrl?: string;
   publishedAt: string;
   publishedMs: number;
   ageHours: number;
+  sourceTier?: NewsSourceTier;
+  sourcePriority?: number;
 }
 
 const NEWS_GENERIC_NAME_TOKENS = new Set([
@@ -3773,7 +3830,7 @@ function evaluateNewsImpactStatus(params: {
   target1: number;
   atr14: number;
   rsi14: number;
-  currency: '₹' | '$';
+  currency: '₹';
   language: ResearchLanguage;
   qualityFailReason?: string;
 }): {
@@ -3964,36 +4021,16 @@ export function isNoiseTickerHeadline(title: string): boolean {
   const t = title.trim();
   if (t.length < 28) return true;
 
-  // Always reject market wraps, listicles, and "why shares are up / what's driving gains" filler articles
-  const isUnconditionalFiller =
-    /\b(market wrap|closing bell|opening bell|midday wrap|intraday wrap|stocks? to watch|stocks? in focus|stocks? in news|top gainers?|top losers?|buzzing stocks?|live updates|market live|sensex (jumps|falls|surges|slumps|hits|rises|climbs)|nifty\s*50?\s*(crosses|hits|jumps|falls|surges|rises|climbs)|what'?s driving (gains|the gains|rally|the rally|rise|the rise|stock|shares)|why .* (shares?|stock) (are |is )?(up|rising|rallying|gaining|falling|down)|here'?s why .* (shares?|stock)|despite weak market|morning bell|trade setup)\b/i.test(
-      t
-    );
-  if (isUnconditionalFiller) return true;
-
-  // Genuine corporate catalyst triggers (NOT bare price moves like "shares rise/jump/surge X%")
-  const hasConcreteCorporateTrigger =
-    /\b(wins|won|bags|bagged|awarded|order win|order book|order inflow|orders? worth|contract|contracts|tender|letter of award|loa|mou|q1|q2|q3|q4|net profit|pat\b|earnings|revenue|results|ebitda|beats estimates|upgrade|upgraded|target price|target raised|raises target|hikes target|buy rating|outperform|overweight|initiates coverage|buyback|dividend|bonus|stock split|approval|approved|usfda|fda|clearance|clears|expansion|capex|commissioned|acquires|acquisition|merger|joint venture|deal worth|launches|launch of|stake sale|fundraise|qip)\b/i.test(
-      t
-    );
+  // Strict Filler Blocker v2: blocks BOARD_MEETING_INTIMATION, schedules, trading window closures,
+  // negative news, market wraps, and RESULTS without concrete positive YoY/QoQ numbers.
+  const v2 = classifyNewsEventV2(t);
+  if (v2.blocked) return true;
 
   const looksLikeQuotePage =
     /\b(share price|stock price|live nse|live bse|stock price & chart|nse live|bse live|today share price|price today)\b/i.test(
       t
     ) || /^[^:]{2,35}\s+(share|stock)\s+price\b/i.test(t);
-  if (looksLikeQuotePage && !hasConcreteCorporateTrigger) return true;
-
-  // Block pure price-movement commentary ("X shares rise 2%", "Y stock surges 10% in 2 days; hits 2-yr high") without a concrete corporate catalyst
-  const isPurePriceCommentary =
-    /\b(shares?|stock)\s+(rise|rises|rose|gain|gains|gained|jump|jumps|jumped|surge|surges|surged|soar|soars|soared|climb|climbs|climbed|rally|rallies|rallied|hit|hits|up|higher|advance|advances)\b/i.test(
-      t
-    );
-  if (isPurePriceCommentary && !hasConcreteCorporateTrigger) return true;
-
-  // Block generic non-catalyst index/market chatter
-  if (!hasConcreteCorporateTrigger && /\b(sensex|nifty|dalal street|bse|nse)\b/i.test(t)) {
-    return true;
-  }
+  if (looksLikeQuotePage) return true;
 
   return false;
 }
@@ -4045,8 +4082,13 @@ export async function scanBreakingNewsLive(params: {
   market: SwingMarket;
   language: ResearchLanguage;
   symbolQuery?: string;
+  batchType?: NewsBatchType;
+  nowMs?: number;
 }): Promise<NewsDeskScanResponse> {
   const { market, language } = params;
+  const batchType: NewsBatchType = params.batchType === 'LIVE_MARKET' ? 'LIVE_MARKET' : 'MORNING_BATCH';
+  const nowMs = params.nowMs ?? Date.now();
+  const nowIst = getIstDateParts(nowMs);
   const symbolQuery = (params.symbolQuery || '').trim();
   const isEn = language === 'en';
 
@@ -4096,31 +4138,41 @@ export async function scanBreakingNewsLive(params: {
     }
   }
 
-  const [benchMetrics, ...feedResults] = await Promise.all([
+  const [benchMetrics, marketFilter, asmGsm, ...feedResults] = await Promise.all([
     fetchChartMetrics('^NSEI', 'NSE'),
+    fetchLiveMarketFilterSnapshot(),
+    fetchNseAsmGsmSymbols(),
     ...feedQueries.map((q) => fetchOneDayRssFeed(q, 'NSE')),
   ]);
 
-  const allHeadlinesMap = new Map<string, RawBreakingNewsItem>();
+  const rawCombined: RawBreakingNewsItem[] = [];
   for (const list of feedResults) {
     for (const item of list) {
       if (isNoiseTickerHeadline(item.title)) continue;
-      const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 72);
-      if (!key) continue;
-      const prev = allHeadlinesMap.get(key);
-      if (!prev || item.publishedMs > prev.publishedMs) {
-        allHeadlinesMap.set(key, item);
+      // In LIVE_MARKET mode, focus strictly on fresh breaking news from today's trading day (after 09:00 AM IST)
+      if (batchType === 'LIVE_MARKET' && !targetedStock) {
+        const pubIst = getIstDateParts(item.publishedMs);
+        if (pubIst.dateIso !== nowIst.dateIso || pubIst.minutesOfDay < NEWS_DESK_CONFIG.PRE_OPEN_WINDOW_START_MIN) {
+          continue;
+        }
       }
+      rawCombined.push(item);
     }
   }
-  const allHeadlines = Array.from(allHeadlinesMap.values()).sort(
+
+  // Deduplicate same story across sources while preserving EARLIEST publish timestamp and highest source tier
+  const allHeadlines = deduplicateNewsStories(rawCombined).sort(
     (a, b) => b.publishedMs - a.publishedMs
   );
 
-  // Match fresh 1-day positive/catalyst headlines against our unified NSE + BSE stock catalog
+  // Match fresh catalyst headlines against our unified NSE + BSE stock catalog
   const matchedMap = new Map<
     string,
-    { stock: TaggedUniverseStock; headline: RawBreakingNewsItem; isPositiveSignal: boolean; isNegativeSignal: boolean }
+    {
+      stock: TaggedUniverseStock;
+      headline: RawBreakingNewsItem;
+      cls: ReturnType<typeof classifyNewsEventV2>;
+    }
   >();
 
   const compiledCatalog = (targetedStock ? [targetedStock] : dedupedCatalog).map((stock) => ({
@@ -4129,30 +4181,24 @@ export async function scanBreakingNewsLive(params: {
   }));
 
   for (const item of allHeadlines) {
-    const isSevere = matchesWordList(item.title, SEVERE_RED_FLAG_WORDS);
-    const isNegative = isSevere || matchesWordList(item.title, NEGATIVE_NEWS_WORDS);
-    const isPositive = !isSevere && matchesWordList(item.title, POSITIVE_NEWS_WORDS);
-    const cat = classifyNewsCatalyst(item.title);
-    const hasConcreteCatalyst = cat !== 'Market Catalyst';
-
-    // On broad scans, strictly require a genuine corporate catalyst (zero price-chatter / filler / negative noise!)
-    if (!targetedStock && (isSevere || (isNegative && !isPositive) || !hasConcreteCatalyst)) {
+    const cls = classifyNewsEventV2(item.title);
+    if (!targetedStock && cls.blocked) {
       continue;
     }
 
     for (const entry of compiledCatalog) {
       if (entry.patterns.some((rx) => rx.test(item.title))) {
         const existing = matchedMap.get(entry.stock.symbol);
-        const betterFreshness =
+        const betterCandidate =
           !existing ||
-          (isPositive && !existing.isPositiveSignal) ||
-          (item.ageHours < existing.headline.ageHours && !isNegative);
-        if (betterFreshness) {
+          (!cls.blocked && existing.cls.blocked) ||
+          ((item.sourcePriority ?? 3) < (existing.headline.sourcePriority ?? 3) && !cls.blocked) ||
+          (item.ageHours < existing.headline.ageHours && !cls.blocked);
+        if (betterCandidate) {
           matchedMap.set(entry.stock.symbol, {
             stock: entry.stock,
             headline: item,
-            isPositiveSignal: isPositive || cat !== 'Market Catalyst',
-            isNegativeSignal: isSevere || (isNegative && !isPositive),
+            cls,
           });
         }
         if (!targetedStock) break;
@@ -4172,20 +4218,24 @@ export async function scanBreakingNewsLive(params: {
     for (const { stock, items } of targetedFeeds) {
       if (matchedMap.has(stock.symbol)) continue;
       const patterns = buildStockMatchPatterns(stock);
-      const best = items.find((it) => {
+      const dedupItems = deduplicateNewsStories(items);
+      const best = dedupItems.find((it) => {
         if (isNoiseTickerHeadline(it.title)) return false;
         if (!patterns.some((rx) => rx.test(it.title))) return false;
-        const sev = matchesWordList(it.title, SEVERE_RED_FLAG_WORDS);
-        const neg = sev || matchesWordList(it.title, NEGATIVE_NEWS_WORDS);
-        const cat = classifyNewsCatalyst(it.title);
-        return cat !== 'Market Catalyst' && !neg;
+        if (batchType === 'LIVE_MARKET') {
+          const pubIst = getIstDateParts(it.publishedMs);
+          if (pubIst.dateIso !== nowIst.dateIso || pubIst.minutesOfDay < NEWS_DESK_CONFIG.PRE_OPEN_WINDOW_START_MIN) {
+            return false;
+          }
+        }
+        const cls = classifyNewsEventV2(it.title);
+        return !cls.blocked;
       });
       if (best) {
         matchedMap.set(stock.symbol, {
           stock,
           headline: best,
-          isPositiveSignal: true,
-          isNegativeSignal: false,
+          cls: classifyNewsEventV2(best.title),
         });
       }
     }
@@ -4198,26 +4248,75 @@ export async function scanBreakingNewsLive(params: {
   const benchRet1M = benchMetrics?.ret1M ?? 0;
   const benchRet3M = benchMetrics?.ret3M ?? 0;
 
-  // Run full 8-point live verification on every matched fresh-news stock (strictly on its own NSE or BSE feed)
+  // Run full 8-point + quant verification on every matched fresh-news stock
   const evaluated = await mapWithConcurrency(matchedEntries, 6, async (entry) => {
-    const { stock, headline, isPositiveSignal, isNegativeSignal } = entry;
+    const { stock, headline, cls } = entry;
+    if (!targetedStock && cls.blocked) return null;
+
     const stockMarket: SwingMarket = stock.exchangeMarket;
-    const [m, fund] = await Promise.all([
+    const isPreOpenWindowNow =
+      batchType === 'MORNING_BATCH' &&
+      nowIst.minutesOfDay >= NEWS_DESK_CONFIG.PRE_OPEN_WINDOW_START_MIN &&
+      nowIst.minutesOfDay <= NEWS_DESK_CONFIG.PRE_OPEN_WINDOW_END_MIN;
+
+    const [m, fund, bars1m, preOpenQuote, resolvedUrl] = await Promise.all([
       fetchChartMetrics(stock.symbol, stockMarket, true),
       fetchLiveFundamentals(stock.symbol, stockMarket),
+      fetchIntraday1mBars(stock.symbol, stockMarket, '5d'),
+      isPreOpenWindowNow ? fetchNsePreOpenIndicativePrice(stock.symbol, stockMarket) : Promise.resolve(null),
+      resolveOriginalNewsUrl(headline.link, headline.publisherUrl),
     ]);
     if (!m || m.currentPrice <= 0) return null;
 
     const risk = buildSectionRiskLevels(m, 'swing', 'nifty500');
     const mtfInfo = computeDynamicMtfLeverage(m, stock.mtf, fund);
     const isFin = isFinancialSector(stock.sector, stock.name || m.companyName);
-    const marketWindow = computeNewsMarketWindow(headline.publishedAt);
-    const isIlliquid = stockMarket === 'BSE' ? m.avgTurnoverCr < 1.5 : m.avgTurnoverCr < 8;
+    const marketWindow = computeNewsMarketWindow(headline.publishedAt, nowMs);
     const above20 = m.currentPrice >= m.ema20;
     const above50 = m.currentPrice >= m.ema50;
     const above200 = m.currentPrice >= m.ema200;
     const rs1M = round2(m.ret1M - benchRet1M);
-    const catalystType = classifyNewsCatalyst(headline.title);
+    const catalystType = cls.catalystType;
+    const isPositiveSignal = !cls.blocked && cls.sentiment === 'POSITIVE';
+    const isNegativeSignal = cls.sentiment === 'NEGATIVE';
+
+    // Change 2: Real P0 & Priced-In Guard v2
+    const p0Res = findPriceAtNewsP0({
+      bars1m,
+      earliestNewsMs: headline.publishedMs,
+      prevClose: m.prevClose,
+    });
+    const liveOrPreOpenP1 =
+      preOpenQuote && preOpenQuote.preOpenPrice !== null ? preOpenQuote.preOpenPrice : m.currentPrice;
+
+    const pricedIn = evaluatePricedInGuardV2({
+      priceAtNewsP0: p0Res.priceAtNewsP0,
+      latestOrPreOpenP1: liveOrPreOpenP1,
+      prevClose: m.prevClose,
+      dayMovePct: m.dayChangePct,
+      atr14: m.atr14,
+      publishedAtIso: headline.publishedAt,
+      nowMs,
+    });
+
+    if (!targetedStock && !pricedIn.allowed) {
+      return null;
+    }
+
+    // Change 6: Stock Safety Filter (Turnover >= Rs.50 Cr/d, ASM/GSM, Circuit Lock)
+    const stockSafety = evaluateStockSafetyFilter({
+      symbol: stock.symbol,
+      avgTurnoverCr: m.avgTurnoverCr,
+      dayChangePct: m.dayChangePct,
+      dayHigh: m.dayHigh,
+      dayLow: m.dayLow,
+      asmGsmSymbols: asmGsm.symbols,
+      asmGsmFeedAvailable: asmGsm.available,
+    });
+
+    if (!targetedStock && !stockSafety.passed) {
+      return null;
+    }
 
     const roePct = fund?.roePct ?? null;
     const revG = fund?.revenueGrowthPct ?? null;
@@ -4226,29 +4325,20 @@ export async function scanBreakingNewsLive(params: {
     const dte = fund?.debtToEquityRatio ?? null;
     const debtBad = !isFin && dte !== null && dte > 1.5;
 
-    // 1. Fresh Market-Session Catalyst Check (off-market / weekend hours NOT counted)
-    const freshStatus: ParameterStatus =
-      isNegativeSignal || marketWindow.isExpiredClosed
-        ? 'fail'
-        : isPositiveSignal
-          ? 'pass'
-          : 'caution';
+    // 1. Strict Event Catalyst Check (Filler Blocker v2)
+    const freshStatus: ParameterStatus = cls.blocked
+      ? 'fail'
+      : isPositiveSignal
+        ? 'pass'
+        : 'caution';
 
-    // 2. News Impact Window Check (Market Hours Only · Fresh Entry Near CMP · Target 1 > Live Price)
-    const chaseLimit = risk.entryMax + Math.max(m.atr14 * 0.95, risk.entryMax * 0.02);
-    const hasFreshTargetUpside = risk.target1 > m.currentPrice * 1.015;
-    const withinFreshEntryBand =
-      Boolean(risk.buySignalAllowed) && m.currentPrice <= risk.entryMax * 1.015;
-    const impactNotOver =
-      !marketWindow.isExpiredClosed &&
-      Boolean(risk.levelsValid) &&
-      withinFreshEntryBand &&
-      hasFreshTargetUpside &&
-      m.dayChangePct < 7.5 &&
-      m.currentPrice <= chaseLimit &&
-      m.rsi14 <= 65 &&
-      m.currentPrice > risk.stopLoss;
-    const impactParamStatus: ParameterStatus = impactNotOver ? 'pass' : 'fail';
+    // 2. Priced-In Guard v2 (P0 vs P1, ATR% budget, NEWS_IGNORED)
+    const impactParamStatus: ParameterStatus =
+      pricedIn.verdict === 'FRESH'
+        ? 'pass'
+        : pricedIn.verdict === 'PARTIAL'
+          ? 'caution'
+          : 'fail';
 
     // 3. 20 & 50 EMA Uptrend Structure
     const emaStatus: ParameterStatus =
@@ -4278,7 +4368,7 @@ export async function scanBreakingNewsLive(params: {
           ? 'fail'
           : 'caution';
 
-    // 7. Sector-Specific Fundamental Quality (Banking: PAT, ROE, P/B; Non-Banking: ROE, PAT, Sales, Debt)
+    // 7. Sector-Specific Fundamental Quality
     const fundPass = isFin
       ? (roePct !== null && roePct >= 12) || (earnG !== null && earnG >= 8) || (pb !== null && pb > 0 && pb <= 3.5)
       : !debtBad &&
@@ -4290,35 +4380,31 @@ export async function scanBreakingNewsLive(params: {
       : debtBad || (roePct !== null && roePct < 6 && (earnG === null || earnG < 0));
     const fundStatus: ParameterStatus = fundPass ? 'pass' : fundFail ? 'fail' : 'caution';
 
-    // 8. Liquidity & Strict R:R Safety
+    // 8. Liquidity (>= Rs.50 Cr), ASM/GSM & Risk:Reward Safety
     const rrNum = Number(risk.riskReward.split(':')[1] || '0');
     const liqRrStatus: ParameterStatus =
-      !isIlliquid && Boolean(risk.levelsValid) && rrNum >= 1.8
+      stockSafety.passed && Boolean(risk.levelsValid) && rrNum >= 1.5
         ? 'pass'
-        : isIlliquid || !risk.levelsValid
+        : !stockSafety.passed || !risk.levelsValid
           ? 'fail'
           : 'caution';
 
     const parameters: ParameterCheck[] = [
       {
         category: 'News',
-        name: 'Market-Hours Catalyst Window',
-        value: `${marketWindow.entryWindowLabel} · ${catalystType}`,
+        name: 'Strict Catalyst Classifier (v2)',
+        value: `${cls.eventType} · ${headline.sourceTier ?? 'AGGREGATOR'}`,
         status: freshStatus,
-        note: isNegativeSignal
-          ? 'Negative / adverse news detect hui hai — Strong Buy se bahar.'
-          : !marketWindow.isExpiredClosed
-            ? `Active trading session window (${headline.sourceName}). Off-market hours count nahi hote.`
-            : 'Trading session poora ho chuka hai — call auto CLOSED.',
+        note: cls.blocked
+          ? cls.blockReason || 'Blocked by Filler Blocker v2.'
+          : `Verified ${cls.eventType} from ${headline.sourceName}${cls.yoyPatGrowthPct !== null ? ` (PAT YoY ${cls.yoyPatGrowthPct >= 0 ? '+' : ''}${cls.yoyPatGrowthPct}%)` : ''}.`,
       },
       {
         category: 'News',
-        name: 'Entry Window & Priced-In Guard',
-        value: `1D ${m.dayChangePct >= 0 ? '+' : ''}${m.dayChangePct}% · RSI ${m.rsi14}`,
+        name: 'Priced-In & Move-Remaining Guard',
+        value: `${pricedIn.verdict} · Move ${pricedIn.moveSinceNewsPct !== null ? `${pricedIn.moveSinceNewsPct >= 0 ? '+' : ''}${pricedIn.moveSinceNewsPct}%` : DATA_NOT_AVAILABLE}`,
         status: impactParamStatus,
-        note: impactNotOver
-          ? `Entry Window: ${marketWindow.entryWindowLabel} — fresh upside available.`
-          : 'News move priced-in ya session complete — call auto CLOSED.',
+        note: pricedIn.reason,
       },
       {
         category: 'Technical',
@@ -4389,16 +4475,17 @@ export async function scanBreakingNewsLive(params: {
       },
       {
         category: 'Safety',
-        name: 'Liquidity & Risk:Reward Safety',
-        value: `₹${m.avgTurnoverCr.toFixed(1)} Cr/d · R:R ${risk.riskReward}`,
+        name: 'Liquidity (>=₹50Cr) · ASM/GSM · R:R',
+        value: `₹${m.avgTurnoverCr.toFixed(1)} Cr/d · ASM: ${stockSafety.asmGsmStatus}`,
         status: liqRrStatus,
-        note: isIlliquid
-          ? 'Daily turnover kam hai — slippage risk high.'
-          : `Smooth liquidity aur strict SL (${fmtCurrency(risk.stopLoss, m.currency)}).`,
+        note: stockSafety.passed
+          ? `Smooth liquidity, no circuit lock, strict SL (${fmtCurrency(risk.stopLoss, m.currency)}).`
+          : stockSafety.reasons.join(' · '),
       },
     ];
 
     const passCount = parameters.filter((p) => p.status === 'pass').length;
+    const checksLabel = formatChecksLabel(passCount, parameters.length);
     const coreEval = evaluateCandidate(
       stock,
       m,
@@ -4410,99 +4497,206 @@ export async function scanBreakingNewsLive(params: {
       fund
     );
 
-    const newsBonus = isPositiveSignal && !marketWindow.isExpiredClosed ? 0.65 : isNegativeSignal ? -2.2 : 0.15;
+    const newsBonus = isPositiveSignal ? 0.65 : isNegativeSignal ? -2.2 : 0.15;
     let hdRating = round2(Math.max(2.5, Math.min(9.6, coreEval.hdRating + newsBonus)));
-    if (m.isMultiYearWeak || isIlliquid || isNegativeSignal || !risk.levelsValid) {
+    if (m.isMultiYearWeak || !stockSafety.passed || isNegativeSignal || !risk.levelsValid) {
       hdRating = round2(Math.min(hdRating, 5.2));
     }
 
-    const accuracyScore = computeCallAccuracyScore({
-      hdRating,
-      passCount,
-      totalChecks: parameters.length,
-      rrValue: rrNum,
+    const passesSwingRules =
+      !m.isMultiYearWeak &&
+      above50 &&
+      Boolean(risk.levelsValid) &&
+      Boolean(risk.buySignalAllowed) &&
+      hdRating >= 7.0 &&
+      passCount >= 5;
+
+    // Change 4 + Live BTST / Short Swing / Intraday Trade Style Classification
+    const horizon = classifyNewsTradeHorizon({
+      swingRisk: risk,
+      atr14: m.atr14,
+      passesSwingRules,
+      eventType: cls.eventType,
+      pricedInVerdict: pricedIn.verdict,
+      currentPrice: m.currentPrice,
+      dayHigh: m.dayHigh,
+      dayLow: m.dayLow,
       volumeRatio: m.volumeRatio,
-      catalystBoost: isPositiveSignal ? 3 : 0,
+      above20Ema: above20,
+      above50Ema: above50,
+      nowMs,
+      batchType,
+      entryOverridePrice: preOpenQuote?.preOpenPrice ?? null,
+      pullbackOnly: pricedIn.pullbackOnly,
     });
 
-    // Strict Strong Buy & Fresh Intraday Gate: only genuinely verified CMP-ready corporate news stocks qualify!
-    const structuralFailReasons: string[] = [];
-    if (isNegativeSignal) structuralFailReasons.push('negative/adverse news');
-    if (!targetedStock && catalystType === 'Market Catalyst') {
-      structuralFailReasons.push('no concrete corporate catalyst');
+    if (!targetedStock && !horizon.accepted) {
+      return null;
     }
+
+    const finalEntryMin = horizon.entryMin;
+    const finalEntryMax = horizon.entryMax;
+    const finalEntryMid = horizon.entryMid;
+    const finalStopLoss = horizon.stopLoss;
+    const finalTarget1 = horizon.target1;
+    const finalTarget2 = horizon.target2;
+    const finalRiskReward = horizon.riskReward;
+    const finalHorizonType = horizon.callHorizonType === 'REJECTED' ? 'SWING' : horizon.callHorizonType;
+
+    // Strict Strong Buy Quality Gate
+    const structuralFailReasons: string[] = [];
+    if (cls.blocked) structuralFailReasons.push(cls.blockReason || 'blocked headline');
+    if (!pricedIn.allowed) structuralFailReasons.push(pricedIn.reason);
+    if (!stockSafety.passed) structuralFailReasons.push(stockSafety.reasons.join(', '));
+    if (marketFilter.blocked) structuralFailReasons.push(`Market filter blocked (${marketFilter.blockReason})`);
+    if (!horizon.accepted) structuralFailReasons.push(horizon.gateReason);
     if (m.isMultiYearWeak) structuralFailReasons.push('multi-year weak trend');
-    if (isIlliquid) structuralFailReasons.push('low daily liquidity');
     if (!above50) structuralFailReasons.push('price below 50 EMA');
     if (!risk.levelsValid) structuralFailReasons.push('invalid SL/Target hierarchy');
-    if (!risk.buySignalAllowed) structuralFailReasons.push(`not CMP-ready (${risk.actionLabel})`);
-    if (risk.target1 <= m.currentPrice * 1.015) {
-      structuralFailReasons.push('Target 1 already near/below live price');
-    }
-    if (m.currentPrice > risk.entryMax * 1.015) {
-      structuralFailReasons.push('price extended above Entry Zone');
-    }
     if (hdRating < 7.0) structuralFailReasons.push(`HD Rating ${hdRating}/10 (<7.0 Strong Buy gate)`);
 
     const passesStrongBuyQuality =
       structuralFailReasons.length === 0 &&
-      !isNegativeSignal &&
+      !cls.blocked &&
+      pricedIn.allowed &&
+      stockSafety.passed &&
+      horizon.accepted &&
       passCount >= 5;
 
-    // On broad scans, strictly discard stocks that fail Strong Buy or Fresh Entry quality
     if (!targetedStock && !passesStrongBuyQuality) {
       return null;
     }
 
-    const qualityFailReason = !passesStrongBuyQuality
-      ? isEn
-        ? `Closed — failed Strong Buy 8-point filter (${structuralFailReasons.join(', ')}).`
-        : `Closed — Strong Buy 8-point filter pass nahi hua (${structuralFailReasons.join(', ')}).`
-      : undefined;
+    // Compute Session Window & Auto-Close based on Batch Type + Trade Style (INTRADAY / BTST / SWING)
+    const todayIso = nowIst.dateIso;
+    const todayWeekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][nowIst.dow];
+    const todayMon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][nowIst.month - 1];
+    const todayLabel = `${todayWeekday}, ${String(nowIst.day).padStart(2, '0')} ${todayMon}`;
+    const todayCloseUtcMs =
+      Date.UTC(nowIst.year, nowIst.month - 1, nowIst.day, 15, 30, 0, 0) - 5.5 * 60 * 60 * 1000;
+    const btstDates = computeBtstWindowDates(nowMs);
+    const short2to5Dates = computeShortTerm2to5dWindowDates(nowMs, horizon.expiryDays || 4);
 
-    const impactEval = evaluateNewsImpactStatus({
-      newsPublishedAt: headline.publishedAt,
-      newsAgeHours: headline.ageHours,
-      currentPrice: m.currentPrice,
-      dayChangePct: m.dayChangePct,
-      entryMax: risk.entryMax,
-      stopLoss: risk.stopLoss,
-      target1: risk.target1,
+    let entryWindowStartAt = marketWindow.entryWindowStartAt;
+    let entryWindowEndAt = marketWindow.entryWindowEndAt;
+    let autoCloseAt = marketWindow.autoCloseAt;
+    let entryWindowLabel = marketWindow.entryWindowLabel;
+    let tradingSessionDate = marketWindow.tradingDateLabel;
+    let marketSessionStatus = marketWindow.marketSessionStatus;
+
+    if (batchType === 'LIVE_MARKET') {
+      entryWindowStartAt = new Date(nowMs).toISOString();
+      tradingSessionDate = todayLabel;
+      marketSessionStatus = 'LIVE_MARKET_ENTRY';
+      if (finalHorizonType === 'BTST') {
+        entryWindowEndAt = btstDates.nextMorningReviewAtIso;
+        autoCloseAt = btstDates.nextSessionCloseAtIso;
+        entryWindowLabel = `Live BTST · Hold Overnight → ${btstDates.nextTradingDayLabel} 09:15–10:30 AM`;
+      } else if (finalHorizonType === 'SHORT_TERM_2_5D') {
+        entryWindowEndAt = short2to5Dates.autoCloseAtIso;
+        autoCloseAt = short2to5Dates.autoCloseAtIso;
+        entryWindowLabel = `${todayLabel} · 2–5d Momentum (~${horizon.expiryDays}d → ${short2to5Dates.expiryTradingDateLabel})`;
+      } else if (finalHorizonType === 'SWING') {
+        const swingExpiryIso = new Date(nowMs + horizon.expiryDays * 24 * 60 * 60 * 1000).toISOString();
+        entryWindowEndAt = swingExpiryIso;
+        autoCloseAt = swingExpiryIso;
+        entryWindowLabel = `News Swing · ${horizon.holdingWindow}`;
+      } else {
+        entryWindowEndAt = new Date(todayCloseUtcMs).toISOString();
+        autoCloseAt = new Date(todayCloseUtcMs).toISOString();
+        entryWindowLabel = `${todayLabel} · Live Intraday · Exit 03:30 PM`;
+      }
+    } else if (finalHorizonType === 'SHORT_TERM_2_5D') {
+      const startMs = Date.parse(marketWindow.entryWindowStartAt);
+      const smDates = computeShortTerm2to5dWindowDates(
+        Number.isNaN(startMs) ? nowMs : startMs,
+        horizon.expiryDays || 4
+      );
+      autoCloseAt = smDates.autoCloseAtIso;
+      entryWindowLabel = `${marketWindow.tradingDateLabel} · 2–5d Momentum (~${horizon.expiryDays}d → ${smDates.expiryTradingDateLabel})`;
+    } else if (finalHorizonType === 'SWING') {
+      const startMs = Date.parse(marketWindow.entryWindowStartAt);
+      const swingEndIso = new Date(
+        (Number.isNaN(startMs) ? nowMs : startMs) + horizon.expiryDays * 24 * 60 * 60 * 1000
+      ).toISOString();
+      autoCloseAt = swingEndIso;
+      entryWindowLabel = `${marketWindow.tradingDateLabel} · News Swing (${horizon.holdingWindow})`;
+    }
+
+    // Late-Viewer Entry Availability Guard (Move Remaining vs Entry Missed)
+    const entryAvail = evaluateLiveEntryAvailability({
+      entryMin: finalEntryMin,
+      entryMax: finalEntryMax,
+      entryMid: finalEntryMid,
+      stopLoss: finalStopLoss,
+      target1: finalTarget1,
+      priceAtNewsP0: p0Res.priceAtNewsP0,
+      livePrice: m.currentPrice,
+      dayMovePct: m.dayChangePct,
       atr14: m.atr14,
-      rsi14: m.rsi14,
-      currency: m.currency,
-      language,
-      qualityFailReason,
+      isClosed: !passesStrongBuyQuality,
+      nowMs,
+      entryWindowStartAt,
+      pullbackEntryOnly: pricedIn.pullbackOnly,
     });
 
-    // On broad scans, never emit closed / expired / already-extended setups
-    if (!targetedStock && (impactEval.isClosed || impactEval.impactStatus !== 'STRONG_BUY_ACTIVE')) {
+    // On broad LIVE_MARKET scans, never lock a brand-new call whose move is ALREADY missed!
+    if (
+      !targetedStock &&
+      batchType === 'LIVE_MARKET' &&
+      entryAvail.availability === 'ENTRY_MISSED_MOVE_DONE'
+    ) {
       return null;
     }
 
-    const entryRule =
-      impactEval.isClosed
-        ? impactEval.noEntryReason
-        : isEn
-          ? `Session: ${marketWindow.entryWindowLabel}. Enter at 09:15 AM open near ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (${risk.actionLabel}). Do not chase above ${fmtCurrency(round2(chaseLimit), m.currency)}.`
-          : `Session: ${marketWindow.entryWindowLabel}. Subha 09:15 AM open par Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} me entry lein (${risk.actionLabel}); ${fmtCurrency(round2(chaseLimit), m.currency)} ke upar chase mat karein.`;
+    const isClosed = !passesStrongBuyQuality;
+    const callStatus: NewsCallStatus = isClosed
+      ? 'CLOSED'
+      : batchType === 'MORNING_BATCH' && nowMs < Date.parse(entryWindowStartAt)
+        ? preOpenQuote?.preOpenPrice
+          ? 'UPCOMING_OPEN'
+          : 'WAITING'
+        : 'ACTIVE';
 
-    const exitRule = `Exit at 03:30 PM Market Close (or earlier on T1/T2/SL). Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). ${KAB_EXIT_RULE_EXACT} Target 1: ${fmtCurrency(risk.target1, m.currency)} · Trailed SL: ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)} · Target 2: ${fmtCurrency(risk.target2, m.currency)}.`;
+    const impactStatus: NewsImpactStatus = isClosed ? 'NO_ENTRY_EFFECT_OVER' : 'STRONG_BUY_ACTIVE';
+    const noEntryReason = isClosed
+      ? `Closed — ${structuralFailReasons.join('; ')}.`
+      : '';
+
+    const chaseLimit = round2(finalEntryMax * (1 + NEWS_DESK_CONFIG.LIVE_ENTRY_MAX_CHASE_ABOVE_MAX_PCT / 100));
+    const entryRule = isClosed
+      ? noEntryReason
+      : pricedIn.pullbackOnly
+        ? isEn
+          ? `PARTIAL move (${pricedIn.moveSinceNewsPct ?? 0}%) — do NOT chase CMP. Enter only on pullback to locked Zone ${fmtCurrency(finalEntryMin, m.currency)}–${fmtCurrency(finalEntryMax, m.currency)}.`
+          : `PARTIAL move (${pricedIn.moveSinceNewsPct ?? 0}%) — CMP chase mat karein, locked Zone ${fmtCurrency(finalEntryMin, m.currency)}–${fmtCurrency(finalEntryMax, m.currency)} par pullback ka wait karein.`
+        : isEn
+          ? `${entryWindowLabel}. Locked Entry Zone ${fmtCurrency(finalEntryMin, m.currency)}–${fmtCurrency(finalEntryMax, m.currency)}. Do not chase above ${fmtCurrency(chaseLimit, m.currency)}.`
+          : `${entryWindowLabel}. Locked Entry Zone ${fmtCurrency(finalEntryMin, m.currency)}–${fmtCurrency(finalEntryMax, m.currency)} me entry lein; ${fmtCurrency(chaseLimit, m.currency)} ke upar chase mat karein.`;
+
+    const exitRule =
+      finalHorizonType === 'BTST'
+        ? `BTST Overnight Hold: ${horizon.btstOvernightNote || 'Review next morning 09:15–10:30 AM.'} Strict SL ${fmtCurrency(finalStopLoss, m.currency)}. ${KAB_EXIT_RULE_EXACT} T1: ${fmtCurrency(finalTarget1, m.currency)} · T2: ${fmtCurrency(finalTarget2, m.currency)}.`
+        : finalHorizonType === 'SHORT_TERM_2_5D'
+          ? `2–5d Momentum (${horizon.holdingWindow}): Strict SL ${fmtCurrency(finalStopLoss, m.currency)} (${horizon.slLogic}). ${KAB_EXIT_RULE_EXACT} T1: ${fmtCurrency(finalTarget1, m.currency)} · T2: ${fmtCurrency(finalTarget2, m.currency)}.`
+          : finalHorizonType === 'SWING'
+            ? `News Swing (${horizon.holdingWindow}): Strict SL ${fmtCurrency(finalStopLoss, m.currency)} (${horizon.slLogic}). ${KAB_EXIT_RULE_EXACT} T1: ${fmtCurrency(finalTarget1, m.currency)} · T2: ${fmtCurrency(finalTarget2, m.currency)}.`
+            : `Intraday Exit at 03:30 PM (or earlier on T1/T2/SL). Strict SL ${fmtCurrency(finalStopLoss, m.currency)} (${horizon.slLogic}). ${KAB_EXIT_RULE_EXACT} T1: ${fmtCurrency(finalTarget1, m.currency)} · T2: ${fmtCurrency(finalTarget2, m.currency)}.`;
 
     const rationale = isEn
-      ? `${stock.name} (${m.exchange}) triggered a ${catalystType} catalyst (${marketWindow.entryWindowLabel}) — ${accuracyScore}% accuracy, ${passCount}/8 checks passed (HD Rating ${hdRating}/10).`
-      : `${stock.name} (${m.exchange}) me ${catalystType} news aayi hai (${marketWindow.entryWindowLabel}) — ${accuracyScore}% accuracy, ${passCount}/8 checks pass (HD Rating ${hdRating}/10).`;
+      ? `${stock.name} (${m.exchange}) — ${cls.eventType} [${finalHorizonType}] (${checksLabel}, HD Rating ${hdRating}/10). ${horizon.horizonReason}`
+      : `${stock.name} (${m.exchange}) — ${cls.eventType} [${finalHorizonType}] (${checksLabel}, HD Rating ${hdRating}/10). ${horizon.horizonReason}`;
 
-    const entryMid = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
     const liveReturnPct =
-      impactEval.callStatus === 'UPCOMING_OPEN'
+      callStatus === 'UPCOMING_OPEN' || callStatus === 'WAITING'
         ? 0
-        : entryMid > 0
-          ? round2(((m.currentPrice - entryMid) / entryMid) * 100)
+        : finalEntryMid > 0
+          ? round2(((m.currentPrice - finalEntryMid) / finalEntryMid) * 100)
           : 0;
 
+    const lockedIso = new Date(nowMs).toISOString();
     const setup: NewsCatalystSetup = {
-      id: `news_${stockMarket}_${stock.symbol}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `news_${batchType === 'LIVE_MARKET' ? 'LIVE_' : ''}${stockMarket}_${stock.symbol}_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
       symbol: stock.symbol,
       companyName: m.companyName || stock.name,
       exchange: m.exchange,
@@ -4513,46 +4707,80 @@ export async function scanBreakingNewsLive(params: {
       dayChangePct: m.dayChangePct,
       asOfDate: m.asOfDate,
       hdRating,
-      accuracyScore,
+      checksLabel,
       passCount,
       totalChecks: parameters.length,
-      impactStatus: impactEval.impactStatus,
-      noEntryReason: impactEval.noEntryReason,
+      impactStatus,
+      noEntryReason,
       newsHeadline: headline.title,
       newsSource: headline.sourceName,
-      newsUrl: headline.link,
+      newsSourceTier: headline.sourceTier ?? getNewsSourceTier(headline.sourceName, resolvedUrl).tier,
+      newsUrl: resolvedUrl || headline.link,
       newsPublishedAt: headline.publishedAt,
       newsAgeHours: headline.ageHours,
       catalystType,
-      impactWindowLabel: impactEval.impactWindowLabel,
-      tradingSessionDate: marketWindow.tradingDateLabel,
-      marketSessionStatus: marketWindow.marketSessionStatus,
-      entryWindowStartAt: marketWindow.entryWindowStartAt,
-      entryWindowEndAt: marketWindow.entryWindowEndAt,
-      autoCloseAt: marketWindow.autoCloseAt,
-      entryWindowLabel: marketWindow.entryWindowLabel,
-      callStatus: impactEval.callStatus,
-      isClosed: impactEval.isClosed,
-      calledAt: new Date().toISOString(),
-      closedAt: impactEval.isClosed ? new Date().toISOString() : undefined,
-      closedPrice: impactEval.isClosed ? m.currentPrice : undefined,
-      closedReason: impactEval.isClosed ? impactEval.noEntryReason : undefined,
-      entryPriceRef: entryMid,
-      trailedSl: impactEval.callStatus === 'TARGET_1_HIT' ? risk.trailedSlAfterT1 : undefined,
+      eventType: cls.eventType,
+      yoyPatGrowthPct: cls.yoyPatGrowthPct,
+      qoqPatGrowthPct: cls.qoqPatGrowthPct,
+      yoyRevenueGrowthPct: cls.yoyRevenueGrowthPct,
+      batchType,
+      lockedAt: lockedIso,
+      atr14Ref: m.atr14,
+      entryAvailability: entryAvail.availability,
+      entryAvailabilityReason: entryAvail.reason,
+      t1ProgressPct: entryAvail.t1ProgressPct,
+      priceAtNewsP0: pricedIn.priceAtNewsP0,
+      moveSinceNewsPct: pricedIn.moveSinceNewsPct,
+      gapPct: pricedIn.gapPct,
+      pricedInVerdict: pricedIn.verdict,
+      pullbackEntryOnly: pricedIn.pullbackOnly,
+      preOpenPrice: preOpenQuote?.preOpenPrice ?? null,
+      preOpenStatus:
+        preOpenQuote?.source === 'NSE_PRE_OPEN'
+          ? 'LIVE_PRE_OPEN'
+          : isPreOpenWindowNow
+            ? 'DATA_NOT_AVAILABLE'
+            : 'NOT_PRE_OPEN_WINDOW',
+      callHorizonType: finalHorizonType,
+      retaggedFromIntraday: horizon.retaggedFromIntraday,
+      intradayGateNote: horizon.gateReason,
+      horizonReason: horizon.horizonReason,
+      btstOvernightNote: horizon.btstOvernightNote,
+      marketFilterStatusLabel: marketFilter.statusLabel,
+      asmGsmStatus: stockSafety.asmGsmStatus,
+      dailyTurnoverCr: stockSafety.turnoverCr,
+      impactWindowLabel:
+        callStatus === 'WAITING'
+          ? `WAITING · Pre-Open ${DATA_NOT_AVAILABLE}`
+          : entryWindowLabel,
+      tradingSessionDate,
+      marketSessionStatus,
+      entryWindowStartAt,
+      entryWindowEndAt,
+      autoCloseAt,
+      entryWindowLabel,
+      callStatus,
+      isClosed,
+      calledAt: lockedIso,
+      closedAt: isClosed ? lockedIso : undefined,
+      closedPrice: isClosed ? m.currentPrice : undefined,
+      closedReason: isClosed ? noEntryReason : undefined,
+      entryPriceRef: finalEntryMid,
+      trailedSl: undefined,
       liveReturnPct,
-      outcome: impactEval.callStatus === 'SL_HIT' ? 'LOSS' : impactEval.isClosed ? 'NEUTRAL' : undefined,
+      outcome: isClosed ? 'NEUTRAL' : undefined,
       actionLabel: risk.actionLabel,
       levelsValid: risk.levelsValid,
-      entryMin: risk.entryMin,
-      entryMax: risk.entryMax,
-      stopLoss: risk.stopLoss,
-      target1: risk.target1,
-      target2: risk.target2,
-      riskReward: risk.riskReward,
-      holdingWindow: 'Open 09:15 AM → Close 03:30 PM',
-      expiryDays: 1,
-      slLogic: risk.slLogic,
-      targetLogic: risk.targetLogic,
+      entryMin: finalEntryMin,
+      entryMax: finalEntryMax,
+      stopLoss: finalStopLoss,
+      target1: finalTarget1,
+      target2: finalTarget2,
+      riskReward: finalRiskReward,
+      holdingWindow: horizon.holdingWindow,
+      expiryDays: horizon.expiryDays,
+      slLogic: horizon.slLogic,
+      targetLogic: horizon.targetLogic,
       entryRule,
       exitRule,
       rationale,
@@ -4562,13 +4790,15 @@ export async function scanBreakingNewsLive(params: {
         news: isPositiveSignal ? 8.8 : 7.0,
       },
       mtfLeverage: mtfInfo.label,
+      retentionUntil: new Date(nowMs + NEWS_DESK_CONFIG.RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString(),
+      healthStatus: 'INTACT',
       sources: [
-        ...(headline.link
+        ...(resolvedUrl || headline.link
           ? [
               {
                 index: 1,
                 title: headline.title,
-                uri: headline.link,
+                uri: resolvedUrl || headline.link,
                 domain: headline.sourceName.toLowerCase().replace(/\s+/g, '') || 'news.google.com',
               },
             ]
@@ -4580,7 +4810,7 @@ export async function scanBreakingNewsLive(params: {
           domain: 'finance.yahoo.com',
         },
       ],
-      liveCheckedAt: new Date().toISOString(),
+      liveCheckedAt: lockedIso,
     };
 
     return setup;
@@ -4592,23 +4822,28 @@ export async function scanBreakingNewsLive(params: {
       if (a.impactStatus !== b.impactStatus) {
         return a.impactStatus === 'STRONG_BUY_ACTIVE' ? -1 : 1;
       }
-      return (b.accuracyScore ?? 0) - (a.accuracyScore ?? 0) || b.hdRating - a.hdRating;
+      return b.hdRating - a.hdRating;
     });
 
   const activeStrongBuyCount = setups.filter((s) => s.impactStatus === 'STRONG_BUY_ACTIVE').length;
   const expiredNoEntryCount = setups.filter((s) => s.impactStatus === 'NO_ENTRY_EFFECT_OVER').length;
 
+  const filterNote = marketFilter.blocked
+    ? `${marketFilter.statusLabel} (BUY paused: ${marketFilter.blockReason})`
+    : marketFilter.statusLabel;
+
+  const modeLabel = batchType === 'LIVE_MARKET' ? 'Live Market News' : 'Morning Batch';
   const marketNote =
     setups.length === 0
       ? isEn
-        ? `Scanned ${allHeadlines.length} headlines (NSE + BSE). No stock currently passes all 8 Strong Buy checks for next open-to-close session.`
-        : `${allHeadlines.length} headlines (NSE + BSE) scan ki gayi. Abhi koi bhi stock pure 8-point Strong Buy filter pass nahi kar raha.`
+        ? `${filterNote} · ${modeLabel}: Scanned ${allHeadlines.length} headlines (NSE + BSE). No stock currently passes all strict catalyst, Priced-In, and ATR checks.`
+        : `${filterNote} · ${modeLabel}: ${allHeadlines.length} headlines (NSE + BSE) scan ki gayi. Abhi koi stock strict catalyst, Priced-In aur ATR filter pass nahi kar raha.`
       : isEn
-        ? `Scanned ${allHeadlines.length} headlines (NSE + BSE), verified ${matchedEntries.length} stocks: ${activeStrongBuyCount} Ranked Active/Open, ${expiredNoEntryCount} Closed.`
-        : `${allHeadlines.length} headlines (NSE + BSE) scan karke ${matchedEntries.length} stocks verify kiye: ${activeStrongBuyCount} Ranked Live/Open, ${expiredNoEntryCount} Closed.`;
+        ? `${filterNote} · ${modeLabel}: Scanned ${allHeadlines.length} headlines, verified ${matchedEntries.length} stocks — ${activeStrongBuyCount} locked.`
+        : `${filterNote} · ${modeLabel}: ${allHeadlines.length} headlines scan karke ${matchedEntries.length} stocks verify kiye — ${activeStrongBuyCount} lock hue.`;
 
   return {
-    scannedAt: new Date().toISOString(),
+    scannedAt: new Date(nowMs).toISOString(),
     market,
     language,
     totalHeadlinesScanned: allHeadlines.length,
@@ -4616,6 +4851,8 @@ export async function scanBreakingNewsLive(params: {
     activeStrongBuyCount,
     expiredNoEntryCount,
     marketNote,
+    marketFilter,
+    confirmEntryEnabled: NEWS_DESK_CONFIG.CONFIRM_ENTRY,
     setups,
   };
 }
@@ -4625,7 +4862,7 @@ export async function recheckNewsSetupsLive(
     id: string;
     symbol: string;
     exchange?: string;
-    currency?: '₹' | '$';
+    currency?: '₹';
     entryMax: number;
     stopLoss: number;
     target1: number;
@@ -4652,7 +4889,7 @@ export async function recheckNewsSetupsLive(
     const dayChangePct = m?.dayChangePct ?? 0;
     const atr14 = m?.atr14 ?? latestPrice * 0.025;
     const rsi14 = m?.rsi14 ?? 55;
-    const currency: '₹' | '$' = s.currency === '$' ? '$' : '₹';
+    const currency: '₹' = '₹';
 
     // Re-verify live structural Strong Buy gates so weak/illiquid stocks never flip to STRONG_BUY_ACTIVE on recheck
     const structuralFailReasons: string[] = [];

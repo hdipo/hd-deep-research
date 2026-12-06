@@ -3,8 +3,10 @@ export const APP_VERSION = (
   '1.1.0'
 ).trim();
 export const DEFAULT_GITHUB_REPO_URL = 'https://github.com/hdipo/hd-deep-research';
-export const DEFAULT_SHARED_BACKEND_URL =
-  'https://ais-pre-2k7kerau3t33iwfz2q7qjf-273113077839.asia-northeast1.run.app';
+export const DEFAULT_SHARED_BACKEND_URL = (
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL ||
+  'https://ais-pre-2k7kerau3t33iwfz2q7qjf-273113077839.asia-northeast1.run.app'
+).trim();
 
 export interface FeaturedTopic {
   category: string;

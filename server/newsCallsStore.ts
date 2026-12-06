@@ -1,610 +1,832 @@
-import fs from 'fs';
-import path from 'path';
-import type {
-  NewsCallStatus,
-  NewsCallsRecordSummary,
-  NewsCatalystSetup,
-  NewsDeskScanResponse,
-  NewsRecheckUpdate,
-  ResearchLanguage,
-  SwingMarket,
-} from '../src/types.ts';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
-  computeCallAccuracyScore,
-  computeNewsMarketWindow,
-  computeTrailingSlAfterT1,
-  fetchChartMetrics,
-  fmtCurrency,
-  getNewsCollectionWindowState,
-  isNoiseTickerHeadline,
-  KAB_EXIT_RULE_EXACT,
-  mapWithConcurrency,
-  recheckNewsSetupsLive,
-  round2,
-  scanBreakingNewsLive,
-} from './marketEngine.ts';
+  NEWS_DESK_CONFIG,
+  getIstClock,
+  isNseTradingDay,
+  resolveNewsTradeDate,
+} from './newsDeskConfig.ts';
+import {
+  buildLiveDocId,
+  buildMorningDocId,
+  computeDayRiskStateV3,
+  computeExpiresAtIso,
+  computeLedgerMetricsV3,
+  getPipelineStageAtUtcMs,
+} from './newsIntradayEngine.ts';
+import {
+  buildPipelineStatusSnapshotV1,
+  createEmptyPipelineTelemetry,
+  isPipelineStatusPanelEnabled,
+  type NewsPipelineTelemetryState,
+} from './newsPipelineStatus.ts';
+import {
+  CALL_REMOVED_CANCEL_ORDER_MESSAGE,
+  classifyRejectReasonToWaitInfo,
+  computeEntryOnlyLedgerMetricsV2,
+  computeWaitExpiresAtIstV2,
+  createEmptyDebugCounterRecordV2,
+  filterActiveWaitItemsServerIstV2,
+  filterEntryOnlyClosedLedgerV2,
+  isEntryOnlyLedgerEnabled,
+  isWaitList1DayEnabled,
+  isWatchlistVisibleEnabled,
+  makeNewsWaitDocId,
+} from './newsLifecycleV2.ts';
+import type {
+  NewsDebugCounterRecord,
+  NewsIntradayCall,
+  NewsIntradayDeskResponse,
+  NewsIntradayStatus,
+  NewsMarketRegimeSnapshot,
+  NewsPipelineStatusSnapshot,
+  NewsRejectRecord,
+  NewsIntradaySide,
+  NewsWaitItem,
+  NewsWaitReasonCode,
+  NewsWaitStage,
+} from '../src/types.ts';
 
-const NEWS_CALLS_FILE = path.resolve(process.cwd(), 'data', 'news-calls.json');
-const RETENTION_DAYS = 90;
+/**
+ * MASTER SPEC v3.1.1 — Persistent + Firestore-Mirrored News Intraday Store
+ *
+ * - Persists state atomically to data/news-v3-ledger.json so restarts never wipe
+ *   overnight WATCHLIST / DRAFT / locked calls or 90-day ledger (auto-disabled
+ *   during unit tests when clearNewsStoreV3ForTest() is invoked).
+ * - ZERO in-process setInterval timers (driven strictly by Cloud Scheduler POST /api/tick
+ *   and owner-only POST /api/owner/news/force-tick).
+ * - Collections modeled 1:1 with Firestore:
+ *     1. news_intraday_calls (Doc ID: {tradeDate}_{SYMBOL} or {tradeDate}_{SYMBOL}_LIVE)
+ *     2. news_rejects        (90-day TTL on expiresAt)
+ * - Once a call is locked (PENDING+), its entry, sl, target, risk, rr, tradeDate, symbol,
+ *   source, and createdAt are strictly immutable.
+ */
 
-interface NewsCallsStore {
-  version: number;
-  updatedAt: string;
-  calls: NewsCatalystSetup[];
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const NEWS_V3_STORE_PATH = path.resolve(__dirname, '..', 'data', 'news-v3-ledger.json');
+
+let diskPersistenceEnabled = process.env.NODE_ENV !== 'test';
+let storeHydrated = false;
+
+const TERMINAL_STATUSES = new Set<NewsIntradayStatus>([
+  'TARGET_HIT',
+  'SL_HIT',
+  'NOT_TRIGGERED',
+  'MISSED_MOVE',
+  'CLOSED_1515',
+]);
+
+const LOCKED_OR_TERMINAL_STATUSES = new Set<NewsIntradayStatus>([
+  'PENDING',
+  'TRIGGERED',
+  'TARGET_HIT',
+  'SL_HIT',
+  'NOT_TRIGGERED',
+  'MISSED_MOVE',
+  'CLOSED_1515',
+]);
+
+const callsById = new Map<string, NewsIntradayCall>();
+const rejectsById = new Map<string, NewsRejectRecord>();
+const waitItemsById = new Map<string, NewsWaitItem>();
+const debugCountersByDate = new Map<string, NewsDebugCounterRecord>();
+
+let lastTickAtIso: string | null = null;
+let lastTickStage = 'IDLE';
+let pipelineTelemetry: NewsPipelineTelemetryState = createEmptyPipelineTelemetry();
+let marketRegimeSnapshot: NewsMarketRegimeSnapshot = {
+  niftyGapPct: null,
+  indiaVix: null,
+  buyBlocked: false,
+  sellHalfQty: false,
+  note: 'Awaiting 09:12 NSE pre-open market regime check.',
+  checkedAt: '',
+};
+
+export function makeNewsCallDocId(
+  tradeDate: string,
+  symbol: string,
+  source: 'MORNING' | 'LIVE'
+): string {
+  return source === 'LIVE'
+    ? buildLiveDocId(tradeDate, symbol)
+    : buildMorningDocId(tradeDate, symbol);
 }
 
-function readNewsStore(): NewsCallsStore {
+export function computeExpiresAt90Days(createdAtMs: number): string {
+  return computeExpiresAtIso(new Date(createdAtMs).toISOString(), NEWS_DESK_CONFIG.RETENTION_DAYS);
+}
+
+export function isTerminalNewsStatus(status: NewsIntradayStatus): boolean {
+  return TERMINAL_STATUSES.has(status);
+}
+
+function hydrateNewsStoreFromDiskOnce(): void {
+  if (storeHydrated) return;
+  storeHydrated = true;
+  if (!diskPersistenceEnabled) return;
   try {
-    if (fs.existsSync(NEWS_CALLS_FILE)) {
-      const raw = fs.readFileSync(NEWS_CALLS_FILE, 'utf-8');
-      const parsed = JSON.parse(raw) as NewsCallsStore;
-      if (parsed && Array.isArray(parsed.calls)) {
-        const cleaned = parsed.calls.filter((c) => {
-          if (!c || !c.symbol) return false;
-          // Drop legacy filler/market-wrap active calls that slipped in before strict corporate catalyst filter
-          if (!c.isClosed && isNoiseTickerHeadline(c.newsHeadline || '')) return false;
-          return true;
-        });
-        return { ...parsed, calls: cleaned };
+    if (!fs.existsSync(NEWS_V3_STORE_PATH)) return;
+    const raw = fs.readFileSync(NEWS_V3_STORE_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as {
+      calls?: NewsIntradayCall[];
+      rejects?: NewsRejectRecord[];
+      waitItems?: NewsWaitItem[];
+      debugCounters?: NewsDebugCounterRecord[];
+      lastTickAtIso?: string | null;
+      lastTickStage?: string;
+      marketRegimeSnapshot?: NewsMarketRegimeSnapshot;
+      pipelineTelemetry?: Partial<NewsPipelineTelemetryState>;
+    };
+    if (Array.isArray(parsed.calls)) {
+      for (const c of parsed.calls) {
+        if (c && typeof c.id === 'string' && c.id) {
+          callsById.set(c.id, c);
+        }
       }
     }
+    if (Array.isArray(parsed.rejects)) {
+      for (const r of parsed.rejects) {
+        if (r && typeof r.id === 'string' && r.id) {
+          rejectsById.set(r.id, r);
+        }
+      }
+    }
+    if (Array.isArray(parsed.waitItems)) {
+      for (const w of parsed.waitItems) {
+        if (w && typeof w.id === 'string' && w.id) {
+          waitItemsById.set(w.id, w);
+        }
+      }
+    }
+    if (Array.isArray(parsed.debugCounters)) {
+      for (const d of parsed.debugCounters) {
+        if (d && typeof d.tradeDate === 'string' && d.tradeDate) {
+          debugCountersByDate.set(d.tradeDate, d);
+        }
+      }
+    }
+    if (typeof parsed.lastTickAtIso === 'string') lastTickAtIso = parsed.lastTickAtIso;
+    if (typeof parsed.lastTickStage === 'string' && parsed.lastTickStage) {
+      lastTickStage = parsed.lastTickStage;
+    }
+    if (parsed.marketRegimeSnapshot && typeof parsed.marketRegimeSnapshot === 'object') {
+      marketRegimeSnapshot = { ...marketRegimeSnapshot, ...parsed.marketRegimeSnapshot };
+    }
+    if (parsed.pipelineTelemetry && typeof parsed.pipelineTelemetry === 'object') {
+      pipelineTelemetry = { ...createEmptyPipelineTelemetry(), ...parsed.pipelineTelemetry };
+    }
   } catch {
-    // Fall back cleanly to empty store
+    // Ignore corrupted or unreadable local cache and start clean
   }
-  return { version: 2, updatedAt: new Date().toISOString(), calls: [] };
 }
 
-function writeNewsStore(store: NewsCallsStore): void {
+export function reloadNewsStoreV3FromDisk(): void {
+  callsById.clear();
+  rejectsById.clear();
+  waitItemsById.clear();
+  debugCountersByDate.clear();
+  lastTickAtIso = null;
+  lastTickStage = 'IDLE';
+  pipelineTelemetry = createEmptyPipelineTelemetry();
+  storeHydrated = false;
+  hydrateNewsStoreFromDiskOnce();
+}
+
+function persistNewsStoreToDisk(): void {
+  if (!diskPersistenceEnabled) return;
   try {
-    const dir = path.dirname(NEWS_CALLS_FILE);
+    const dir = path.dirname(NEWS_V3_STORE_PATH);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    const tmpPath = `${NEWS_CALLS_FILE}.tmp`;
-    fs.writeFileSync(
-      tmpPath,
-      JSON.stringify({ ...store, updatedAt: new Date().toISOString() }, null, 2),
-      'utf-8'
+    const payload = JSON.stringify(
+      {
+        version: '3.1.1',
+        updatedAt: new Date().toISOString(),
+        lastTickAtIso,
+        lastTickStage,
+        marketRegimeSnapshot,
+        pipelineTelemetry,
+        calls: Array.from(callsById.values()),
+        rejects: Array.from(rejectsById.values()).slice(-600),
+        waitItems: Array.from(waitItemsById.values()).slice(-300),
+        debugCounters: Array.from(debugCountersByDate.values()).slice(-30),
+      },
+      null,
+      2
     );
-    fs.renameSync(tmpPath, NEWS_CALLS_FILE);
-  } catch (err) {
-    console.error('Failed to persist news-calls.json:', err);
+    const tmpPath = `${NEWS_V3_STORE_PATH}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpPath, payload, 'utf-8');
+    fs.renameSync(tmpPath, NEWS_V3_STORE_PATH);
+  } catch {
+    // Best-effort atomic disk snapshot
   }
 }
 
-function normalizeMarket(exchange?: string): SwingMarket {
-  return String(exchange || '').toUpperCase() === 'BSE' ? 'BSE' : 'NSE';
+hydrateNewsStoreFromDiskOnce();
+
+export function setMarketRegimeSnapshotV3(snapshot: NewsMarketRegimeSnapshot): void {
+  hydrateNewsStoreFromDiskOnce();
+  marketRegimeSnapshot = { ...snapshot };
+  persistNewsStoreToDisk();
 }
 
-function parseRrNum(rr?: string): number {
-  const m = String(rr || '').match(/1\s*:\s*([0-9.]+)/);
-  return m ? Number(m[1]) || 0 : 0;
+export function getMarketRegimeSnapshotV3(): NewsMarketRegimeSnapshot {
+  hydrateNewsStoreFromDiskOnce();
+  return { ...marketRegimeSnapshot };
 }
 
-function ensureNewsAccuracy(call: NewsCatalystSetup): number {
-  if (typeof call.accuracyScore === 'number' && Number.isFinite(call.accuracyScore) && call.accuracyScore > 0) {
-    return Math.round(call.accuracyScore);
+export function recordNewsTickMetaV3(stage: string, nowUtcMs = Date.now()): void {
+  hydrateNewsStoreFromDiskOnce();
+  lastTickAtIso = new Date(nowUtcMs).toISOString();
+  lastTickStage = stage;
+  persistNewsStoreToDisk();
+}
+
+export function recordNewsPipelineTelemetryV1(patch: {
+  tradeDate: string;
+  nowUtcMs?: number;
+  isIngestRun?: boolean;
+  fetched?: number;
+  verified?: number;
+  scorePassed?: number;
+  pricedInPassed?: number;
+  liquidityPassed?: number;
+}): void {
+  hydrateNewsStoreFromDiskOnce();
+  const nowIso = new Date(patch.nowUtcMs ?? Date.now()).toISOString();
+  const sameTradeDate = pipelineTelemetry.tradeDate === patch.tradeDate;
+  const base = sameTradeDate ? { ...pipelineTelemetry } : createEmptyPipelineTelemetry();
+  base.tradeDate = patch.tradeDate;
+  if (patch.isIngestRun) {
+    base.lastIngestAtIso = nowIso;
   }
-  return computeCallAccuracyScore({
-    hdRating: call.hdRating,
-    passCount: call.passCount,
-    totalChecks: call.totalChecks,
-    rrValue: parseRrNum(call.riskReward),
-    catalystBoost: call.catalystType && call.catalystType !== 'Market Catalyst' ? 3 : 1,
+  if (typeof patch.fetched === 'number') {
+    base.newsFetchedCount = patch.fetched;
+    base.fetched = patch.fetched;
+  }
+  if (typeof patch.verified === 'number') {
+    base.verified = patch.verified;
+  }
+  if (typeof patch.scorePassed === 'number') {
+    base.scorePassed = patch.scorePassed;
+  }
+  if (typeof patch.pricedInPassed === 'number') {
+    base.pricedInPassed = patch.pricedInPassed;
+  }
+  if (typeof patch.liquidityPassed === 'number') {
+    base.liquidityPassed = patch.liquidityPassed;
+  }
+  pipelineTelemetry = base;
+  persistNewsStoreToDisk();
+}
+
+export function getPipelineStatusSnapshotV3(params?: {
+  nowUtcMs?: number;
+  cronSecretRaw?: string | undefined;
+}): NewsPipelineStatusSnapshot {
+  hydrateNewsStoreFromDiskOnce();
+  const nowUtcMs = params?.nowUtcMs ?? Date.now();
+  const activeTradeDate = resolveNewsTradeDate(nowUtcMs);
+  const tradeDateCalls = listCallsForTradeDateV3(activeTradeDate, 'MORNING');
+  const watchlistCount = tradeDateCalls.filter(
+    (c) => c.status === 'WATCHLIST' || c.status === 'DRAFT' || c.status === 'PENDING' || c.status === 'TRIGGERED'
+  ).length;
+  const tradeDateRejects = listRejectsV3(activeTradeDate);
+  const effectiveTelemetry: NewsPipelineTelemetryState =
+    pipelineTelemetry.tradeDate === activeTradeDate
+      ? pipelineTelemetry
+      : {
+          ...createEmptyPipelineTelemetry(),
+          lastIngestAtIso: pipelineTelemetry.lastIngestAtIso,
+        };
+
+  return buildPipelineStatusSnapshotV1({
+    telemetry: effectiveTelemetry,
+    watchlistCount,
+    rejects: tradeDateRejects,
+    nowUtcMs,
+    cronSecretRaw: params && 'cronSecretRaw' in params ? params.cronSecretRaw : process.env.CRON_SECRET,
   });
 }
 
-// Static lock key: ONE locked call per stock per trading session (NEVER swapped/duplicated by new headlines!)
-function sessionLockKey(setup: Pick<NewsCatalystSetup, 'symbol' | 'tradingSessionDate' | 'newsPublishedAt'>): string {
-  const sessionDate =
-    setup.tradingSessionDate || computeNewsMarketWindow(setup.newsPublishedAt).tradingDateLabel;
-  return `${setup.symbol.trim().toUpperCase()}:${sessionDate}`;
+export function recordDebugCounterDeltaV2(params: {
+  tradeDate: string;
+  nowUtcMs?: number;
+  newsAayiDelta?: number;
+  callBaniDelta?: number;
+  entryHuiDelta?: number;
+  reasonCode?: NewsWaitReasonCode;
+}): NewsDebugCounterRecord {
+  hydrateNewsStoreFromDiskOnce();
+  const nowMs = params.nowUtcMs ?? Date.now();
+  const existing =
+    debugCountersByDate.get(params.tradeDate) ??
+    createEmptyDebugCounterRecordV2(params.tradeDate, nowMs);
+  const next: NewsDebugCounterRecord = {
+    ...existing,
+    newsAayi: existing.newsAayi + (params.newsAayiDelta ?? 0),
+    callBani: existing.callBani + (params.callBaniDelta ?? 0),
+    entryHui: existing.entryHui + (params.entryHuiDelta ?? 0),
+    kaaranWiseGinti: { ...existing.kaaranWiseGinti },
+    updatedAt: new Date(nowMs).toISOString(),
+  };
+  if (params.reasonCode) {
+    next.kaaranWiseGinti[params.reasonCode] = (next.kaaranWiseGinti[params.reasonCode] ?? 0) + 1;
+  }
+  debugCountersByDate.set(params.tradeDate, next);
+  persistNewsStoreToDisk();
+  return { ...next, kaaranWiseGinti: { ...next.kaaranWiseGinti } };
 }
 
-export function refreshNewsCallWithPrice(
-  call: NewsCatalystSetup,
-  livePrice: number | null,
-  prevClose: number | null,
-  dayChangePct: number | null,
-  nowMs: number = Date.now()
-): NewsCatalystSetup {
+export function getDebugCountersV2(nowUtcMs = Date.now()): NewsDebugCounterRecord[] {
+  hydrateNewsStoreFromDiskOnce();
+  const out: NewsDebugCounterRecord[] = [];
+  for (const rec of debugCountersByDate.values()) {
+    const expMs = Date.parse(rec.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= nowUtcMs) continue;
+    out.push({ ...rec, kaaranWiseGinti: { ...rec.kaaranWiseGinti } });
+  }
+  return out.sort((a, b) => b.tradeDate.localeCompare(a.tradeDate));
+}
+
+export function recordWaitItemV2(params: {
+  tradeDate: string;
+  symbol: string;
+  companyName?: string;
+  side?: NewsIntradaySide | 'NEUTRAL';
+  news: string;
+  newsSource?: string;
+  newsTime?: string | null;
+  filterTime?: string | null;
+  stage: NewsWaitStage;
+  rawReason: string;
+  score?: number | null;
+  nowUtcMs?: number;
+  customHolidays?: ReadonlySet<string>;
+  onCalendarAlert?: (message: string) => void;
+}): NewsWaitItem {
+  hydrateNewsStoreFromDiskOnce();
+  const nowMs = params.nowUtcMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const marketWindow = computeNewsMarketWindow(call.newsPublishedAt, nowMs);
-  const pubMs = Date.parse(call.newsPublishedAt);
-  const newsAgeHours = Number.isNaN(pubMs)
-    ? call.newsAgeHours
-    : Math.max(0, round2((nowMs - pubMs) / (60 * 60 * 1000)));
+  const id = makeNewsWaitDocId(params.tradeDate, params.symbol);
+  const cleanSym =
+    String(params.symbol || 'UNKNOWN')
+      .trim()
+      .toUpperCase()
+      .replace(/\.(NS|BO)$/i, '')
+      .replace(/[^A-Z0-9&-]/g, '') || 'UNKNOWN';
 
-  const entryRef =
-    call.entryPriceRef && call.entryPriceRef > 0
-      ? call.entryPriceRef
-      : round2((call.entryMin + call.entryMax) / 2);
+  const { reasonCode, reasonText } = classifyRejectReasonToWaitInfo(params.rawReason);
+  const exp = computeWaitExpiresAtIstV2({
+    tradeDate: params.tradeDate,
+    stage: params.stage,
+    removedAtMs: nowMs,
+    customHolidays: params.customHolidays,
+    onCalendarAlert: params.onCalendarAlert,
+  });
 
-  if (call.isClosed) {
-    const refClose = call.closedPrice && call.closedPrice > 0 ? call.closedPrice : call.currentPrice;
-    return {
-      ...call,
-      newsAgeHours,
-      marketSessionStatus: marketWindow.marketSessionStatus,
-      entryWindowStartAt: marketWindow.entryWindowStartAt,
-      entryWindowEndAt: marketWindow.entryWindowEndAt,
-      autoCloseAt: marketWindow.autoCloseAt,
-      entryWindowLabel: call.entryWindowLabel || marketWindow.entryWindowLabel,
-      liveReturnPct: entryRef > 0 ? round2(((refClose - entryRef) / entryRef) * 100) : call.liveReturnPct ?? 0,
-      liveCheckedAt: nowIso,
-    };
+  const isPostLockOrEntryRemoval =
+    params.stage === 'STAGE2' ||
+    params.stage === 'FALLBACK_0916' ||
+    params.stage === 'ENTRY_WINDOW' ||
+    params.stage === 'LIVE';
+
+  const item: NewsWaitItem = {
+    id,
+    tradeDate: params.tradeDate,
+    symbol: cleanSym,
+    companyName: params.companyName,
+    side: params.side ?? 'NEUTRAL',
+    news: String(params.news || 'Skipped news item').trim().slice(0, 300),
+    newsSource: params.newsSource ? String(params.newsSource).trim().slice(0, 100) : undefined,
+    newsTime: params.newsTime || nowIso,
+    filterTime: params.filterTime || nowIso,
+    removedAt: nowIso,
+    reasonCode,
+    reasonText,
+    stage: params.stage,
+    score: typeof params.score === 'number' && Number.isFinite(params.score) ? params.score : null,
+    expiresAt: exp.expiresAtIso,
+    removalNotice: isPostLockOrEntryRemoval ? CALL_REMOVED_CANCEL_ORDER_MESSAGE : undefined,
+  };
+
+  waitItemsById.set(id, item);
+  recordDebugCounterDeltaV2({
+    tradeDate: params.tradeDate,
+    nowUtcMs: nowMs,
+    reasonCode,
+  });
+  persistNewsStoreToDisk();
+  return { ...item };
+}
+
+export function listActiveWaitItemsV2(nowUtcMs = Date.now()): NewsWaitItem[] {
+  hydrateNewsStoreFromDiskOnce();
+  return filterActiveWaitItemsServerIstV2(Array.from(waitItemsById.values()), nowUtcMs).map((w) => ({
+    ...w,
+  }));
+}
+
+export function getCallByIdV3(id: string): NewsIntradayCall | null {
+  hydrateNewsStoreFromDiskOnce();
+  const found = callsById.get(id);
+  return found ? { ...found } : null;
+}
+
+export function upsertNewsCallV3(next: NewsIntradayCall): NewsIntradayCall {
+  hydrateNewsStoreFromDiskOnce();
+  const existing = callsById.get(next.id);
+  if (!existing) {
+    const saved = { ...next };
+    callsById.set(saved.id, saved);
+    persistNewsStoreToDisk();
+    return { ...saved };
   }
 
-  const p = livePrice && livePrice > 0 ? livePrice : call.currentPrice;
-  const pc = prevClose && prevClose > 0 ? prevClose : call.prevClose;
-  const dc = typeof dayChangePct === 'number' && Number.isFinite(dayChangePct) ? dayChangePct : call.dayChangePct;
-
-  // STRICT PRE-OPEN GUARD: Before the session's 09:15 AM Market Open, NEVER trigger T1, T2, SL, or fake +% call profit!
-  const entryStartMs = Date.parse(marketWindow.entryWindowStartAt);
-  if (!Number.isNaN(entryStartMs) && nowMs < entryStartMs) {
-    return {
-      ...call,
-      accuracyScore: ensureNewsAccuracy(call),
-      tradingSessionDate: call.tradingSessionDate || marketWindow.tradingDateLabel,
-      currentPrice: p,
-      prevClose: pc,
-      dayChangePct: dc,
-      newsAgeHours,
-      impactStatus: 'STRONG_BUY_ACTIVE',
-      noEntryReason: '',
-      impactWindowLabel: marketWindow.statusHeadline,
-      marketSessionStatus: 'NEXT_MARKET_OPEN',
-      entryWindowStartAt: marketWindow.entryWindowStartAt,
-      entryWindowEndAt: marketWindow.entryWindowEndAt,
-      autoCloseAt: marketWindow.autoCloseAt,
-      entryWindowLabel: call.entryWindowLabel || marketWindow.entryWindowLabel,
-      callStatus: 'UPCOMING_OPEN',
-      isClosed: false,
-      entryPriceRef: entryRef,
-      t1HitAt: undefined,
-      t1HitDateLabel: undefined,
-      trailedSl: undefined,
-      closedAt: undefined,
-      closedPrice: undefined,
-      closedReason: undefined,
-      outcome: undefined,
-      liveReturnPct: 0,
-      liveCheckedAt: nowIso,
-    };
+  // Enforce terminal immutability
+  if (TERMINAL_STATUSES.has(existing.status)) {
+    return { ...existing };
   }
 
-  let callStatus: NewsCallStatus = call.callStatus || 'ACTIVE';
-  let isClosed = false;
-  let impactStatus = call.impactStatus;
-  let noEntryReason = call.noEntryReason;
-  let impactWindowLabel = marketWindow.statusHeadline;
-  let t1HitAt = call.t1HitAt;
-  let trailedSl = call.trailedSl;
-  let closedAt = call.closedAt;
-  let closedPrice = call.closedPrice;
-  let closedReason = call.closedReason;
-  let outcome = call.outcome;
+  // Enforce locked-level immutability once status is PENDING+
+  if (LOCKED_OR_TERMINAL_STATUSES.has(existing.status)) {
+    const merged: NewsIntradayCall = {
+      ...existing,
+      status: next.status,
+      statusReason: next.statusReason ?? existing.statusReason,
+      triggeredAt: next.triggeredAt ?? existing.triggeredAt,
+      triggerPrice: next.triggerPrice ?? existing.triggerPrice,
+      liveLtp: next.liveLtp !== undefined ? next.liveLtp : existing.liveLtp,
+      exitTime: next.exitTime ?? existing.exitTime,
+      exitPrice: next.exitPrice ?? existing.exitPrice,
+      grossR: next.grossR ?? existing.grossR,
+      netR: next.netR ?? existing.netR,
+      outcome: next.outcome ?? existing.outcome,
+      updatedAt: next.updatedAt,
+    };
+    callsById.set(merged.id, merged);
+    persistNewsStoreToDisk();
+    return { ...merged };
+  }
 
-  const alreadyHitT1 = Boolean(t1HitAt) || callStatus === 'TARGET_1_HIT';
+  // WATCHLIST / DRAFT -> allow promotion to DRAFT or lock to PENDING with levels & rank
+  const merged: NewsIntradayCall = {
+    ...existing,
+    ...next,
+    id: existing.id,
+    tradeDate: existing.tradeDate,
+    symbol: existing.symbol,
+    source: existing.source,
+    createdAt: existing.createdAt,
+    expiresAt: existing.expiresAt,
+  };
+  callsById.set(merged.id, merged);
+  if (merged.status === 'PENDING' || merged.status === 'TRIGGERED') {
+    waitItemsById.delete(makeNewsWaitDocId(merged.tradeDate, merged.symbol));
+  }
+  persistNewsStoreToDisk();
+  return { ...merged };
+}
 
-  if (!alreadyHitT1) {
-    if (call.stopLoss > 0 && p <= call.stopLoss) {
-      callStatus = 'SL_HIT';
-      isClosed = true;
-      impactStatus = 'NO_ENTRY_EFFECT_OVER';
-      outcome = 'LOSS';
-      closedAt = nowIso;
-      closedPrice = call.stopLoss;
-      closedReason = `Closed (SL Hit) — Stoploss ${fmtCurrency(call.stopLoss, call.currency)} hit hua.`;
-      noEntryReason = closedReason;
-      impactWindowLabel = 'Closed · SL Hit';
-    } else if (call.target2 > 0 && p >= call.target2) {
-      callStatus = 'TARGET_2_HIT';
-      isClosed = true;
-      impactStatus = 'NO_ENTRY_EFFECT_OVER';
-      outcome = 'WIN';
-      t1HitAt = t1HitAt || nowIso;
-      trailedSl = computeTrailingSlAfterT1(entryRef, call.stopLoss, call.trailedSl);
-      closedAt = nowIso;
-      closedPrice = call.target2;
-      closedReason = `Closed (T2 Hit) — Target 2 (${fmtCurrency(call.target2, call.currency)}) achieve hua!`;
-      noEntryReason = closedReason;
-      impactWindowLabel = 'Closed · Target 2 Hit';
-    } else if (call.target1 > 0 && p >= call.target1) {
-      // Apply T1 rule ONCE: book 30%, trail SL up by 50% towards Entry for remaining 70%
-      callStatus = 'TARGET_1_HIT';
-      isClosed = false;
-      t1HitAt = nowIso;
-      trailedSl = computeTrailingSlAfterT1(entryRef, call.stopLoss, call.trailedSl);
-      impactWindowLabel = `T1 Hit · 30% Booked · Trail SL ${fmtCurrency(trailedSl, call.currency)}`;
-      noEntryReason = `${KAB_EXIT_RULE_EXACT} Trailed SL: ${fmtCurrency(trailedSl, call.currency)}.`;
-    } else if (marketWindow.isExpiredClosed) {
-      // Next trading morning (09:15 AM) auto-closes the news session cleanly as CLOSED (not "NO ENTRY")
-      callStatus = 'CLOSED';
-      isClosed = true;
-      impactStatus = 'NO_ENTRY_EFFECT_OVER';
-      closedAt = nowIso;
-      closedPrice = p;
-      const retPct = entryRef > 0 ? round2(((p - entryRef) / entryRef) * 100) : 0;
-      outcome = retPct >= 1.5 ? 'WIN' : retPct <= -1.0 ? 'LOSS' : 'NEUTRAL';
-      closedReason = `Closed — ${marketWindow.tradingDateLabel} trading session complete (${fmtCurrency(p, call.currency)}).`;
-      noEntryReason = closedReason;
-      impactWindowLabel = `Closed · ${marketWindow.tradingDateLabel} session ended`;
-    } else {
-      callStatus = marketWindow.marketSessionStatus === 'NEXT_MARKET_OPEN' ? 'UPCOMING_OPEN' : 'ACTIVE';
-      impactStatus = 'STRONG_BUY_ACTIVE';
-      impactWindowLabel = marketWindow.statusHeadline;
-    }
+export function deleteUnlockedCallV3(id: string): boolean {
+  hydrateNewsStoreFromDiskOnce();
+  const existing = callsById.get(id);
+  if (!existing) return false;
+  if (existing.status !== 'WATCHLIST' && existing.status !== 'DRAFT') {
+    return false;
+  }
+  const deleted = callsById.delete(id);
+  if (deleted) persistNewsStoreToDisk();
+  return deleted;
+}
+
+export function logRejectV3(params: {
+  tradeDate: string;
+  symbol: string;
+  companyName?: string;
+  side?: NewsIntradaySide | 'NEUTRAL';
+  score?: number | null;
+  source: 'MORNING' | 'LIVE';
+  stage: NewsRejectRecord['stage'];
+  newsTitle: string;
+  newsSource: string;
+  newsTime?: string | null;
+  filterTime?: string | null;
+  reason: string;
+  nowUtcMs?: number;
+}): NewsRejectRecord {
+  const nowMs = params.nowUtcMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const cleanSym =
+    (params.symbol || 'UNKNOWN').trim().toUpperCase().replace(/[^A-Z0-9&-]/g, '') || 'UNKNOWN';
+  const hash = crypto
+    .createHash('sha1')
+    .update(`${params.tradeDate}|${cleanSym}|${params.stage}|${params.newsTitle.slice(0, 80)}`)
+    .digest('hex')
+    .slice(0, 8);
+  const id = `rej_${params.tradeDate.replace(/-/g, '')}_${cleanSym.slice(0, 14)}_${hash}`;
+
+  const rec: NewsRejectRecord = {
+    id,
+    tradeDate: params.tradeDate,
+    symbol: cleanSym,
+    source: params.source,
+    stage: params.stage,
+    newsTitle: params.newsTitle.trim().slice(0, 300) || 'Skipped news item',
+    newsSource: params.newsSource.trim().slice(0, 100) || 'Unknown',
+    newsTime: params.newsTime || nowIso,
+    filterTime: params.filterTime || nowIso,
+    reason: params.reason.trim().slice(0, 300),
+    createdAt: nowIso,
+    expiresAt: computeExpiresAt90Days(nowMs),
+  };
+
+  rejectsById.set(rec.id, rec);
+
+  // Part 2: Mirror into news_wait_1d ({tradeDate}_{SYMBOL}) if not already an active locked call
+  const morningCallId = makeNewsCallDocId(params.tradeDate, cleanSym, 'MORNING');
+  const existingMorning = callsById.get(morningCallId);
+  const isAlreadyActiveLocked =
+    existingMorning &&
+    (existingMorning.status === 'PENDING' || existingMorning.status === 'TRIGGERED');
+  if (!isAlreadyActiveLocked && cleanSym !== 'UNKNOWN') {
+    recordWaitItemV2({
+      tradeDate: params.tradeDate,
+      symbol: cleanSym,
+      companyName: params.companyName,
+      side: params.side ?? 'NEUTRAL',
+      news: rec.newsTitle,
+      newsSource: rec.newsSource,
+      newsTime: rec.newsTime,
+      filterTime: rec.filterTime,
+      stage: params.stage,
+      rawReason: rec.reason,
+      score: params.score ?? null,
+      nowUtcMs: nowMs,
+    });
   } else {
-    // T1 already achieved -> SL trailed up by 50% towards Entry (never moved down)
-    const activeTrailedSl = computeTrailingSlAfterT1(entryRef, call.stopLoss, call.trailedSl);
-    trailedSl = activeTrailedSl;
-
-    if (call.target2 > 0 && p >= call.target2) {
-      callStatus = 'TARGET_2_HIT';
-      isClosed = true;
-      impactStatus = 'NO_ENTRY_EFFECT_OVER';
-      outcome = 'WIN';
-      closedAt = nowIso;
-      closedPrice = round2(0.3 * call.target1 + 0.7 * call.target2);
-      closedReason = `Closed (T2 Hit) — 30% T1 (${fmtCurrency(call.target1, call.currency)}) + 70% T2 (${fmtCurrency(call.target2, call.currency)}) achieved!`;
-      noEntryReason = closedReason;
-      impactWindowLabel = 'Closed · Target 2 Hit';
-    } else if (p <= activeTrailedSl) {
-      callStatus = 'T1_CLOSED_PROFIT';
-      isClosed = true;
-      impactStatus = 'NO_ENTRY_EFFECT_OVER';
-      const blended = round2(0.3 * call.target1 + 0.7 * activeTrailedSl);
-      closedAt = nowIso;
-      closedPrice = blended;
-      const retPct = entryRef > 0 ? round2(((blended - entryRef) / entryRef) * 100) : 0;
-      outcome = retPct >= 0 ? 'WIN' : 'NEUTRAL';
-      closedReason = `Closed (T1 Profit Locked) — 30% T1 par book + 70% trailed SL (${fmtCurrency(activeTrailedSl, call.currency)}) par closed.`;
-      noEntryReason = closedReason;
-      impactWindowLabel = 'Closed · T1 Profit Locked';
-    } else if (marketWindow.isExpiredClosed) {
-      callStatus = 'T1_CLOSED_PROFIT';
-      isClosed = true;
-      impactStatus = 'NO_ENTRY_EFFECT_OVER';
-      const blended = round2(0.3 * call.target1 + 0.7 * p);
-      closedAt = nowIso;
-      closedPrice = blended;
-      const retPct = entryRef > 0 ? round2(((blended - entryRef) / entryRef) * 100) : 0;
-      outcome = retPct >= 0 ? 'WIN' : 'NEUTRAL';
-      closedReason = `Closed — T1 30% book ke baad session complete (${fmtCurrency(blended, call.currency)} blended).`;
-      noEntryReason = closedReason;
-      impactWindowLabel = 'Closed · T1 Booked';
-    } else {
-      callStatus = 'TARGET_1_HIT';
-      impactWindowLabel = `T1 Hit · 30% Booked · Trail SL ${fmtCurrency(activeTrailedSl, call.currency)}`;
-    }
+    persistNewsStoreToDisk();
   }
-
-  const refPrice = isClosed && closedPrice && closedPrice > 0 ? closedPrice : p;
-  const liveReturnPct = entryRef > 0 ? round2(((refPrice - entryRef) / entryRef) * 100) : 0;
-
-  return {
-    ...call,
-    accuracyScore: ensureNewsAccuracy(call),
-    tradingSessionDate: call.tradingSessionDate || marketWindow.tradingDateLabel,
-    currentPrice: p,
-    prevClose: pc,
-    dayChangePct: dc,
-    newsAgeHours,
-    impactStatus,
-    noEntryReason,
-    impactWindowLabel,
-    marketSessionStatus: marketWindow.marketSessionStatus,
-    entryWindowStartAt: marketWindow.entryWindowStartAt,
-    entryWindowEndAt: marketWindow.entryWindowEndAt,
-    autoCloseAt: marketWindow.autoCloseAt,
-    entryWindowLabel: call.entryWindowLabel || marketWindow.entryWindowLabel,
-    callStatus,
-    isClosed,
-    entryPriceRef: entryRef,
-    t1HitAt,
-    trailedSl,
-    closedAt,
-    closedPrice,
-    closedReason,
-    liveReturnPct,
-    outcome,
-    liveCheckedAt: nowIso,
-  };
+  return { ...rec };
 }
 
-function buildRecordSummary(
-  liveCalls: NewsCatalystSetup[],
-  closedCalls: NewsCatalystSetup[]
-): NewsCallsRecordSummary {
-  const winsCount = closedCalls.filter((c) => c.outcome === 'WIN').length;
-  const lossesCount = closedCalls.filter((c) => c.outcome === 'LOSS').length;
-  const decided = winsCount + lossesCount;
-  const winRatePct = decided > 0 ? round2((winsCount / decided) * 100) : null;
-  const returns = closedCalls
-    .map((c) => c.liveReturnPct)
-    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-  const avgClosedReturnPct =
-    returns.length > 0 ? round2(returns.reduce((a, b) => a + b, 0) / returns.length) : null;
-
-  return {
-    liveCount: liveCalls.length,
-    closedCount: closedCalls.length,
-    winsCount,
-    lossesCount,
-    t2HitCount: closedCalls.filter((c) => c.callStatus === 'TARGET_2_HIT').length,
-    t1BookedCount: closedCalls.filter((c) => c.callStatus === 'T1_CLOSED_PROFIT').length,
-    slHitCount: closedCalls.filter((c) => c.callStatus === 'SL_HIT').length,
-    winRatePct,
-    avgClosedReturnPct,
-    retentionDays: RETENTION_DAYS,
-  };
-}
-
-async function refreshMarketCalls(
-  _market: SwingMarket,
-  incomingSetups: NewsCatalystSetup[] = []
-): Promise<{
-  liveCalls: NewsCatalystSetup[];
-  closedCalls: NewsCatalystSetup[];
-  recordSummary: NewsCallsRecordSummary;
-}> {
-  const store = readNewsStore();
-  // Unified India (NSE + BSE) News ledger — all calls merged cleanly without splitting NSE & BSE!
-  const mergedMap = new Map<string, NewsCatalystSetup>();
-  const activeSymbolsLocked = new Set<string>();
-
-  for (const existing of store.calls) {
-    const key = sessionLockKey(existing);
-    const prev = mergedMap.get(key);
-    // If both NSE & BSE existed for the same symbol+session from before merge, prefer NSE
-    if (!prev || (normalizeMarket(prev.exchange) === 'BSE' && normalizeMarket(existing.exchange) === 'NSE')) {
-      mergedMap.set(key, existing);
-    }
-    if (!existing.isClosed) {
-      activeSymbolsLocked.add(existing.symbol.trim().toUpperCase());
-    }
+export function moveUnlockedCallToRejectsV3(
+  callId: string,
+  stage: NewsRejectRecord['stage'],
+  reason: string,
+  nowUtcMs = Date.now()
+): NewsRejectRecord | null {
+  hydrateNewsStoreFromDiskOnce();
+  const existing = callsById.get(callId);
+  if (!existing) return null;
+  if (existing.status !== 'WATCHLIST' && existing.status !== 'DRAFT') {
+    return null;
   }
-
-  for (const fresh of incomingSetups) {
-    const symUpper = fresh.symbol.trim().toUpperCase();
-    const key = sessionLockKey(fresh);
-    const prev = mergedMap.get(key);
-    if (!prev) {
-      // Strictly Static Rule: if this stock ALREADY has a live locked call active, NEVER add a duplicate or swap it!
-      if (!fresh.isClosed && activeSymbolsLocked.has(symUpper)) {
-        continue;
-      }
-      mergedMap.set(key, {
-        ...fresh,
-        accuracyScore: ensureNewsAccuracy(fresh),
-        tradingSessionDate:
-          fresh.tradingSessionDate || computeNewsMarketWindow(fresh.newsPublishedAt).tradingDateLabel,
-      });
-      if (!fresh.isClosed) {
-        activeSymbolsLocked.add(symUpper);
-      }
-    } else if (!prev.isClosed) {
-      // Strictly Static Rule: keep original locked Entry/SL/T1/T2, Headline, Session, Accuracy & calledAt UNCHANGED!
-      // Only refresh live quote prices.
-      mergedMap.set(key, {
-        ...prev,
-        currentPrice: fresh.currentPrice,
-        prevClose: fresh.prevClose,
-        dayChangePct: fresh.dayChangePct,
-        newsAgeHours: fresh.newsAgeHours,
-        liveCheckedAt: fresh.liveCheckedAt,
-      });
-    }
-  }
-
-  const allUnifiedCalls = Array.from(mergedMap.values());
-  const activeCalls = allUnifiedCalls.filter((c) => !c.isClosed);
-  const closedExisting = allUnifiedCalls.filter((c) => c.isClosed);
-
-  const refreshedActive = await mapWithConcurrency(activeCalls, 5, async (call) => {
-    // Preserve strict exchange data integrity: fetch each stock on its OWN exchange (.NS or .BO)
-    const callMarket = normalizeMarket(call.exchange);
-    const m = await fetchChartMetrics(call.symbol, callMarket, true);
-    return refreshNewsCallWithPrice(
-      call,
-      m?.currentPrice ?? null,
-      m?.prevClose ?? null,
-      m?.dayChangePct ?? null
-    );
+  const rec = logRejectV3({
+    tradeDate: existing.tradeDate,
+    symbol: existing.symbol,
+    companyName: existing.companyName,
+    side: existing.side,
+    score: existing.score,
+    source: existing.source,
+    stage,
+    newsTitle: existing.newsTitle,
+    newsSource: existing.newsSource,
+    newsTime: existing.newsTime,
+    filterTime: existing.filterTime,
+    reason,
+    nowUtcMs,
   });
-
-  const cutoffMs = Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000;
-  const retained = [...refreshedActive, ...closedExisting].filter((c) => {
-    if (!c.isClosed) return true;
-    const ms = Date.parse(c.closedAt || c.calledAt || c.newsPublishedAt);
-    return Number.isNaN(ms) ? true : ms >= cutoffMs;
-  });
-
-  // Rank live calls highest-accuracy-first (#1 Top Pick -> #2 -> #3...) with stable tie-breaking!
-  const liveCalls = retained
-    .filter((c) => !c.isClosed)
-    .map((c) => ({ ...c, accuracyScore: ensureNewsAccuracy(c) }))
-    .sort((a, b) => {
-      const accDiff = (b.accuracyScore ?? 0) - (a.accuracyScore ?? 0);
-      if (accDiff !== 0) return accDiff;
-      const ratingDiff = b.hdRating - a.hdRating;
-      if (ratingDiff !== 0) return ratingDiff;
-      return Date.parse(a.calledAt || a.newsPublishedAt) - Date.parse(b.calledAt || b.newsPublishedAt);
-    })
-    .map((c, idx) => ({ ...c, rank: idx + 1 }));
-
-  const closedCalls = retained
-    .filter((c) => c.isClosed)
-    .map((c) => ({ ...c, accuracyScore: ensureNewsAccuracy(c), rank: undefined }))
-    .sort(
-      (a, b) =>
-        Date.parse(b.closedAt || b.calledAt || b.newsPublishedAt) -
-        Date.parse(a.closedAt || a.calledAt || a.newsPublishedAt)
-    );
-
-  writeNewsStore({
-    version: 2,
-    updatedAt: new Date().toISOString(),
-    calls: [...liveCalls, ...closedCalls],
-  });
-
-  return {
-    liveCalls,
-    closedCalls,
-    recordSummary: buildRecordSummary(liveCalls, closedCalls),
-  };
+  callsById.delete(callId);
+  persistNewsStoreToDisk();
+  return rec;
 }
 
-export async function getNewsCallsLedger(params: {
-  market: SwingMarket;
-  language: ResearchLanguage;
-}): Promise<NewsDeskScanResponse> {
-  const { market, language } = params;
-  const { liveCalls, closedCalls, recordSummary } = await refreshMarketCalls(market, []);
-  const setups = [...liveCalls, ...closedCalls];
-  const isEn = language === 'en';
-  const windowState = getNewsCollectionWindowState();
-
-  const marketNote =
-    !windowState.isCollectionOpen
-      ? isEn
-        ? `09:00 AM Freeze Active (NSE + BSE) · ${liveCalls.length} locked Intraday call${liveCalls.length === 1 ? '' : 's'} tracking live (Entry 09:15 AM → Exit 03:30 PM). Next after-close news batch opens at ${windowState.nextCollectionLabel}.`
-        : `09:00 AM Freeze Active (NSE + BSE) · Market open me naye News calls band hain. ${liveCalls.length} subah ke static Intraday call${liveCalls.length === 1 ? '' : 's'} live track ho rahe hain (agla batch ${windowState.nextCollectionLabel} close ke baad).`
-      : liveCalls.length > 0
-        ? isEn
-          ? `After-Close Batch Open (03:30 PM → 09:00 AM) · ${liveCalls.length} ranked Intraday call${liveCalls.length === 1 ? '' : 's'} locked for ${windowState.targetSessionDateLabel} (#1 Top Pick first) · ${closedCalls.length} in Closed Record.`
-          : `After-Close Batch Open (03:30 PM → 09:00 AM) · ${windowState.targetSessionDateLabel} ke liye ${liveCalls.length} ranked Intraday call${liveCalls.length === 1 ? '' : 's'} lock hain (#1 Top Pick sabse upar) · ${closedCalls.length} Closed Record me.`
-        : isEn
-          ? `After-Close Batch Open (NSE + BSE · 03:30 PM → 09:00 AM) · 0 locked calls for ${windowState.targetSessionDateLabel} (${closedCalls.length} in Closed Record). Tap Scan to lock verified corporate news.`
-          : `After-Close Batch Open (NSE + BSE · 03:30 PM → 09:00 AM) · ${windowState.targetSessionDateLabel} ke liye abhi 0 calls lock hain (${closedCalls.length} Closed Record me). Verified news lock karne ke liye Scan dabaiye.`;
-
-  return {
-    scannedAt: new Date().toISOString(),
-    market,
-    language,
-    totalHeadlinesScanned: 0,
-    matchedStocksEvaluated: setups.length,
-    activeStrongBuyCount: liveCalls.length,
-    expiredNoEntryCount: closedCalls.length,
-    marketNote,
-    setups,
-    liveCalls,
-    closedCalls,
-    recordSummary,
-  };
+export function listAllCallsV3(): NewsIntradayCall[] {
+  hydrateNewsStoreFromDiskOnce();
+  return Array.from(callsById.values()).map((c) => ({ ...c }));
 }
 
-export async function scanAndPersistNewsCalls(params: {
-  market: SwingMarket;
-  language: ResearchLanguage;
-  symbolQuery?: string;
-}): Promise<NewsDeskScanResponse> {
-  const windowState = getNewsCollectionWindowState();
-  const isEn = params.language === 'en';
-  const hasTargetedSymbol = Boolean((params.symbolQuery || '').trim());
+export function listCallsForTradeDateV3(
+  tradeDate: string,
+  source?: 'MORNING' | 'LIVE'
+): NewsIntradayCall[] {
+  hydrateNewsStoreFromDiskOnce();
+  const out: NewsIntradayCall[] = [];
+  for (const c of callsById.values()) {
+    if (c.tradeDate !== tradeDate) continue;
+    if (source && c.source !== source) continue;
+    out.push({ ...c });
+  }
+  return out;
+}
 
-  // STRICT 09:00 AM FREEZE: Between 09:00 AM and 03:30 PM on trading days, DO NOT add new broad News calls!
-  // Only track the morning's already-locked static Intraday calls live until 03:30 PM close.
-  if (!hasTargetedSymbol && !windowState.isCollectionOpen) {
-    const { liveCalls, closedCalls, recordSummary } = await refreshMarketCalls(params.market, []);
-    const freezeNote = isEn
-      ? `09:00 AM Freeze Active — No new News calls are added during live market (09:00 AM – 03:30 PM). ${liveCalls.length} morning locked Intraday call${liveCalls.length === 1 ? '' : 's'} tracking live; next after-close batch starts after 03:30 PM.`
-      : `09:00 AM Freeze Active — Market open hone ke baad (09:00 AM – 03:30 PM) koi naya News call nahi liya jata. Subah ke ${liveCalls.length} static Intraday call${liveCalls.length === 1 ? '' : 's'} live track ho rahe hain; agla batch 03:30 PM market close ke baad shuru hoga.`;
+export function listRejectsV3(tradeDate?: string): NewsRejectRecord[] {
+  hydrateNewsStoreFromDiskOnce();
+  const out: NewsRejectRecord[] = [];
+  for (const r of rejectsById.values()) {
+    if (tradeDate && r.tradeDate !== tradeDate) continue;
+    out.push({ ...r });
+  }
+  return out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
 
-    return {
-      scannedAt: new Date().toISOString(),
-      market: params.market,
-      language: params.language,
-      totalHeadlinesScanned: 0,
-      matchedStocksEvaluated: liveCalls.length + closedCalls.length,
-      activeStrongBuyCount: liveCalls.length,
-      expiredNoEntryCount: closedCalls.length,
-      marketNote: freezeNote,
-      setups: [...liveCalls, ...closedCalls],
-      liveCalls,
-      closedCalls,
-      recordSummary,
-    };
+export function pruneExpiredNewsRecordsV3(nowUtcMs = Date.now()): {
+  removedCalls: number;
+  removedRejects: number;
+} {
+  hydrateNewsStoreFromDiskOnce();
+  let removedCalls = 0;
+  let removedRejects = 0;
+
+  for (const [id, c] of callsById.entries()) {
+    const expMs = Date.parse(c.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= nowUtcMs) {
+      callsById.delete(id);
+      removedCalls += 1;
+    }
   }
 
-  const scanRes = await scanBreakingNewsLive(params);
+  for (const [id, r] of rejectsById.entries()) {
+    const expMs = Date.parse(r.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= nowUtcMs) {
+      rejectsById.delete(id);
+      removedRejects += 1;
+    }
+  }
 
-  // Persist only genuine fresh Strong Buy calls where Target 1 is strictly ABOVE currentPrice and levels are valid!
-  // Never persist pre-hit T1 or already-closed noise into the active morning batch.
-  const recordable = scanRes.setups.filter(
-    (s) =>
-      !s.isClosed &&
-      !isNoiseTickerHeadline(s.newsHeadline || '') &&
-      s.catalystType !== 'Market Catalyst' &&
-      s.impactStatus === 'STRONG_BUY_ACTIVE' &&
-      s.hdRating >= 7.0 &&
-      s.passCount >= 5 &&
-      s.levelsValid !== false &&
-      s.target1 > s.currentPrice &&
-      s.stopLoss < s.entryMin &&
-      s.entryMin <= s.entryMax &&
-      s.entryMax < s.target1 &&
-      s.target1 < s.target2
+  let removedWaitOrDebug = 0;
+  for (const [id, w] of waitItemsById.entries()) {
+    const expMs = Date.parse(w.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= nowUtcMs) {
+      waitItemsById.delete(id);
+      removedWaitOrDebug += 1;
+    }
+  }
+  for (const [dateKey, d] of debugCountersByDate.entries()) {
+    const expMs = Date.parse(d.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= nowUtcMs) {
+      debugCountersByDate.delete(dateKey);
+      removedWaitOrDebug += 1;
+    }
+  }
+
+  if (removedCalls > 0 || removedRejects > 0 || removedWaitOrDebug > 0) {
+    persistNewsStoreToDisk();
+  }
+  return { removedCalls, removedRejects };
+}
+
+export function clearNewsStoreV3ForTest(): void {
+  diskPersistenceEnabled = false;
+  storeHydrated = true;
+  callsById.clear();
+  rejectsById.clear();
+  waitItemsById.clear();
+  debugCountersByDate.clear();
+  lastTickAtIso = null;
+  lastTickStage = 'IDLE';
+  pipelineTelemetry = createEmptyPipelineTelemetry();
+  marketRegimeSnapshot = {
+    niftyGapPct: null,
+    indiaVix: null,
+    buyBlocked: false,
+    sellHalfQty: false,
+    note: 'Awaiting 09:12 NSE pre-open market regime check.',
+    checkedAt: '',
+  };
+}
+
+function sortActiveCalls(calls: NewsIntradayCall[]): NewsIntradayCall[] {
+  return [...calls].sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    if (b.score !== a.score) return b.score - a.score;
+    return Date.parse(b.newsTime) - Date.parse(a.newsTime);
+  });
+}
+
+function formatServerTimeIst(nowUtcMs: number): string {
+  const ist = getIstClock(nowUtcMs);
+  const hh = String(ist.hour).padStart(2, '0');
+  const mm = String(ist.minute).padStart(2, '0');
+  return `${ist.dateIso} ${hh}:${mm} IST`;
+}
+
+export function getNewsDeskResponseV3(params?: {
+  nowUtcMs?: number;
+  capital?: number;
+  riskPct?: number;
+}): NewsIntradayDeskResponse {
+  const nowUtcMs = params?.nowUtcMs ?? Date.now();
+  pruneExpiredNewsRecordsV3(nowUtcMs);
+
+  const ist = getIstClock(nowUtcMs);
+  const activeTradeDate = resolveNewsTradeDate(nowUtcMs);
+  const allCalls = listAllCallsV3();
+
+  // Today's Morning calls: NEVER show DRAFT in UI!
+  const todayMorning = sortActiveCalls(
+    allCalls.filter(
+      (c) =>
+        c.source === 'MORNING' &&
+        c.tradeDate === activeTradeDate &&
+        c.status !== 'DRAFT'
+    )
   );
 
-  // During 09:00 AM–03:30 PM freeze, even a targeted manual symbol check only shows preview without mutating locked ledger
-  const toPersist = windowState.isCollectionOpen ? recordable : [];
-  const { liveCalls, closedCalls, recordSummary } = await refreshMarketCalls(params.market, toPersist);
+  // Today's Live News calls (09:30–14:30, max 2/day)
+  const todayLive = sortActiveCalls(
+    allCalls.filter(
+      (c) =>
+        c.source === 'LIVE' &&
+        c.tradeDate === activeTradeDate &&
+        c.status !== 'DRAFT'
+    )
+  );
 
-  const combinedSetups = hasTargetedSymbol
-    ? [
-        ...scanRes.setups,
-        ...liveCalls.filter((c) => !scanRes.setups.some((s) => s.symbol === c.symbol)),
-      ]
-    : [...liveCalls, ...closedCalls];
+  // Closed 90-day ledger:
+  // - Flag ENTRY_ONLY_LEDGER_ENABLED ON => ONLY triggered calls with final status (TARGET_HIT, SL_HIT, CLOSED_1515)
+  // - Flag OFF => exact legacy behavior
+  const entryOnlyLedgerOn = isEntryOnlyLedgerEnabled();
+  const closed = entryOnlyLedgerOn
+    ? filterEntryOnlyClosedLedgerV2(allCalls)
+    : allCalls
+        .filter((c) => TERMINAL_STATUSES.has(c.status))
+        .sort((a, b) => {
+          if (a.tradeDate !== b.tradeDate) return b.tradeDate.localeCompare(a.tradeDate);
+          return Date.parse(b.exitTime || b.updatedAt) - Date.parse(a.exitTime || a.updatedAt);
+        });
 
-  return {
-    ...scanRes,
-    activeStrongBuyCount: liveCalls.length,
-    expiredNoEntryCount: closedCalls.length,
-    setups: combinedSetups,
-    liveCalls,
-    closedCalls,
-    recordSummary,
+  const metrics = entryOnlyLedgerOn
+    ? computeEntryOnlyLedgerMetricsV2(closed)
+    : computeLedgerMetricsV3(closed);
+
+  // Day Risk Guard applies to today's decided calls (Morning + Live for activeTradeDate)
+  const todayClosed = closed.filter((c) => c.tradeDate === activeTradeDate);
+  const dayRisk = computeDayRiskStateV3(todayClosed, {
+    capital: params?.capital,
+    riskPct: params?.riskPct,
+  });
+
+  const response: NewsIntradayDeskResponse = {
+    tradeDate: activeTradeDate,
+    serverTimeIst: formatServerTimeIst(nowUtcMs),
+    isTradingDay: isNseTradingDay(ist.dateIso),
+    stage: getPipelineStageAtUtcMs(nowUtcMs).stage,
+    today: todayMorning,
+    live: todayLive,
+    closed,
+    accuracyLabel: metrics.accuracyLabel,
+    winRate: metrics.winRate,
+    avgR: metrics.avgR,
+    netR: metrics.netR,
+    breakEvenWinRate: metrics.breakEvenWinRate,
+    metrics,
+    dayRisk,
+    marketRegime: getMarketRegimeSnapshotV3(),
   };
+
+  if (isPipelineStatusPanelEnabled()) {
+    response.pipelineStatus = getPipelineStatusSnapshotV3({ nowUtcMs });
+  }
+
+  if (isWatchlistVisibleEnabled() || isWaitList1DayEnabled()) {
+    response.serverMinutesIst = ist.minutesOfDay;
+  }
+
+  if (isWaitList1DayEnabled()) {
+    response.waitList = listActiveWaitItemsV2(nowUtcMs);
+  }
+
+  return response;
 }
 
-export async function recheckAndPersistNewsCalls(params: {
-  setups: Array<{
-    id: string;
-    symbol: string;
-    exchange?: string;
-    currency?: '₹' | '$';
-    entryMax: number;
-    stopLoss: number;
-    target1: number;
-    newsPublishedAt: string;
-    hdRating?: number;
-    passCount?: number;
-  }>;
-  market?: SwingMarket;
-  language: ResearchLanguage;
-}): Promise<{
-  updates: NewsRecheckUpdate[];
-  liveCalls: NewsCatalystSetup[];
-  closedCalls: NewsCatalystSetup[];
-  recordSummary: NewsCallsRecordSummary;
-  checkedAt: string;
-}> {
-  const market: SwingMarket =
-    params.market || normalizeMarket(params.setups[0]?.exchange);
-
-  const [updates, ledger] = await Promise.all([
-    params.setups.length > 0 ? recheckNewsSetupsLive(params.setups, params.language) : Promise.resolve([]),
-    refreshMarketCalls(market, []),
-  ]);
-
+export function getNewsDeskAuditSnapshotV3() {
+  const all = listAllCallsV3();
+  const active = all.filter((c) => !TERMINAL_STATUSES.has(c.status) && c.status !== 'DRAFT');
+  const closed = all.filter((c) => TERMINAL_STATUSES.has(c.status));
+  const brokenLevels = all.filter((c) => {
+    if (c.entry === null || c.sl === null || c.target === null) return false;
+    if (c.side === 'BUY') {
+      return !(c.sl < c.entry && c.entry < c.target);
+    }
+    return !(c.target < c.entry && c.entry < c.sl);
+  });
+  const invalidDraftExposed = all.filter((c) => c.status === 'DRAFT' && c.rank < 999);
   return {
-    updates,
-    liveCalls: ledger.liveCalls,
-    closedCalls: ledger.closedCalls,
-    recordSummary: ledger.recordSummary,
-    checkedAt: new Date().toISOString(),
+    totalCalls: all.length,
+    activeCalls: active.length,
+    closedCalls: closed.length,
+    rejectsCount: rejectsById.size,
+    brokenLevelsCount: brokenLevels.length,
+    invalidDraftExposedCount: invalidDraftExposed.length,
+    lastTickAt: lastTickAtIso,
+    lastTickStage,
+    schedulerMode: 'CLOUD_SCHEDULER_TICK',
   };
 }

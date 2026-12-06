@@ -5,16 +5,25 @@ import type {
   ParameterCheck,
   StockDeepReport,
 } from '../types';
+import {
+  NEWS_DESK_CONFIG,
+  formatIstMinutes12h,
+  formatIstMinutes24h,
+  type NewsDeskQuantConfig,
+} from '../../server/newsDeskConfig.ts';
+import { getIstDateIso } from './safeHelpers';
 
 export interface PdfRuleItem {
   category: string;
   name: string;
   target: string;
+  simpleNote?: string;
 }
 
 export interface PdfHighlightItem {
   label: string;
   value: string;
+  subValue?: string;
 }
 
 /**
@@ -34,18 +43,15 @@ export function pdfClean(input?: string | number | null): string {
     .replace(/≤/g, '<=')
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
-    .replace(/\s*IST\b/gi, '')
     .replace(/[^\x20-\x7E\n]/g, '')
     .replace(/\s+\|\s+\|/g, ' |')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
 }
 
-function fmtPdfPrice(val: number | undefined | null, currency: '₹' | '$'): string {
+function fmtPdfPrice(val: number | undefined | null, _currency: '₹' = '₹'): string {
   if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return '-';
-  const prefix = currency === '₹' ? 'Rs.' : '$';
-  const locale = currency === '₹' ? 'en-IN' : 'en-US';
-  return `${prefix}${val.toLocaleString(locale, {
+  return `Rs.${val.toLocaleString('en-IN', {
     minimumFractionDigits: val >= 1000 ? 0 : 2,
     maximumFractionDigits: 2,
   })}`;
@@ -131,30 +137,62 @@ class PdfBuilder {
 
   addHighlights(items: PdfHighlightItem[]): void {
     if (!items.length) return;
-    this.ensureSpace(16);
+    const hasSub = items.some((i) => Boolean(i.subValue && i.subValue.trim()));
+    const boxH = hasSub ? 17.5 : 13.5;
+    this.ensureSpace(boxH + 4);
     const count = Math.min(items.length, 4);
     const gap = 3;
     const boxW = (this.contentWidth - gap * (count - 1)) / count;
+    const innerW = boxW - 6;
 
     items.slice(0, count).forEach((item, idx) => {
       const x = this.margin + idx * (boxW + gap);
       this.doc.setFillColor(241, 245, 249);
       this.doc.setDrawColor(203, 213, 225);
-      this.doc.roundedRect(x, this.y, boxW, 13.5, 2, 2, 'FD');
+      this.doc.roundedRect(x, this.y, boxW, boxH, 2, 2, 'FD');
 
+      // Label (auto-fit font so header never overflows box)
       this.doc.setTextColor(71, 85, 105);
       this.doc.setFont('helvetica', 'bold');
-      this.doc.setFontSize(7.5);
-      this.doc.text(pdfClean(item.label).toUpperCase(), x + 3, this.y + 4.8);
+      const labelText = pdfClean(item.label).toUpperCase();
+      let labelSize = 7.2;
+      this.doc.setFontSize(labelSize);
+      while (labelSize > 5.8 && this.doc.getTextWidth(labelText) > innerW) {
+        labelSize -= 0.3;
+        this.doc.setFontSize(labelSize);
+      }
+      this.doc.text(labelText, x + 3, this.y + 4.8);
 
+      // Main value on a single clean line (auto-fit font so it never truncates or overflows)
       this.doc.setTextColor(15, 23, 42);
       this.doc.setFont('helvetica', 'bold');
-      this.doc.setFontSize(9.5);
-      const valText = this.doc.splitTextToSize(pdfClean(item.value), boxW - 6)[0] || '-';
-      this.doc.text(valText, x + 3, this.y + 10.5);
+      const rawVal = pdfClean(item.value) || '-';
+      let valSize = 9.5;
+      this.doc.setFontSize(valSize);
+      while (valSize > 7.2 && this.doc.getTextWidth(rawVal) > innerW) {
+        valSize -= 0.3;
+        this.doc.setFontSize(valSize);
+      }
+      const valLines = this.doc.splitTextToSize(rawVal, innerW) as string[];
+      this.doc.text(valLines[0] || '-', x + 3, this.y + 10.4);
+
+      // Optional compact sub-line (e.g., "fallback 09:16", "max 2 per day", "90-day TTL")
+      if (item.subValue && item.subValue.trim()) {
+        this.doc.setTextColor(71, 85, 105);
+        this.doc.setFont('helvetica', 'normal');
+        const subClean = pdfClean(item.subValue);
+        let subSize = 7.2;
+        this.doc.setFontSize(subSize);
+        while (subSize > 6.0 && this.doc.getTextWidth(subClean) > innerW) {
+          subSize -= 0.25;
+          this.doc.setFontSize(subSize);
+        }
+        const subLines = this.doc.splitTextToSize(subClean, innerW) as string[];
+        this.doc.text(subLines[0] || '', x + 3, this.y + 14.8);
+      }
     });
 
-    this.y += 17.5;
+    this.y += boxH + 4;
   }
 
   addSectionTitle(label: string): void {
@@ -224,9 +262,46 @@ class PdfBuilder {
 
   addRulesList(rules: PdfRuleItem[]): void {
     rules.forEach((rule, idx) => {
-      const targetLines = this.doc.splitTextToSize(pdfClean(rule.target), this.contentWidth - 14);
-      const cardH = 7.5 + targetLines.length * 4.3 + 3;
-      this.ensureSpace(cardH + 2);
+      const catBadge = `[${pdfClean(rule.category).toUpperCase()}]`;
+      this.doc.setFont('helvetica', 'bold');
+      this.doc.setFontSize(7.4);
+      const catWidth = this.doc.getTextWidth(catBadge);
+
+      // Measure title with exact font before splitting so title never collides with category badge
+      this.doc.setFont('helvetica', 'bold');
+      this.doc.setFontSize(8.8);
+      const titleMaxW = Math.max(70, this.contentWidth - 12 - catWidth - 4);
+      const titleLines = this.doc.splitTextToSize(
+        `${idx + 1}. ${pdfClean(rule.name)}`,
+        titleMaxW
+      ) as string[];
+
+      // Measure body lines with exact body font before splitting
+      this.doc.setFont('helvetica', 'normal');
+      this.doc.setFontSize(8.2);
+      const bodyMaxW = this.contentWidth - 10;
+      const targetLines = this.doc.splitTextToSize(pdfClean(rule.target), bodyMaxW) as string[];
+
+      // Measure optional simple Hinglish explanation line(s)
+      let simpleLines: string[] = [];
+      if (rule.simpleNote && rule.simpleNote.trim()) {
+        this.doc.setFont('helvetica', 'italic');
+        this.doc.setFontSize(8.0);
+        simpleLines = this.doc.splitTextToSize(
+          `Aasan bhasa: ${pdfClean(rule.simpleNote)}`,
+          bodyMaxW - 2
+        ) as string[];
+      }
+
+      const titleLineH = 4.2;
+      const bodyLineH = 4.0;
+      const simpleLineH = 3.9;
+      const headerH = 2.8 + titleLines.length * titleLineH + 1.2;
+      const bodyH = targetLines.length * bodyLineH;
+      const simpleBoxH = simpleLines.length > 0 ? simpleLines.length * simpleLineH + 4.0 : 0;
+      const cardH = headerH + bodyH + (simpleBoxH > 0 ? simpleBoxH + 2.2 : 0) + 2.8;
+
+      this.ensureSpace(cardH + 2.5);
 
       this.doc.setFillColor(248, 250, 252);
       this.doc.setDrawColor(226, 232, 240);
@@ -236,31 +311,56 @@ class PdfBuilder {
       this.doc.setFillColor(37, 99, 235);
       this.doc.rect(this.margin, this.y, 1.8, cardH, 'F');
 
+      // Title
       this.doc.setFont('helvetica', 'bold');
-      this.doc.setFontSize(9);
+      this.doc.setFontSize(8.8);
       this.doc.setTextColor(15, 23, 42);
-      this.doc.text(`${idx + 1}. ${pdfClean(rule.name)}`, this.margin + 5, this.y + 5.3);
+      this.doc.text(titleLines, this.margin + 5, this.y + 5.2, { lineHeightFactor: 1.22 });
 
+      // Category badge top-right
       this.doc.setFont('helvetica', 'bold');
-      this.doc.setFontSize(7.5);
+      this.doc.setFontSize(7.4);
       this.doc.setTextColor(29, 78, 216);
-      this.doc.text(
-        `[${pdfClean(rule.category).toUpperCase()}]`,
-        this.margin + this.contentWidth - 4,
-        this.y + 5.3,
-        { align: 'right' }
-      );
+      this.doc.text(catBadge, this.margin + this.contentWidth - 4, this.y + 5.2, {
+        align: 'right',
+      });
 
+      // Technical rule body
+      const bodyStartY = this.y + headerH + 2.0;
       this.doc.setFont('helvetica', 'normal');
-      this.doc.setFontSize(8.3);
+      this.doc.setFontSize(8.2);
       this.doc.setTextColor(51, 65, 85);
-      this.doc.text(targetLines, this.margin + 5, this.y + 10.2);
+      this.doc.text(targetLines, this.margin + 5, bodyStartY, { lineHeightFactor: 1.25 });
 
-      this.y += cardH + 2.2;
+      // Plain Hinglish explanation strip
+      if (simpleLines.length > 0) {
+        const simpleY = bodyStartY + bodyH + 0.8;
+        this.doc.setFillColor(239, 246, 255);
+        this.doc.setDrawColor(191, 219, 254);
+        this.doc.roundedRect(
+          this.margin + 4.5,
+          simpleY,
+          this.contentWidth - 8.5,
+          simpleBoxH,
+          1.4,
+          1.4,
+          'FD'
+        );
+        this.doc.setFont('helvetica', 'italic');
+        this.doc.setFontSize(8.0);
+        this.doc.setTextColor(30, 58, 138);
+        this.doc.text(simpleLines, this.margin + 6.5, simpleY + 3.8, { lineHeightFactor: 1.24 });
+      }
+
+      this.y += cardH + 2.4;
     });
   }
 
-  addParametersAudit(parameters: ParameterCheck[]): void {
+  addParametersAudit(
+    parameters: Array<
+      Pick<ParameterCheck, 'name' | 'value' | 'status' | 'note'> & { category: string }
+    >
+  ): void {
     if (!parameters || !parameters.length) return;
     parameters.forEach((p, idx) => {
       const valLine = `${pdfClean(p.value)}  |  ${pdfClean(p.note)}`;
@@ -343,10 +443,9 @@ const PRO_MASTER_FORMULAS: PdfRuleItem[] = [
       'Target 1 = Entry_Mid + 1.5 x Risk (Book 30% profit & trail Stoploss up by 50% towards Entry). Target 2 = max(52W High, Entry_Mid + 3 x Risk) for remaining 70%.',
   },
   {
-    category: 'News Window',
-    name: 'After-Close Batch (03:30 PM -> 09:00 AM) & Live Freeze',
-    target:
-      'Verified corporate news calls (Order Win, Results, Approval, Corporate Action, Brokerage Upgrade) lock between 03:30 PM close and 09:00 AM next morning ranked #1 Top Pick first. Live market (09:00 AM - 03:30 PM) me naye call band; sirf subah ke locked Intraday calls (09:15 Open -> 03:30 Exit) track hote hain.',
+    category: 'News Desk v3.1.1',
+    name: `Strict 1-Session Intraday News Desk (2-Stage Lock & Live ${formatIstMinutes24h(NEWS_DESK_CONFIG.LIVE_ENTRY_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.LIVE_ENTRY_END_MIN)})`,
+    target: `Morning window: previous trading day ${formatIstMinutes24h(NEWS_DESK_CONFIG.NIGHT_INGEST_START_MIN)} IST to ${formatIstMinutes24h(NEWS_DESK_CONFIG.MORNING_NEWS_CUTOFF_MIN)} IST (NSE holiday calendar). Night WATCHLIST cards show Pending ${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)}; Stage 1 (${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE1_DRAFT_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE1_DRAFT_END_MIN)}) shortlists hidden DRAFTs; Stage 2 (${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN)}) locks top ${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} with equilibrium pre-open price (1 Exact Entry + 1 SL + 1 Target, R:R >= ${NEWS_DESK_CONFIG.MIN_REAL_RR.toFixed(1)}); ${formatIstMinutes24h(NEWS_DESK_CONFIG.FALLBACK_LOCK_MIN)} fallback locks remaining drafts or moves unlocked cards to news_rejects. Separate Live News tab ingests from ${formatIstMinutes24h(NEWS_DESK_CONFIG.LIVE_INGEST_START_MIN)} with entries ${formatIstMinutes24h(NEWS_DESK_CONFIG.LIVE_ENTRY_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.LIVE_ENTRY_END_MIN)} (max ${NEWS_DESK_CONFIG.LIVE_MAX_DAILY_CALLS}/day, cross-tab guard). Mandatory ${formatIstMinutes24h(NEWS_DESK_CONFIG.HARD_EXIT_MIN)} hard exit and ${NEWS_DESK_CONFIG.RETENTION_DAYS}-day ledger.`,
   },
   {
     category: 'Swing Expiry',
@@ -381,45 +480,274 @@ export function downloadSectionRulesPdf(params: {
   pdf.addRulesList(PRO_MASTER_FORMULAS);
 
   const safeSlug = params.sectionKey.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  const datePart = new Date().toISOString().slice(0, 10);
+  const datePart = getIstDateIso();
   pdf.finalizeAndSave(`HD-Full-Rules-${safeSlug}-${datePart}.pdf`, params.footerNote);
 }
 
-export function downloadNewsCallPdf(call: NewsCatalystSetup): void {
+function fmtConfigNumber(n: number, fixedDecimals?: number): string {
+  if (typeof fixedDecimals === 'number') return n.toFixed(fixedDecimals);
+  return Number.isInteger(n) ? String(n) : String(n);
+}
+
+function fmtSignedPctConfig(n: number, decimals = 1): string {
+  const sign = n > 0 ? '+' : '';
+  return `${sign}${n.toFixed(decimals)}%`;
+}
+
+function resolveNewsDeskConfigArg(maybeCfg?: unknown): NewsDeskQuantConfig {
+  if (
+    maybeCfg &&
+    typeof maybeCfg === 'object' &&
+    'NIGHT_INGEST_START_MIN' in maybeCfg &&
+    'RETENTION_DAYS' in maybeCfg
+  ) {
+    return maybeCfg as NewsDeskQuantConfig;
+  }
+  return NEWS_DESK_CONFIG;
+}
+
+export function downloadNewsDeskRulesV3Pdf(maybeCfg?: NewsDeskQuantConfig | unknown): void {
+  const cfg = resolveNewsDeskConfigArg(maybeCfg);
+
+  // All time windows formatted directly from NEWS_DESK_CONFIG (zero hardcoded numbers)
+  const nightStart24 = formatIstMinutes24h(cfg.NIGHT_INGEST_START_MIN);
+  const cutoff24 = formatIstMinutes24h(cfg.MORNING_NEWS_CUTOFF_MIN);
+  const stage1Start24 = formatIstMinutes24h(cfg.STAGE1_DRAFT_START_MIN);
+  const stage1End24 = formatIstMinutes24h(cfg.STAGE1_DRAFT_END_MIN);
+  const stage2Start24 = formatIstMinutes24h(cfg.STAGE2_LOCK_START_MIN);
+  const stage2End24 = formatIstMinutes24h(cfg.STAGE2_LOCK_END_MIN);
+  const fallback24 = formatIstMinutes24h(cfg.FALLBACK_LOCK_MIN);
+  const marketOpen24 = formatIstMinutes24h(cfg.MARKET_OPEN_MIN);
+  const entryStart24 = formatIstMinutes24h(cfg.ENTRY_WINDOW_START_MIN);
+  const entryEnd24 = formatIstMinutes24h(cfg.ENTRY_WINDOW_END_MIN);
+  const liveIngest24 = formatIstMinutes24h(cfg.LIVE_INGEST_START_MIN);
+  const liveStart24 = formatIstMinutes24h(cfg.LIVE_ENTRY_START_MIN);
+  const liveEnd24 = formatIstMinutes24h(cfg.LIVE_ENTRY_END_MIN);
+  const hardExit24 = formatIstMinutes24h(cfg.HARD_EXIT_MIN);
+
+  const nightStart12 = formatIstMinutes12h(cfg.NIGHT_INGEST_START_MIN);
+  const cutoff12 = formatIstMinutes12h(cfg.MORNING_NEWS_CUTOFF_MIN);
+  const stage2Start12 = formatIstMinutes12h(cfg.STAGE2_LOCK_START_MIN);
+  const stage2End12 = formatIstMinutes12h(cfg.STAGE2_LOCK_END_MIN);
+  const fallback12 = formatIstMinutes12h(cfg.FALLBACK_LOCK_MIN);
+  const marketOpen12 = formatIstMinutes12h(cfg.MARKET_OPEN_MIN);
+  const entryStart12 = formatIstMinutes12h(cfg.ENTRY_WINDOW_START_MIN);
+  const liveIngest12 = formatIstMinutes12h(cfg.LIVE_INGEST_START_MIN);
+  const liveStart12 = formatIstMinutes12h(cfg.LIVE_ENTRY_START_MIN);
+  const liveEnd12 = formatIstMinutes12h(cfg.LIVE_ENTRY_END_MIN);
+  const hardExit12 = formatIstMinutes12h(cfg.HARD_EXIT_MIN);
+
+  const openingIgnoreMins = Math.max(0, cfg.ENTRY_WINDOW_START_MIN - cfg.MARKET_OPEN_MIN);
+  const buyIgnoredPctStr = fmtSignedPctConfig(cfg.NEWS_IGNORED_DROP_PCT, 1);
+  const sellIgnoredPctStr = fmtSignedPctConfig(Math.abs(cfg.NEWS_IGNORED_DROP_PCT), 1);
+  const niftyMinGapStr = fmtSignedPctConfig(cfg.MARKET_FILTER_MIN_NIFTY_GAP_PCT, 1);
+  const niftyUpGapStr = fmtSignedPctConfig(cfg.MARKET_FILTER_NIFTY_GAP_UP_PCT, 1);
+  const minScoreStr = cfg.MIN_NEWS_SCORE.toFixed(1);
+  const partlyPricedScoreStr = cfg.PARTLY_PRICED_MIN_SCORE.toFixed(1);
+  const minRrStr = cfg.MIN_REAL_RR.toFixed(1);
+  const targetRiskMultStr = cfg.TARGET_RISK_MULT.toFixed(1);
+  const entryAtrOffsetStr = fmtConfigNumber(cfg.ENTRY_ATR_OFFSET_MULT);
+  const riskBaseAtrStr = fmtConfigNumber(cfg.RISK_BASE_ATR_MULT);
+  const riskMinAtrStr = fmtConfigNumber(cfg.RISK_MIN_ATR_MULT);
+  const riskMaxAtrStr = fmtConfigNumber(cfg.RISK_MAX_ATR_MULT);
+  const tickSizeStr = cfg.TICK_SIZE.toFixed(2);
+  const maxLossRAbsStr = Math.abs(cfg.DAY_MAX_LOSS_R).toFixed(1);
+  const maxLossRStr = cfg.DAY_MAX_LOSS_R.toFixed(1);
+  const maxLossCapPctStr = `${fmtConfigNumber(cfg.DAY_MAX_LOSS_CAPITAL_PCT)}%`;
+  const maxLossCapPctAbsStr = `${fmtConfigNumber(Math.abs(cfg.DAY_MAX_LOSS_CAPITAL_PCT))}%`;
+  const costRStr = fmtConfigNumber(cfg.COST_R);
+  const defaultRiskPctStr = cfg.DEFAULT_RISK_PCT.toFixed(1);
+  const maxRiskPctStr = cfg.MAX_RISK_PCT.toFixed(1);
+  const stage2StartTimeOnly = stage2Start12.replace(/\s*(AM|PM)$/, '');
+  const marketOpenTimeOnly = marketOpen12.replace(/\s*(AM|PM)$/, '');
+  const tenDayLeftAtrStr = cfg.TEN_DAY_IMPACT_LEFT_MAX_ATR.toFixed(1);
+  const tenDayMaxAtrStr = cfg.TEN_DAY_PARTLY_PRICED_MAX_ATR.toFixed(1);
+  const tenDayLeftAtrShortStr = fmtConfigNumber(cfg.TEN_DAY_IMPACT_LEFT_MAX_ATR);
+  const tenDayMaxAtrShortStr = fmtConfigNumber(cfg.TEN_DAY_PARTLY_PRICED_MAX_ATR);
+  const partlyPricedScoreShortStr = fmtConfigNumber(cfg.PARTLY_PRICED_MIN_SCORE);
+  const sellDroppedAtrStr = fmtConfigNumber(cfg.SELL_ALREADY_DROPPED_MAX_ATR);
+
+  const rules: PdfRuleItem[] = [
+    {
+      category: '1. Window & Calendar',
+      name: `${nightStart24} Prev Trading Day -> ${cutoff24} IST Cutoff`,
+      target:
+        `All trading dates follow the official NSE holiday calendar (Asia/Kolkata IST). Friday night news maps to Monday (or the next trading day). Zero synthetic or default values: if ATR14, pre-open/open price, prev close, turnover, Nifty gap, or VIX is missing, the call is SKIPPED and logged.`,
+      simpleNote:
+        `Pichhle market din ${nightStart12} se aaj subah ${cutoff12} tak ki khabar hi morning list me aati hai. Agar koi bhi zaroori data (jaise ATR = stock ka rozana average move, ya price) na mile to andaza nahi lagate, us stock ko chhod dete hain.`,
+    },
+    {
+      category: '2. Morning 2-Stage Lock',
+      name: `WATCHLIST -> DRAFT (${stage1Start24}-${stage1End24}) -> LOCK (${stage2Start24}-${stage2End24}) -> ${fallback24} Cleanup`,
+      target:
+        `Night ingest (every ${cfg.NIGHT_INGEST_INTERVAL_MIN} min) creates WATCHLIST cards (rank ${cfg.WATCHLIST_RANK}, levels Pending ${stage2Start24}). Stage 1 (${stage1Start24}-${stage1End24}) shortlists hidden DRAFTs (max ${cfg.STAGE1_MAX_DRAFTS}). Stage 2 (${stage2Start24}-${stage2End24}) locks up to ${cfg.MORNING_MAX_LOCKED} PENDING calls using NSE pre-open equilibrium price. At ${fallback24} fallback, remaining drafts use ${marketOpen24} confirmed open and any unlocked WATCHLIST/DRAFT moves to news_rejects (${cfg.RETENTION_DAYS}-day TTL). No manual Scan or Recheck after ${stage2End24}.`,
+      simpleNote:
+        `Raat bhar har ${cfg.NIGHT_INGEST_INTERVAL_MIN} min me achhi khabar wale stock WATCHLIST me dikhte hain (levels ${stage2Start12} par aayenge). ${stage2StartTimeOnly} se ${stage2End12} ke beech pre-open price aate hi top ${cfg.MORNING_MAX_LOCKED} calls lock hoti hain. ${fallback12} par bachi hui calls ${marketOpenTimeOnly} ke open price se lock hoti hain; phir bhi jo lock na ho wo hat jati hain.`,
+    },
+    {
+      category: '3. Verified News & Score',
+      name: `${cfg.VERIFIED_CATEGORIES_COUNT} Official Categories | 0-${cfg.SCORE_MAX_TOTAL} Score (>= ${minScoreStr}) | F&O-Only SELL`,
+      target:
+        `Only NSE/BSE filings, official press releases, and exchange data pass (${cfg.VERIFIED_CATEGORIES_COUNT} categories): Results, Major Order Wins/Contracts, M&A/Demergers, Bulk/Block Deals (clear direction), Regulatory Approvals/Actions, Brokerage Upgrades/Guidance, and Corporate Actions (Tender Buyback >= ${cfg.BUYBACK_MIN_PREMIUM_PCT}% premium, Bonus/Split on Board Approval day, Special Dividend >= ${cfg.SPECIAL_DIVIDEND_MIN_YIELD_PCT}% yield). Score = Freshness ${cfg.SCORE_MAX_FRESHNESS.toFixed(1)} + Surprise ${cfg.SCORE_MAX_SURPRISE.toFixed(1)} + Earnings Impact ${cfg.SCORE_MAX_EARNINGS_IMPACT.toFixed(1)} + Sector Tailwind ${cfg.SCORE_MAX_SECTOR_TAILWIND.toFixed(1)} (min ${minScoreStr}). Positive = BUY; Negative = SELL strictly on F&O stocks only.`,
+      simpleNote:
+        `Sirf pakki NSE/BSE aur company ki official khabar lete hain, WhatsApp ya afwah nahi. Har khabar ko ${cfg.SCORE_MAX_TOTAL} me se number milte hain (${minScoreStr} se kam = skip). Negative khabar par SELL (girne par munafa) sirf F&O (Futures & Options) stocks me hi allowed hai.`,
+    },
+    {
+      category: '4. Safety & Priced-In',
+      name: `Regime Guard, Liquidity, Priced-In Gap & ${cfg.TEN_DAY_LOOKBACK_DAYS}-Day Move Checks`,
+      target:
+        `Nifty pre-open gap < ${niftyMinGapStr} or India VIX > ${cfg.MARKET_FILTER_MAX_INDIA_VIX} skips all BUY calls; Nifty gap > ${niftyUpGapStr} halves SELL Qty Guide. Skips ASM/GSM, T2T, circuit-locked (>= ${cfg.CIRCUIT_LOCK_MIN_MOVE_PCT}% flat OHLC), and turnover < Rs. ${cfg.MIN_TURNOVER_SKIP_CR} Cr (Rs. ${cfg.MIN_TURNOVER_SKIP_CR}-${cfg.MIN_DAILY_TURNOVER_CR} Cr tagged LOW LIQUIDITY). Priced-In skip if |PreOpenGap%| >= ${cfg.PRICED_IN_GAP_ATR_MULT}x ATR%; BUY gap <= ${buyIgnoredPctStr} = NEWS_IGNORED; SELL news par gap >= ${sellIgnoredPctStr} = NEWS_IGNORED. News ke baad move > ${cfg.POST_NEWS_MOVE_MAX_ATR}x ATR = skip. ${cfg.TEN_DAY_LOOKBACK_DAYS}-day move > ${tenDayMaxAtrStr}x ATR = skip (${tenDayLeftAtrStr}-${tenDayMaxAtrStr}x ATR needs score >= ${partlyPricedScoreStr}, tagged PARTLY PRICED). SELL news par stock pehle hi ${sellDroppedAtrStr}x ATR gira ho = skip.`,
+      simpleNote:
+        `Agar poora market gir raha ho (Nifty ${niftyMinGapStr} se neeche ya VIX = market darr > ${cfg.MARKET_FILTER_MAX_INDIA_VIX}) to BUY nahi lete. News ke baad price pehle hi zyada bhaag chuka ho (> ${cfg.POST_NEWS_MOVE_MAX_ATR}x ATR ya gap >= ${cfg.PRICED_IN_GAP_ATR_MULT}x ATR%), ya khabar ke ulta chale (BUY me ${buyIgnoredPctStr} / SELL me ${sellIgnoredPctStr}), ya SELL se pehle hi ${sellDroppedAtrStr}x ATR gir chuka ho to us stock ko chhod do. Pichle ${cfg.TEN_DAY_LOOKBACK_DAYS} din me stock news ki direction me pehle hi ${tenDayMaxAtrShortStr}x ATR se zyada chal chuka ho to use chhod do; ${tenDayLeftAtrShortStr}x se ${tenDayMaxAtrShortStr}x ATR ho to sirf score ${partlyPricedScoreShortStr} ya zyada par lo.`,
+    },
+    {
+      category: '5. Levels & Execution',
+      name: `1 Exact Entry + 1 SL + 1 Target (R:R >= ${minRrStr}) | ${entryStart24}-${entryEnd24} Trigger | ${hardExit24} Exit`,
+      target:
+        `Entry offset ${entryAtrOffsetStr}x ATR, Risk clamped ${riskMinAtrStr}-${riskMaxAtrStr}x ATR (base ${riskBaseAtrStr}x ATR), Target ${targetRiskMultStr}x Risk, tick-rounded (Rs. ${tickSizeStr}) with Prev-Day High/Low path-clear check and minimum Real R:R >= ${minRrStr}. The ${marketOpen24}-${entryStart24} opening candle is ignored for triggers (spike >= ${cfg.PRE_0920_SPIKE_MAX_TARGET_PCT}% to target = MISSED_MOVE). Trigger requires live price within ${cfg.TRIGGER_CHASE_MAX_ATR_MULT}x ATR of Entry between ${entryStart24} and ${entryEnd24}. If SL and Target hit in the same ${cfg.MARKET_BAR_INTERVAL_MIN}-min bar, SL_HIT takes priority. Unfilled morning calls expire as NOT_TRIGGERED; all active positions force-close at ${hardExit24} IST.`,
+      simpleNote:
+        `Har call me sirf 1 Entry, 1 SL (Stoploss = maximum nuksaan ki seema) aur 1 Target (${targetRiskMultStr}x risk) hota hai, jisme R:R (Risk-Reward) kam se kam 1:${minRrStr} hota hai. Shuru ke ${openingIgnoreMins} minute (${marketOpen12} se ${entryStart12}) entry nahi lete, aur ${hardExit12} par har open trade band kar dete hain.`,
+    },
+    {
+      category: '6. Live News & Day Risk',
+      name: `Live News (${liveIngest24} Ingest, ${liveStart24}-${liveEnd24} Entry, Max ${cfg.LIVE_MAX_DAILY_CALLS}/Day) | ${cfg.RETENTION_DAYS}d Ledger`,
+      target:
+        `Live news ingest ${liveIngest24} se chalu hota hai, par entry sirf ${liveStart24} se ${liveEnd24} ke beech (max ${cfg.LIVE_MAX_DAILY_CALLS} calls/day, cross-tab guard blocks any stock already in Morning list). Risk % defaults to ${defaultRiskPctStr}% (max ${maxRiskPctStr}%). STOP FOR TODAY triggers at ${cfg.DAY_MAX_SL_HITS} SL hits, <= ${maxLossRStr}R net loss, or <= ${maxLossCapPctStr} capital (${costRStr}R cost per trade). Win Rate shows Insufficient data until >= ${cfg.MIN_WINRATE_SAMPLE_SIZE} decided trades (TARGET_HIT, SL_HIT, CLOSED_1515) in the ${cfg.RETENTION_DAYS}-day ledger.`,
+      simpleNote:
+        `Chalte market ki khabar ${liveIngest12} se track hoti hai, par entry ${liveStart12} ke baad aur ${liveEnd12} se pehle din me sirf ${cfg.LIVE_MAX_DAILY_CALLS} baar milti hai. Ek din me ${cfg.DAY_MAX_SL_HITS} SL hit, ${maxLossRAbsStr}R nuksaan, ya ${maxLossCapPctAbsStr} capital nuksaan (har trade par ${costRStr}R cost) ho to STOP FOR TODAY. ${cfg.RETENTION_DAYS} din ka record (TTL = ${cfg.RETENTION_DAYS} din tak save) rakhte hain aur ${cfg.MIN_WINRATE_SAMPLE_SIZE} poore trades se pehle Win Rate nahi dikhate.`,
+    },
+  ];
+
+  const pdf = new PdfBuilder();
+  const nowLabel = fmtPdfDateTime(new Date().toISOString());
+  pdf.addBanner(
+    'Intraday News Desk - Master Spec v3.1.1 Rules',
+    'NSE / BSE (INR) | Asia/Kolkata IST | Strict 1-Session Intraday (1 Entry + 1 SL + 1 Target)',
+    `Generated: ${nowLabel}`
+  );
+  pdf.addHighlights([
+    { label: 'MORNING CUTOFF', value: `${nightStart24} -> ${cutoff24}` },
+    { label: 'LOCK WINDOW', value: `${stage2Start24}-${stage2End24}`, subValue: `fallback ${fallback24}` },
+    {
+      label: 'LIVE NEWS CAP',
+      value: `${liveStart24}-${liveEnd24}`,
+      subValue: `max ${cfg.LIVE_MAX_DAILY_CALLS} per day`,
+    },
+    {
+      label: 'HARD EXIT & LEDGER',
+      value: hardExit24,
+      subValue: `${cfg.RETENTION_DAYS}-day TTL`,
+    },
+  ]);
+  pdf.addSectionTitle('Master Spec v3.1.1 Rules (Zero Defaults | Immutable Locked Levels)');
+  pdf.addRulesList(rules);
+
+  const datePart = getIstDateIso();
+  pdf.finalizeAndSave(
+    `HD-Intraday-News-v3.1.1-Rules-${datePart}.pdf`,
+    'Educational research only, SEBI registered advisory nahi.'
+  );
+}
+
+export function downloadNewsCallPdf(
+  call: NewsCatalystSetup,
+  winRateLabel = 'Insufficient data'
+): void {
   const pdf = new PdfBuilder();
   const refMid = call.entryPriceRef || (call.entryMin + call.entryMax) / 2;
   const displayPrice = call.isClosed && call.closedPrice ? call.closedPrice : call.currentPrice;
   const verifiedTime = fmtPdfDateTime(call.calledAt || call.newsPublishedAt);
   const newsPubTime = fmtPdfDateTime(call.newsPublishedAt);
   const statusLabel = call.callStatus || (call.isClosed ? 'CLOSED' : 'ACTIVE');
+  const checksText = call.checksLabel || `Checks ${call.passCount}/${call.totalChecks}`;
+  const horizonTitle =
+    call.callHorizonType === 'BTST'
+      ? 'BTST (Overnight) News Call Report'
+      : call.callHorizonType === 'SWING'
+        ? `SHORT SWING (${call.expiryDays}d) Call Report`
+        : 'News Intraday Call Report';
+  const batchTypeDisplay =
+    call.batchType === 'LIVE_MARKET'
+      ? 'Live Market News (09:15-03:30)'
+      : 'Morning Batch (09:00 Frozen)';
+  const entryGateDisplay =
+    call.entryAvailability === 'ENTRY_MISSED_MOVE_DONE'
+      ? 'ENTRY MISSED - MOVE DONE (NO FRESH ENTRY)'
+      : call.entryAvailability === 'PULLBACK_ONLY'
+        ? 'PULLBACK ONLY (NO CMP CHASE)'
+        : call.entryAvailability === 'WAITING_OPEN'
+          ? 'WAITING 09:15 OPEN'
+          : call.entryAvailability === 'CLOSED'
+            ? 'SESSION CLOSED'
+            : 'ENTRY OPEN - MOVE REMAINING';
+  const t1ProgressDisplay =
+    typeof call.t1ProgressPct === 'number'
+      ? `${call.t1ProgressPct.toFixed(1)}% of Entry->T1 used`
+      : 'DATA NOT AVAILABLE';
+  const preOpenDisplay =
+    typeof call.preOpenPrice === 'number' && call.preOpenPrice > 0
+      ? fmtPdfPrice(call.preOpenPrice, call.currency)
+      : 'DATA NOT AVAILABLE';
+  const p0Display =
+    typeof call.priceAtNewsP0 === 'number' && call.priceAtNewsP0 > 0
+      ? fmtPdfPrice(call.priceAtNewsP0, call.currency)
+      : 'DATA NOT AVAILABLE';
+  const moveDisplay =
+    typeof call.moveSinceNewsPct === 'number'
+      ? `${call.moveSinceNewsPct >= 0 ? '+' : ''}${call.moveSinceNewsPct.toFixed(2)}%`
+      : 'DATA NOT AVAILABLE';
+  const gapDisplay =
+    typeof call.gapPct === 'number'
+      ? `${call.gapPct >= 0 ? '+' : ''}${call.gapPct.toFixed(2)}%`
+      : 'DATA NOT AVAILABLE';
+  const pricedInDisplay =
+    call.pricedInVerdict === 'PARTIAL'
+      ? 'PARTIAL (Pullback Only)'
+      : call.pricedInVerdict || 'DATA NOT AVAILABLE';
 
   pdf.addBanner(
-    `${call.symbol} - News Intraday Call Report`,
-    `${call.companyName} | ${call.exchange} | ${call.sector} | ${call.catalystType}`,
-    `Verified: ${verifiedTime}`
+    `${call.symbol} - ${horizonTitle}`,
+    `${call.companyName} | ${call.exchange} | ${call.sector} | ${batchTypeDisplay}`,
+    `${call.marketFilterStatusLabel || 'Market filter: ON'} | Locked: ${verifiedTime}`
   );
 
   pdf.addHighlights([
     {
-      label: 'Rank & Accuracy',
-      value: `${typeof call.rank === 'number' ? `#${call.rank} | ` : ''}${call.accuracyScore ?? '-'}% Acc`,
+      label: 'Checks & Rank',
+      value: `${typeof call.rank === 'number' ? `#${call.rank} | ` : ''}${checksText}`,
     },
-    { label: 'HD Rating', value: `${call.hdRating.toFixed(1)}/10 (${call.passCount}/${call.totalChecks})` },
-    { label: 'Status', value: statusLabel },
-    { label: 'R:R Ratio', value: call.riskReward },
+    { label: 'Entry Gate', value: entryGateDisplay },
+    { label: '90d Win-rate', value: winRateLabel },
+    { label: 'HD Rating & R:R', value: `${call.hdRating.toFixed(1)}/10 | ${call.riskReward}` },
   ]);
 
-  pdf.addSectionTitle('News Catalyst & Verification Details');
+  pdf.addSectionTitle('News Catalyst, Live Entry Gate & Market Filter');
   pdf.addKeyValues([
+    ['Batch & Trade Style', `${batchTypeDisplay} | ${horizonTitle}`],
+    ['Entry Availability', `${entryGateDisplay}${call.entryAvailabilityReason ? ` - ${call.entryAvailabilityReason}` : ''}`],
+    ['T1 Move Progress', t1ProgressDisplay],
     ['Headline', call.newsHeadline],
+    ['Event Type', `${call.eventType || call.catalystType}${call.newsSourceTier ? ` (${call.newsSourceTier})` : ''}`],
     ['News Source', call.newsSource],
-    ['News Published', newsPubTime],
-    ['Verified / Locked', verifiedTime],
-    ['Session Window', call.entryWindowLabel || '09:15 AM Entry -> 03:30 PM Exit'],
-    ...(call.newsUrl ? [['Source Link', call.newsUrl] as [string, string]] : []),
+    ['Earliest News Time', `${newsPubTime} IST`],
+    ['Price at News (P0)', p0Display],
+    ['Move Since News %', moveDisplay],
+    ['Gap %', gapDisplay],
+    ['Priced-In Verdict', pricedInDisplay],
+    ['Real Pre-Open Price', preOpenDisplay],
+    ['15m VWAP Confirm', `${call.entryConfirmationStatus || 'DATA NOT AVAILABLE'}${call.confirmEntryNote ? ` - ${call.confirmEntryNote}` : ''}`],
+    ['Market Filter', call.marketFilterStatusLabel || 'Market filter: ON'],
+    ['Session / Horizon', call.entryWindowLabel || call.holdingWindow || '09:15 AM Entry -> 03:30 PM Exit'],
+    ...(call.newsUrl ? [['Original Source Link', call.newsUrl] as [string, string]] : []),
   ]);
 
-  pdf.addSectionTitle('Exact Trade Levels (Intraday Open-to-Close)');
+  pdf.addSectionTitle(
+    call.callHorizonType === 'BTST'
+      ? 'Locked Trade Levels (BTST Overnight -> Next Morning Review)'
+      : call.callHorizonType === 'SWING'
+        ? `Locked Trade Levels (SHORT SWING ${call.expiryDays}d)`
+        : 'Locked Trade Levels (Intraday Open-to-Close)'
+  );
   pdf.addKeyValues([
     [
       'Entry Zone',
@@ -438,25 +766,43 @@ export function downloadNewsCallPdf(call: NewsCatalystSetup): void {
       `${fmtPdfPrice(call.target2, call.currency)} (${fmtPdfPctDiff(refMid, call.target2)}) | R:R ${call.riskReward}`,
     ],
     [
-      call.isClosed ? 'Exit Price' : statusLabel === 'UPCOMING_OPEN' ? 'Pre-Open CMP' : 'Live Price',
-      `${fmtPdfPrice(displayPrice, call.currency)}${statusLabel === 'UPCOMING_OPEN' ? ' (Entry 09:15 AM)' : ` (${(call.liveReturnPct ?? 0) >= 0 ? '+' : ''}${(call.liveReturnPct ?? 0).toFixed(2)}%)`}`,
+      call.isClosed
+        ? 'Exit Price'
+        : statusLabel === 'WAITING' || statusLabel === 'UPCOMING_OPEN'
+          ? 'Real Pre-Open Price'
+          : 'Live Price',
+      statusLabel === 'WAITING' || statusLabel === 'UPCOMING_OPEN'
+        ? `${preOpenDisplay} (${statusLabel})`
+        : `${fmtPdfPrice(displayPrice, call.currency)} (${(call.liveReturnPct ?? 0) >= 0 ? '+' : ''}${(call.liveReturnPct ?? 0).toFixed(2)}%)`,
     ],
   ]);
 
   pdf.addSectionTitle('Entry Plan, Exit Plan & Risk Basis');
   pdf.addParagraph('Why Selected', call.rationale);
+  if (call.horizonReason) {
+    pdf.addParagraph('Trade Style Classification', call.horizonReason);
+  }
+  if (call.btstOvernightNote) {
+    pdf.addParagraph('BTST Overnight Gap Risk', call.btstOvernightNote);
+  }
   pdf.addParagraph('Kab Entry Karein', call.entryRule);
   pdf.addParagraph('Kab Exit Karein', call.exitRule);
   pdf.addParagraph('Stoploss Logic', call.slLogic);
   pdf.addParagraph('Target Logic', call.targetLogic);
+  if (call.intradayGateNote) {
+    pdf.addParagraph('ATR Feasibility Gate', call.intradayGateNote);
+  }
 
   if (call.parameters && call.parameters.length > 0) {
-    pdf.addSectionTitle(`Complete 8-Point News Audit (${call.passCount}/${call.totalChecks} Passed)`);
+    pdf.addSectionTitle(`Complete 8-Point News Audit (${checksText})`);
     pdf.addParametersAudit(call.parameters);
   }
 
   const datePart = (call.calledAt || call.newsPublishedAt || new Date().toISOString()).slice(0, 10);
-  pdf.finalizeAndSave(`HD-News-Call-${call.symbol}-${datePart}.pdf`);
+  pdf.finalizeAndSave(
+    `HD-News-Call-${call.symbol}-${datePart}.pdf`,
+    'Educational research only - not SEBI registered investment advisory.'
+  );
 }
 
 export function downloadLockedCallPdf(call: LockedSystemCall): void {
@@ -621,3 +967,127 @@ export function downloadDeepReportPdf(report: StockDeepReport): void {
 
   pdf.finalizeAndSave(`HD-Pro-Report-${report.symbol}-${report.asOfDate}.pdf`);
 }
+
+export interface OwnerAuditPdfPayload {
+  generatedAt: string;
+  healthScore: number;
+  summary: {
+    total: number;
+    passed: number;
+    warnings: number;
+    failed: number;
+    newsActiveCount: number;
+    newsTotalCount: number;
+    lockedSwingCount: number;
+    lockedLongCount: number;
+    runtimeErrorCount: number;
+    liveFeedLatencyMs: number | null;
+  };
+  authSnapshot: {
+    ownerConfigured: boolean;
+    normalConfigured: boolean;
+    normalActive: boolean;
+    lockEnabled: boolean;
+    loginSummary: {
+      ownerSuccess24h: number;
+      normalSuccess24h: number;
+      failed24h: number;
+      activeRateLimitBlocks: number;
+    };
+  };
+  checks: Array<{
+    category: string;
+    name: string;
+    status: 'PASS' | 'WARN' | 'FAIL';
+    module: string;
+    detail: string;
+    fixHint?: string;
+  }>;
+  runtimeErrors: Array<{
+    at: string;
+    method: string;
+    path: string;
+    statusCode: number;
+    message: string;
+  }>;
+  aiStudioPrompt: string;
+}
+
+export function downloadOwnerAuditPdf(
+  report: OwnerAuditPdfPayload,
+  finalPromptText?: string
+): void {
+  const pdf = new PdfBuilder();
+  const tsLabel = fmtPdfDateTime(report.generatedAt);
+
+  pdf.addBanner(
+    'Owner Full-App Self-Audit & Fix Prompt',
+    'Complete Logic, Login Security, Data Integrity & Runtime Error Audit',
+    `Audit Time: ${tsLabel}`
+  );
+
+  pdf.addHighlights([
+    { label: 'App Health Score', value: `${report.healthScore} / 100` },
+    {
+      label: 'Checks Result',
+      value: `${report.summary.passed} Pass | ${report.summary.warnings} Warn | ${report.summary.failed} Fail`,
+    },
+    {
+      label: '24h Logins',
+      value: `${report.authSnapshot.loginSummary.ownerSuccess24h} Owner | ${report.authSnapshot.loginSummary.normalSuccess24h} Normal`,
+    },
+    {
+      label: 'Errors / Failed',
+      value: `${report.summary.runtimeErrorCount} Err | ${report.authSnapshot.loginSummary.failed24h} Bad Login`,
+    },
+  ]);
+
+  pdf.addSectionTitle('App & Auth Overview');
+  pdf.addKeyValues([
+    [
+      'Dual Password',
+      `Owner (P2): ${report.authSnapshot.ownerConfigured ? 'Active' : 'Missing'} | Normal App (P1): ${report.authSnapshot.normalConfigured ? (report.authSnapshot.normalActive ? 'Active (24h Daily)' : 'Paused') : 'Not Set'}`,
+    ],
+    [
+      'App Lock & Feed',
+      `Password Gate: ${report.authSnapshot.lockEnabled ? 'ON' : 'OFF'} | Live NSE Probe: ${report.summary.liveFeedLatencyMs !== null ? `${report.summary.liveFeedLatencyMs} ms` : 'N/A'}`,
+    ],
+    [
+      'Saved Data',
+      `News Calls: ${report.summary.newsTotalCount} (${report.summary.newsActiveCount} Active) | Swing: ${report.summary.lockedSwingCount} | Long Term: ${report.summary.lockedLongCount}`,
+    ],
+  ]);
+
+  pdf.addSectionTitle(`Complete Automated Audit Checklist (${report.checks.length} Checks)`);
+  pdf.addParametersAudit(
+    report.checks.map((c) => ({
+      category: c.category,
+      name: `${c.name} [${c.module}]`,
+      value: c.detail,
+      status: c.status === 'PASS' ? 'pass' : c.status === 'FAIL' ? 'fail' : 'caution',
+      note: c.fixHint || 'No action needed',
+    }))
+  );
+
+  if (report.runtimeErrors.length > 0) {
+    pdf.addSectionTitle(`Recent Server Runtime Errors (${report.runtimeErrors.length})`);
+    pdf.addBulletList(
+      report.runtimeErrors.slice(0, 10).map(
+        (e) => `${fmtPdfDateTime(e.at)} | ${e.method} ${e.path} (${e.statusCode}) - ${e.message}`
+      )
+    );
+  }
+
+  const promptBody = (finalPromptText || report.aiStudioPrompt || '').trim();
+  if (promptBody) {
+    pdf.addSectionTitle('Ready-To-Paste AI Studio Fix Prompt');
+    pdf.addParagraph('Copy this prompt into AI Studio to fix detected issues cleanly', promptBody);
+  }
+
+  const datePart = (report.generatedAt || new Date().toISOString()).slice(0, 10);
+  pdf.finalizeAndSave(
+    `HD-Owner-Audit-Prompt-${datePart}.pdf`,
+    'Owner Self-Audit Report - Safe diagnostics only (zero passwords, tokens, or secrets included).'
+  );
+}
+

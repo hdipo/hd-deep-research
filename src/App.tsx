@@ -32,6 +32,8 @@ import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { DEFAULT_GITHUB_REPO_URL, RemoteAppConfig } from './config/appConfig';
 import { fetchAppUpdateSync, resolveBackendApiBase } from './utils/runtimeApi';
 import { clearAuthToken, setAuthToken, subscribeUnauthorized } from './utils/authSession';
+import { getIstDateIso, normalizeExchangeSymbol } from './utils/safeHelpers';
+import { isUiV2Enabled } from './utils/newsUiV2Config';
 
 const STORAGE_DEEP_REPORTS = 'hd_stock_deep_reports_v1';
 const STORAGE_PORTFOLIO = 'hd_personal_portfolio_v1';
@@ -335,11 +337,10 @@ export default function App() {
     setKeyLabel(payload.keyLabel || null);
     setLockEnabled(payload.lockEnabled);
     setAuthPhase('unlocked');
-    if (ownerLoginPrompt) {
-      setOwnerLoginPrompt(false);
-      if (payload.role === 'owner') {
-        setOwnerModalOpen(true);
-      }
+    setOwnerLoginPrompt(false);
+    // Logging in with Password 2 (Owner Admin Password) directly opens the full Owner Admin Dashboard
+    if (payload.role === 'owner') {
+      setOwnerModalOpen(true);
     }
   };
 
@@ -395,7 +396,7 @@ export default function App() {
       market: item.exchange === 'BSE' ? 'BSE' : 'NSE',
       entryPrice: item.currentPrice,
       purpose: 'swing',
-      buyDate: new Date().toISOString().slice(0, 10),
+      buyDate: getIstDateIso(),
     });
   };
 
@@ -415,7 +416,10 @@ export default function App() {
     setPortfolioHoldings((prev) => prev.filter((h) => h.id !== id));
   };
 
-  const handleImportHoldings = (incoming: PortfolioHolding[]) => {
+  const handleImportHoldings = (
+    incoming: PortfolioHolding[],
+    mode: 'merge' | 'replace' = 'replace'
+  ) => {
     const valid = incoming
       .filter((h) => h && typeof h.symbol === 'string' && h.symbol.trim().length > 0)
       .slice(0, 40)
@@ -434,9 +438,22 @@ export default function App() {
         addedAt: h.addedAt || new Date().toISOString(),
         notes: h.notes,
       }));
-    if (valid.length > 0) {
-      setPortfolioHoldings(valid);
+    if (valid.length === 0) return;
+
+    if (mode === 'merge') {
+      setPortfolioHoldings((prev) => {
+        const existingKeys = new Set(
+          prev.map((p) => `${normalizeExchangeSymbol(p.symbol)}::${p.purpose}`)
+        );
+        const additions = valid.filter(
+          (v) => !existingKeys.has(`${normalizeExchangeSymbol(v.symbol)}::${v.purpose}`)
+        );
+        return [...prev, ...additions].slice(0, 40);
+      });
+      return;
     }
+
+    setPortfolioHoldings(valid);
   };
 
   if (authPhase === 'checking') {
@@ -470,13 +487,23 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-[#F6F7F9] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100">
       {/* Desktop Top Navigation Bar (5 Focused Tabs) */}
       <header className="hidden lg:flex sticky top-0 z-30 h-16 items-center justify-between gap-8 px-8 bg-white/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <button
-          type="button"
-          onClick={() => setActiveTab('deep_research')}
-          className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 font-display focus-visible:outline-2 focus-visible:outline-blue-600 rounded-md"
-        >
-          HD Deep Research
-        </button>
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Open menu"
+            className="min-h-[40px] min-w-[40px] -ml-2 flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-2 focus-visible:outline-blue-600"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('deep_research')}
+            className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 font-display focus-visible:outline-2 focus-visible:outline-blue-600 rounded-md"
+          >
+            HD Deep Research
+          </button>
+        </div>
 
         <nav aria-label="Trading navigation" className="flex items-center gap-6 text-sm font-medium">
           {NAV_ITEMS.map((item) => {
@@ -507,34 +534,36 @@ export default function App() {
               className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <ShieldCheck className="w-4 h-4" />
-              <span>Owner</span>
+              <span>Owner Admin</span>
             </button>
           )}
           <PWAInstallButton />
-          <button
-            type="button"
-            onClick={() => setMenuOpen(true)}
-            aria-label="Open menu"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
         </div>
       </header>
 
       {/* Mobile Native Android Top App Bar */}
       <header className="lg:hidden sticky top-0 z-30 pt-safe bg-white/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="h-[52px] px-4 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab('deep_research')}
-            className="flex items-center gap-2.5 min-w-0"
-          >
-            <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg shrink-0" />
-            <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate font-display">
-              HD Deep Research
-            </span>
-          </button>
+        <div className="h-[52px] px-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Open menu"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('deep_research')}
+              className="flex items-center gap-2 min-w-0"
+            >
+              <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg shrink-0" />
+              <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate font-display">
+                HD Deep Research
+              </span>
+            </button>
+          </div>
 
           <div className="flex items-center gap-1 shrink-0">
             {authRole === 'owner' && (
@@ -542,20 +571,12 @@ export default function App() {
                 type="button"
                 onClick={() => setOwnerModalOpen(true)}
                 aria-label="Owner Control Panel"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 transition-colors"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 transition-colors"
               >
                 <ShieldCheck className="w-5 h-5" />
               </button>
             )}
             <PWAInstallButton compact />
-            <button
-              type="button"
-              onClick={() => setMenuOpen(true)}
-              aria-label="Open menu"
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
           </div>
         </div>
       </header>
@@ -567,6 +588,7 @@ export default function App() {
           remoteConfig={remoteConfig}
           isCheckingUpdate={isCheckingUpdate}
           onRecheckUpdate={() => checkForUpdates(true)}
+          compactStrip={activeTab === 'news_desk' && isUiV2Enabled()}
         />
 
         {activeTab === 'deep_research' ? (
@@ -582,10 +604,12 @@ export default function App() {
           />
         ) : activeTab === 'swing' || activeTab === 'long_term' ? (
           <LockedDeskView
+            key={activeTab}
             section={activeTab}
             remoteConfig={remoteConfig}
             userSettings={userSettings}
             portfolioSymbols={portfolioHoldings.map((h) => h.symbol)}
+            portfolioHoldings={portfolioHoldings}
             onOpenDeepResearch={handleOpenDeepResearch}
             onQuickAddPortfolio={handleQuickAddPortfolio}
           />

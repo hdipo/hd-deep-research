@@ -1,0 +1,1543 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Briefcase,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Cloud,
+  Download,
+  ExternalLink,
+  FileText,
+  Info,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  TrendingDown,
+  TrendingUp,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  LockedCallSection,
+  LockedDeskResponse,
+  LockedSystemCall,
+  PortfolioPurpose,
+  SwingMarket,
+  UserAppSettings,
+} from '../types';
+import { RemoteAppConfig } from '../config/appConfig';
+import { resolveBackendApiBase } from '../utils/runtimeApi';
+import { authFetch } from '../utils/authSession';
+import { downloadLockedCallPdf } from '../utils/pdfExport';
+import { getIstDateIso, normalizeExchangeSymbol, toSafeHttpUrl } from '../utils/safeHelpers';
+import {
+  formatSessionCopy,
+  getLockedCallCardGuardState,
+  isLockedHealthGuardV2UiEnabled,
+  resolveClientMarketSession,
+} from '../utils/lockedCallUiGuard';
+import {
+  loadLockedVault,
+  mergeVaultSources,
+  reconcileDeskWithVault,
+  saveLockedVault,
+} from '../utils/lockedCallVault';
+import {
+  signInFirebaseWithGoogle,
+  subscribeFirebaseUser,
+} from '../lib/firebaseNewsClient';
+import {
+  loadLockedCallsFromFirestore,
+  syncLockedCallsToFirestore,
+} from '../lib/firebaseLockedCallsClient';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+import { ParameterAuditList, SectionRulesModal } from './ParameterChecklist';
+
+interface LockedDeskViewProps {
+  section: LockedCallSection;
+  remoteConfig?: RemoteAppConfig | null;
+  userSettings: UserAppSettings;
+  portfolioSymbols?: string[];
+  onOpenDeepResearch: (symbol: string) => void;
+  onQuickAddPortfolio: (prefill: {
+    symbol: string;
+    companyName: string;
+    market: SwingMarket;
+    entryPrice: number;
+    purpose: PortfolioPurpose;
+    buyDate?: string;
+  }) => void;
+}
+
+const CACHE_PREFIX = 'hd_locked_desk_cache_v3_INDIA_90D_';
+
+function fmtPrice(val: number, _currency: '₹' = '₹'): string {
+  if (!Number.isFinite(val) || val <= 0) return '—';
+  return `₹${val.toLocaleString('en-IN', {
+    minimumFractionDigits: val >= 1000 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function fmtCompactRangePrice(val: number, _currency: '₹' = '₹'): string {
+  if (!Number.isFinite(val) || val <= 0) return '—';
+  return `₹${val.toLocaleString('en-IN', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: val >= 500 ? 0 : 1,
+  })}`;
+}
+
+function fmtSignedPct(val: number): string {
+  if (!Number.isFinite(val)) return '0.0%';
+  return `${val > 0 ? '+' : ''}${val.toFixed(2)}%`;
+}
+
+function pctDiff(base: number, target: number): string {
+  if (!base || base <= 0) return '';
+  const pct = ((target - base) / base) * 100;
+  return `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+}
+
+function fmtCallDateTimeIst(iso?: string, fallbackDate?: string): string {
+  if (!iso) return fallbackDate || '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return fallbackDate || iso;
+  try {
+    return d.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  } catch {
+    return fallbackDate || iso;
+  }
+}
+
+function normalizeBaseSymbol(symbol: string): string {
+  return String(symbol || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\.(NS|BO)$/i, '');
+}
+
+function pickEarlierLockedCall(a: LockedSystemCall, b: LockedSystemCall): LockedSystemCall {
+  const aMs = Date.parse(a.calledAt);
+  const bMs = Date.parse(b.calledAt);
+  if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) {
+    return aMs < bMs ? a : b;
+  }
+  if (a.market !== b.market) {
+    return a.market === 'NSE' ? a : b;
+  }
+  return String(a.id || '').localeCompare(String(b.id || '')) <= 0 ? a : b;
+}
+
+function sanitizeDeskResponse(resp: LockedDeskResponse): LockedDeskResponse {
+  const liveBySymbol = new Map<string, LockedSystemCall>();
+  for (const call of resp.liveCalls || []) {
+    if (!call || call.section !== resp.section) continue;
+    const baseSym = normalizeBaseSymbol(call.symbol);
+    if (!baseSym) continue;
+    const existing = liveBySymbol.get(baseSym);
+    liveBySymbol.set(baseSym, existing ? pickEarlierLockedCall(existing, call) : call);
+  }
+
+  const closedByKey = new Map<string, LockedSystemCall>();
+  for (const call of resp.closedCalls || []) {
+    if (!call || call.section !== resp.section) continue;
+    const baseSym = normalizeBaseSymbol(call.symbol);
+    if (!baseSym) continue;
+    const dayKey = String(call.calledAt || '').slice(0, 10) || call.id;
+    const semKey = `${baseSym}:${dayKey}`;
+    const existing = closedByKey.get(semKey);
+    closedByKey.set(semKey, existing ? pickEarlierLockedCall(existing, call) : call);
+  }
+
+  const liveCalls = Array.from(liveBySymbol.values()).map((c, idx) => ({
+    ...c,
+    rank: idx + 1,
+  }));
+  const closedCalls = Array.from(closedByKey.values());
+
+  return {
+    ...resp,
+    liveCalls,
+    closedCalls,
+    summary: resp.summary
+      ? {
+          ...resp.summary,
+          liveCount: liveCalls.length,
+          closedCount: closedCalls.length,
+        }
+      : resp.summary,
+  };
+}
+
+function loadCache(section: LockedCallSection): LockedDeskResponse | null {
+  try {
+    const raw = localStorage.getItem(`${CACHE_PREFIX}${section}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LockedDeskResponse;
+    if (
+      parsed &&
+      parsed.section === section &&
+      Array.isArray(parsed.liveCalls) &&
+      Array.isArray(parsed.closedCalls)
+    ) {
+      return sanitizeDeskResponse(parsed);
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function saveCache(data: LockedDeskResponse): void {
+  try {
+    localStorage.setItem(
+      `${CACHE_PREFIX}${data.section}`,
+      JSON.stringify(sanitizeDeskResponse(data))
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function downloadCallReasonFile(call: LockedSystemCall) {
+  const isLong = call.section === 'long_term';
+  const lines = [
+    `HD DEEP RESEARCH — CALL REASON REPORT`,
+    `======================================`,
+    `Stock       : ${call.symbol} (${call.companyName})`,
+    `Exchange    : ${call.exchange} · Sector: ${call.sector}`,
+    `Strategy    : ${isLong ? 'Long Term (1Y+)' : 'Swing (1W–2M)'}`,
+    `Call Time   : ${fmtCallDateTimeIst(call.calledAt, call.callDateLabel)}`,
+    ...(!isLong && call.callExpiryLabel ? [`Call Expiry : ${call.callExpiryLabel}`] : []),
+    `HD Rating   : ${call.hdRating.toFixed(1)}/10 (${call.passCount}/${call.totalChecks} Checks Passed)`,
+    `Status      : ${call.status}`,
+    ``,
+    `PRICE LEVELS`,
+    `--------------------------------------`,
+    `Entry Zone  : ${fmtPrice(call.entryMin, call.currency)} – ${fmtPrice(call.entryMax, call.currency)} (Ref ${fmtPrice(call.entryPriceRef, call.currency)})`,
+    `Stoploss    : ${fmtPrice(call.stopLoss, call.currency)} (${pctDiff(call.entryPriceRef, call.stopLoss)})`,
+    `Target 1    : ${fmtPrice(call.target1, call.currency)} (${pctDiff(call.entryPriceRef, call.target1)})`,
+    `Target 2    : ${fmtPrice(call.target2, call.currency)} (${pctDiff(call.entryPriceRef, call.target2)}) · R:R ${call.riskReward}`,
+    `Live Price  : ${fmtPrice(call.currentPrice, call.currency)} (${fmtSignedPct(call.liveReturnPct)})`,
+    ``,
+    `KYU RECOMMEND KIYA (FULL REASON)`,
+    `--------------------------------------`,
+    `Why Selected: ${call.rationale}`,
+    `Kab Entry   : ${call.entryRule}`,
+    `Kab Exit    : ${call.exitRule}`,
+    `SL Logic    : ${call.slLogic}`,
+    `Target Logic: ${call.targetLogic}`,
+    ``,
+    `8-POINT A+ AUDIT CHECKS`,
+    `--------------------------------------`,
+    ...(call.parameters || []).map(
+      (p, idx) => `${idx + 1}. [${p.status}] ${p.name}: ${p.value} — ${p.note}`
+    ),
+    ``,
+    `Disclaimer: Educational stock research report. Verify position sizing & risk before investing.`,
+  ];
+
+  const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `HD-Call-${call.symbol}-${call.calledAt.slice(0, 10)}.txt`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function renderStatusBadge(call: LockedSystemCall, activeBadgeLabel = 'LIVE') {
+  switch (call.status) {
+    case 'TARGET_2_HIT':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 text-[11px] font-bold">
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          <span>TARGET 2 HIT</span>
+        </span>
+      );
+    case 'T1_CLOSED_PROFIT':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 text-[11px] font-bold">
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          <span>T1 PROFIT CLOSED</span>
+        </span>
+      );
+    case 'SL_HIT':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-md bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300 px-2 py-0.5 text-[11px] font-bold">
+          <XCircle className="w-3.5 h-3.5" />
+          <span>SL HIT</span>
+        </span>
+      );
+    case 'EXPIRED':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 text-[11px] font-bold">
+          <Clock className="w-3.5 h-3.5" />
+          <span>EXPIRED</span>
+        </span>
+      );
+    case 'TARGET_1_HIT':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 text-white px-2 py-0.5 text-[11px] font-bold">
+          <Target className="w-3.5 h-3.5" />
+          <span>T1 HIT · 30% BOOKED</span>
+        </span>
+      );
+    default:
+      if (activeBadgeLabel !== 'LIVE') return null;
+      return (
+        <span className="inline-flex items-center gap-1 rounded-md bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300 px-2 py-0.5 text-[11px] font-bold">
+          <span>{activeBadgeLabel}</span>
+        </span>
+      );
+  }
+}
+
+export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
+  section,
+  remoteConfig,
+  userSettings,
+  portfolioSymbols = [],
+  onOpenDeepResearch,
+  onQuickAddPortfolio,
+}) => {
+  const market: SwingMarket = 'NSE';
+  const [subTab, setSubTab] = useState<'live' | 'closed'>('live');
+  const [data, setData] = useState<LockedDeskResponse | null>(() => loadCache(section));
+  const [selectedCall, setSelectedCall] = useState<LockedSystemCall | null>(null);
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isCheckingNew, setIsCheckingNew] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [addedSymbol, setAddedSymbol] = useState<string | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [cloudLockStatus, setCloudLockStatus] = useState<'idle' | 'syncing' | 'synced'>('idle');
+  const cloudVaultRef = useRef<Record<LockedCallSection, LockedSystemCall[]>>({
+    swing: [],
+    long_term: [],
+  });
+
+  const isSwing = section === 'swing';
+  const title = isSwing ? 'Swing' : 'Long Term';
+  const ownedSet = new Set(portfolioSymbols.map((s) => normalizeExchangeSymbol(s)));
+  const healthGuardV2Ui = isLockedHealthGuardV2UiEnabled();
+  const marketSession = resolveClientMarketSession(data?.marketSession);
+
+  useBodyScrollLock(Boolean(selectedCall) || rulesModalOpen);
+
+  useEffect(() => {
+    const unsub = subscribeFirebaseUser((user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        setCloudLockStatus('idle');
+      }
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!selectedCall) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedCall(null);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [selectedCall]);
+
+  const activeSectionRef = useRef<LockedCallSection>(section);
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  activeSectionRef.current = section;
+
+  const reconcileMissingOnServer = useCallback(
+    async (
+      targetSection: LockedCallSection,
+      missingCalls: LockedSystemCall[],
+      reqId: number,
+      signal: AbortSignal
+    ) => {
+      if (missingCalls.length === 0) return;
+      try {
+        const apiBase = resolveBackendApiBase(remoteConfig?.apiBaseUrl);
+        const res = await authFetch(`${apiBase}/api/locked-calls/reconcile`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            section: targetSection,
+            market,
+            language: userSettings.language,
+            calls: missingCalls,
+          }),
+          signal,
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as { desk?: LockedDeskResponse };
+        if (!json?.desk) return;
+        const reconciledClean = sanitizeDeskResponse(json.desk);
+        const combinedVault = mergeVaultSources(
+          targetSection,
+          loadLockedVault(targetSection),
+          cloudVaultRef.current[targetSection] || []
+        );
+        const { mergedDesk, nextVaultCalls } = reconcileDeskWithVault({
+          serverDesk: reconciledClean,
+          vaultCalls: combinedVault,
+        });
+        saveLockedVault(targetSection, nextVaultCalls);
+        saveCache(mergedDesk);
+
+        if (
+          reqId === requestSeqRef.current &&
+          targetSection === activeSectionRef.current &&
+          mergedDesk.section === activeSectionRef.current
+        ) {
+          setData(mergedDesk);
+        }
+      } catch {
+        // Vault-merged UI state already keeps all locked calls pinned safely
+      }
+    },
+    [remoteConfig?.apiBaseUrl, userSettings.language]
+  );
+
+  const fetchDesk = useCallback(
+    async (targetSection: LockedCallSection, evaluateNew = false) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const reqId = ++requestSeqRef.current;
+
+      if (evaluateNew) {
+        setIsCheckingNew(true);
+      } else {
+        setIsLoading(true);
+      }
+      setError(null);
+
+      try {
+        const apiBase = resolveBackendApiBase(remoteConfig?.apiBaseUrl);
+        const url = `${apiBase}/api/locked-calls?section=${targetSection}&market=${market}&language=${userSettings.language}&evaluateNew=${evaluateNew ? '1' : '0'}`;
+        const res = await authFetch(url, { signal: controller.signal });
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json.error || `Sync failed (${res.status})`);
+        }
+        const cleaned = sanitizeDeskResponse(json as LockedDeskResponse);
+        const combinedVault = mergeVaultSources(
+          targetSection,
+          loadLockedVault(targetSection),
+          cloudVaultRef.current[targetSection] || []
+        );
+        const { mergedDesk, missingActiveCalls, nextVaultCalls } = reconcileDeskWithVault({
+          serverDesk: cleaned,
+          vaultCalls: combinedVault,
+        });
+        saveLockedVault(targetSection, nextVaultCalls);
+        saveCache(mergedDesk);
+
+        // Guard against stale / cross-tab responses overwriting current active desk state
+        if (
+          reqId === requestSeqRef.current &&
+          targetSection === activeSectionRef.current &&
+          mergedDesk.section === activeSectionRef.current
+        ) {
+          setData(mergedDesk);
+        }
+
+        // If stateless container restart dropped any active call from server disk,
+        // automatically re-hydrate the server & refresh live prices in background!
+        if (missingActiveCalls.length > 0) {
+          void reconcileMissingOnServer(
+            targetSection,
+            missingActiveCalls,
+            reqId,
+            controller.signal
+          );
+        }
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          return;
+        }
+        if (reqId === requestSeqRef.current && targetSection === activeSectionRef.current) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Live calls sync nahi ho paye. Internet check karke retry karein.'
+          );
+        }
+      } finally {
+        if (reqId === requestSeqRef.current && targetSection === activeSectionRef.current) {
+          setIsLoading(false);
+          setIsCheckingNew(false);
+        }
+      }
+    },
+    [reconcileMissingOnServer, remoteConfig?.apiBaseUrl, userSettings.language]
+  );
+
+  // Sync whenever section changes, aborting any previous tab's in-flight request
+  useEffect(() => {
+    activeSectionRef.current = section;
+    setData(loadCache(section));
+    setSubTab('live');
+    setSelectedCall(null);
+    setError(null);
+    void fetchDesk(section, false);
+
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [section, fetchDesk]);
+
+  const loadedCloudKeyRef = useRef<string>('');
+
+  // Load Firestore Cloud Lock calls once per (user, section) to hydrate cross-device vault without extra reads
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      loadedCloudKeyRef.current = '';
+      return;
+    }
+    const key = `${firebaseUser.uid}:${section}`;
+    if (loadedCloudKeyRef.current === key) return;
+    let cancelled = false;
+
+    const loadCloud = async () => {
+      try {
+        setCloudLockStatus('syncing');
+        const cloudCalls = await loadLockedCallsFromFirestore(section);
+        if (cancelled) return;
+        loadedCloudKeyRef.current = key;
+        cloudVaultRef.current[section] = cloudCalls;
+        const mergedVault = mergeVaultSources(section, loadLockedVault(section), cloudCalls);
+        saveLockedVault(section, mergedVault);
+
+        setData((prev) => {
+          if (!prev || prev.section !== section) return prev;
+          const { mergedDesk, missingActiveCalls, nextVaultCalls } = reconcileDeskWithVault({
+            serverDesk: prev,
+            vaultCalls: mergedVault,
+          });
+          saveLockedVault(section, nextVaultCalls);
+          if (missingActiveCalls.length > 0) {
+            saveCache(mergedDesk);
+            const controller = new AbortController();
+            void reconcileMissingOnServer(
+              section,
+              missingActiveCalls,
+              requestSeqRef.current,
+              controller.signal
+            );
+            return mergedDesk;
+          }
+          return prev;
+        });
+        setCloudLockStatus('synced');
+      } catch {
+        if (!cancelled) {
+          setCloudLockStatus('idle');
+        }
+      }
+    };
+
+    void loadCloud();
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser, section, reconcileMissingOnServer]);
+
+  // Mirror newly locked/updated calls to Firestore (fingerprint-deduped so zero wasted writes)
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified || !data || data.section !== section) return;
+    let cancelled = false;
+
+    const mirrorCalls = async () => {
+      try {
+        const allCurrent = [...(data.liveCalls || []), ...(data.closedCalls || [])];
+        if (allCurrent.length === 0) return;
+        const written = await syncLockedCallsToFirestore(allCurrent);
+        if (!cancelled && written >= 0) {
+          setCloudLockStatus('synced');
+        }
+      } catch {
+        // Non-blocking cloud mirror
+      }
+    };
+
+    void mirrorCalls();
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser, data, section]);
+
+  const handleEnableCloudLock = async () => {
+    try {
+      setCloudLockStatus('syncing');
+      await signInFirebaseWithGoogle();
+    } catch {
+      setCloudLockStatus('idle');
+    }
+  };
+
+  const handleAddToPortfolioClick = (call: LockedSystemCall) => {
+    onQuickAddPortfolio({
+      symbol: call.symbol,
+      companyName: call.companyName,
+      market: call.market,
+      entryPrice: call.currentPrice || call.entryPriceRef,
+      purpose: section,
+      buyDate: getIstDateIso(),
+    });
+    setAddedSymbol(call.symbol);
+    setSelectedCall(null);
+    setTimeout(() => setAddedSymbol(null), 2000);
+  };
+
+  const liveCalls = data?.liveCalls || [];
+  const closedCalls = data?.closedCalls || [];
+  const visibleCalls = subTab === 'live' ? liveCalls : closedCalls;
+  const summary = data?.summary;
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4">
+      {/* Header & Controls */}
+      <section className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white font-display">
+              {title}
+            </h1>
+            <button
+              type="button"
+              onClick={() => setRulesModalOpen(true)}
+              aria-label={`${title} Selection Rules`}
+              title={`${title} Rules & Timeframe`}
+              className="w-7 h-7 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:border-blue-300 dark:hover:border-blue-700 text-slate-500 dark:text-slate-400 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors shrink-0"
+            >
+              <Info className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Unified India Market Badge */}
+          <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-[#0B0F17] px-3 py-1.5 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 shrink-0">
+            Nifty 500 · NSE + BSE
+          </span>
+        </div>
+
+        {/* Compact Accuracy & Track Record Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Live Calls
+            </div>
+            <div className="mt-0.5 text-base sm:text-lg font-extrabold font-display tabular-nums text-blue-700 dark:text-blue-400">
+              {summary ? `${summary.liveCount} / ${summary.maxLiveSlots}` : '—'}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Closed ({isSwing ? '3M' : '12M'})
+            </div>
+            <div className="mt-0.5 text-base sm:text-lg font-extrabold font-display tabular-nums text-slate-900 dark:text-white">
+              {summary ? summary.closedCount : '—'}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Accuracy
+            </div>
+            <div
+              className={`mt-0.5 text-base sm:text-lg font-extrabold font-display tabular-nums ${
+                summary?.winRatePct === null || summary?.winRatePct === undefined
+                  ? 'text-slate-500 dark:text-slate-400'
+                  : summary.winRatePct >= 65
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : summary.winRatePct >= 50
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-red-600 dark:text-red-400'
+              }`}
+            >
+              {summary?.winRatePct !== null && summary?.winRatePct !== undefined
+                ? `${summary.winRatePct.toFixed(0)}%`
+                : 'Tracking'}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Wins vs SL
+            </div>
+            <div className="mt-0.5 text-sm sm:text-base font-extrabold font-display tabular-nums flex items-center gap-1.5">
+              <span className="text-emerald-700 dark:text-emerald-400">
+                {summary ? summary.winsCount : 0}W
+              </span>
+              <span className="text-slate-400">/</span>
+              <span className="text-red-600 dark:text-red-400">
+                {summary ? summary.slHitCount : 0}SL
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Market Regime + Compact Action Buttons */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 min-w-0">
+            <ShieldCheck
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                data?.marketRegime === 'WEAK'
+                  ? 'text-red-600 dark:text-red-400'
+                  : data?.marketRegime === 'BULLISH'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400'
+              }`}
+            />
+            <span className="leading-snug">
+              {data?.marketNote || 'Live market status check ho raha hai...'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => fetchDesk(section, false)}
+              disabled={isLoading || isCheckingNew}
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              <span>{isLoading ? 'Syncing...' : 'Sync'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => fetchDesk(section, true)}
+              disabled={isLoading || isCheckingNew}
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors disabled:opacity-60"
+            >
+              <Sparkles className={`w-3.5 h-3.5 ${isCheckingNew ? 'animate-pulse' : ''}`} />
+              <span>{isCheckingNew ? 'Checking...' : 'Check A+ Call'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Auto-Scan Timestamp & 90-Day Lock Guarantee Strip */}
+        <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+            <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+            <span>
+              Market-Hours Scan:{' '}
+              {data?.lastAutoScanAt
+                ? fmtCallDateTimeIst(data.lastAutoScanAt)
+                : data?.syncedAt
+                  ? fmtCallDateTimeIst(data.syncedAt)
+                  : 'Scheduled'}
+            </span>
+          </span>
+          <div className="flex items-center gap-2.5">
+            {firebaseUser?.emailVerified ? (
+              <span
+                title="Active calls cloud me locked hain — restart ya device change par gayab nahi honge"
+                className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400"
+              >
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span>{cloudLockStatus === 'syncing' ? 'Cloud Syncing...' : 'Cloud Locked'}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleEnableCloudLock}
+                title="Google Cloud Lock chalu karein taaki calls har device aur restart par safe rahein"
+                className="inline-flex items-center gap-1 font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+              >
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span>Enable Cloud Lock</span>
+              </button>
+            )}
+            <span className="text-slate-300 dark:text-slate-700">·</span>
+            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+              {isSwing ? '90-Day Lock · No Vanish' : '90d+ Lock · No Vanish'}
+            </span>
+          </div>
+        </div>
+
+        {data?.newCallIssuedMessage && (
+          <div className="rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 px-3.5 py-2.5 text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
+            {data.newCallIssuedMessage}
+          </div>
+        )}
+
+        {error && (
+          <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 px-3.5 py-2.5 text-xs text-red-800 dark:text-red-200 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {/* Live vs Closed Sub-Tabs */}
+        <div className="flex items-center gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800/80">
+          <button
+            type="button"
+            onClick={() => setSubTab('live')}
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 sm:px-4 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
+              subTab === 'live'
+                ? 'bg-slate-900 dark:bg-blue-700 text-white'
+                : 'bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+            }`}
+          >
+            <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+            <span>Live ({liveCalls.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('closed')}
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 sm:px-4 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
+              subTab === 'closed'
+                ? 'bg-slate-900 dark:bg-blue-700 text-white'
+                : 'bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Closed ({closedCalls.length})</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Calls List (Compact Square Cards — Click Stock for Clean Separated Details) */}
+      {isLoading && !data ? (
+        <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-8 text-center">
+          <RefreshCw className="w-6 h-6 text-blue-600 animate-spin mx-auto" />
+          <p className="mt-3 text-sm font-medium text-slate-700 dark:text-slate-300">
+            Live calls load ho rahe hain...
+          </p>
+        </div>
+      ) : visibleCalls.length === 0 ? (
+        <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-8 text-center space-y-1.5">
+          <div className="text-base font-semibold text-slate-900 dark:text-white">
+            {subTab === 'live'
+              ? 'Abhi koi active Live Call nahi hai'
+              : `Abhi koi Closed Call nahi hai (${isSwing ? '3M' : '12M'})`}
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            {subTab === 'live'
+              ? 'Sirf high-conviction A+ setup milne par hi call aayega.'
+              : 'SL ya Target 2 hit hone par call automatically yahan show hoga.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {visibleCalls.map((call) => {
+            const isWin = call.liveReturnPct >= 0;
+            const refMid = call.entryPriceRef || (call.entryMin + call.entryMax) / 2;
+            const isInPortfolio = ownedSet.has(normalizeExchangeSymbol(call.symbol));
+            const callDateTime = fmtCallDateTimeIst(call.calledAt, call.callDateLabel);
+            const displayPrice =
+              call.isClosed && call.closedPrice ? call.closedPrice : call.currentPrice;
+            const guard = getLockedCallCardGuardState(call, marketSession, healthGuardV2Ui);
+            const displayWarningText = formatSessionCopy(
+              call.parameterWarning,
+              marketSession.isOpen,
+              healthGuardV2Ui
+            );
+
+            return (
+              <article
+                key={call.id}
+                className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 hover:border-blue-400/80 dark:hover:border-blue-700 transition-all p-4 flex flex-col justify-between gap-3 shadow-2xs"
+              >
+                {/* Clickable Stock Header — Tap Stock Name / Header for Clean Separated Details Inside */}
+                <button
+                  type="button"
+                  onClick={() => setSelectedCall(call)}
+                  className="w-full text-left space-y-2.5 group focus-visible:outline-2 focus-visible:outline-blue-600 rounded-xl"
+                >
+                  {/* Row 1: Rank + Stock Symbol + Status Left | Live Price + % Right */}
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {!call.isClosed && typeof call.rank === 'number' && (
+                          <span
+                            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${
+                              call.rank === 1
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-900 dark:bg-slate-700 text-white'
+                            }`}
+                          >
+                            {call.rank === 1 ? '#1 Top Pick' : `#${call.rank}`}
+                          </span>
+                        )}
+                        <h2 className="text-[19px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors leading-tight">
+                          {call.symbol}
+                        </h2>
+                        {renderStatusBadge(call, guard.activeStatusBadgeLabel)}
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {call.companyName} · {call.exchange}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        {typeof call.accuracyScore === 'number' && (
+                          <>
+                            <span className="text-[11px] font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
+                              {call.accuracyScore}% Accuracy
+                            </span>
+                            <span className="text-slate-300 dark:text-slate-700">·</span>
+                          </>
+                        )}
+                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          HD {call.hdRating.toFixed(1)}/10
+                        </span>
+                        <span className="text-slate-300 dark:text-slate-700">·</span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {call.sector}
+                        </span>
+                        {isInPortfolio && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 text-[10px] font-semibold">
+                            <Briefcase className="w-2.5 h-2.5" />
+                            <span>Owned</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                        {guard.livePriceHeading}
+                      </div>
+                      <div className="text-[19px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display tabular-nums leading-tight">
+                        {fmtPrice(displayPrice, call.currency)}
+                      </div>
+                      <div
+                        className={`mt-0.5 inline-flex items-center justify-end gap-0.5 text-xs font-bold tabular-nums ${
+                          isWin
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }`}
+                      >
+                        {isWin ? (
+                          <TrendingUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <TrendingDown className="w-3.5 h-3.5" />
+                        )}
+                        <span>{fmtSignedPct(call.liveReturnPct)}</span>
+                        <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500 ml-0.5">
+                          ({call.daysHeld}d)
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Prominent, Large, Easy-to-Read Call Time & Multi-Angle Dynamic Expiry Strip */}
+                  <div className="rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 px-3 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <div className="inline-flex items-center gap-1.5 text-[13px] sm:text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                      <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span>{callDateTime}</span>
+                    </div>
+                    {isSwing && call.callExpiryLabel && (
+                      <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                        Exp:{' '}
+                        <span className="text-slate-900 dark:text-white font-bold">
+                          {call.callExpiryLabel}
+                        </span>
+                        {call.expiryDays > 0 && (
+                          <span className="ml-1 text-blue-700 dark:text-blue-400 font-bold">
+                            ({call.expiryDays}d)
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Row 2b: Parameter Deterioration Warning Banner (Call Stays Locked 90d — Never Disappears!) */}
+                  {guard.showHealthBanner && displayWarningText && (
+                    <div
+                      className={`rounded-xl border px-3 py-2 text-[11px] leading-snug space-y-0.5 ${
+                        call.healthStatus === 'DETERIORATED_WARN'
+                          ? 'bg-red-50 dark:bg-red-950/45 border-red-300 dark:border-red-800 text-red-900 dark:text-red-200'
+                          : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {call.healthStatus === 'DETERIORATED_WARN'
+                            ? 'WARNING / EXIT SUGGESTED · SETUP WEAK HO GAYA'
+                            : 'WATCH · SETUP PAR NAZAR RAKHEIN'}
+                        </span>
+                      </div>
+                      <div className="opacity-95">{displayWarningText}</div>
+                    </div>
+                  )}
+                </button>
+
+                {/* Compact 2x2 Levels Box — Small Footprint, High Readability */}
+                <div className="rounded-xl bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-2 divide-x divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+                  <div className="px-2.5 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                        Entry Zone
+                      </span>
+                      {guard.showEntryMatLeinTag && (
+                        <span className="inline-flex items-center rounded bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300 px-1.5 py-0.5 text-[9.5px] font-bold leading-none">
+                          Entry mat lein
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[12.5px] font-bold text-blue-700 dark:text-blue-400 tabular-nums whitespace-nowrap">
+                      {fmtCompactRangePrice(call.entryMin, call.currency)}–{fmtCompactRangePrice(call.entryMax, call.currency)}
+                    </div>
+                  </div>
+
+                  <div className="px-2.5 py-2">
+                    <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                      Stoploss
+                    </div>
+                    <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums whitespace-nowrap">
+                      <span className="text-[12.5px] font-bold text-red-600 dark:text-red-400">
+                        {fmtPrice(call.stopLoss, call.currency)}
+                      </span>
+                      <span className="text-[10.5px] font-semibold text-red-500/85 dark:text-red-400/80">
+                        {pctDiff(refMid, call.stopLoss)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="px-2.5 py-2">
+                    <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                      <span>Target 1 (30%)</span>
+                      {call.t1HitAt && (
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums whitespace-nowrap">
+                      <span className="text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400">
+                        {fmtPrice(call.target1, call.currency)}
+                      </span>
+                      <span className="text-[10.5px] font-semibold text-emerald-600/85 dark:text-emerald-400/80">
+                        {pctDiff(refMid, call.target1)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="px-2.5 py-2">
+                    <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between gap-1">
+                      <span>Target 2</span>
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                        R:R {call.riskReward}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums whitespace-nowrap">
+                      <span className="text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400">
+                        {fmtPrice(call.target2, call.currency)}
+                      </span>
+                      <span className="text-[10.5px] font-semibold text-emerald-600/85 dark:text-emerald-400/80">
+                        {pctDiff(refMid, call.target2)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Compact Outcome / T1 Hit Status Strip (only when applicable) */}
+                {call.isClosed && call.closedReason && (
+                  <div
+                    className={`rounded-xl px-2.5 py-2 text-[11.5px] font-medium leading-snug border ${
+                      call.outcome === 'WIN'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
+                        : call.outcome === 'LOSS'
+                          ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900/60 text-red-900 dark:text-red-200'
+                          : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <strong>Result ({call.closedDateLabel}):</strong> {call.closedReason}
+                  </div>
+                )}
+
+                {!call.isClosed && call.status === 'TARGET_1_HIT' && (
+                  <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 px-2.5 py-2 text-[11.5px] text-emerald-900 dark:text-emerald-200 font-medium leading-snug">
+                    T1 hit ({call.t1HitDateLabel}) — 30% profit book karke SL ko 50% upar Entry ki taraf ({fmtPrice(Math.round((call.stopLoss + 0.5 * (call.entryPriceRef - call.stopLoss)) * 100) / 100, call.currency)}) par trail rakhein.
+                  </div>
+                )}
+
+                {/* Single-Row Clean Action Footer */}
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCall(call)}
+                    className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold transition-colors"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>Details ({call.passCount}/{call.totalChecks})</span>
+                    <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+                  </button>
+
+                  {!call.isClosed ? (
+                    <button
+                      type="button"
+                      disabled={guard.disableBoughtButton}
+                      title={
+                        guard.disableBoughtButton
+                          ? 'WARNING/EXIT active — fresh entry mat lein'
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (!guard.disableBoughtButton) handleAddToPortfolioClick(call);
+                      }}
+                      className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl text-xs font-semibold transition-colors shrink-0 ${
+                        guard.disableBoughtButton
+                          ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 opacity-50 cursor-not-allowed'
+                          : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                      }`}
+                    >
+                      {addedSymbol === call.symbol ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Added</span>
+                        </>
+                      ) : (
+                        <>
+                          <Briefcase className="w-3.5 h-3.5" />
+                          <span>{isInPortfolio ? 'Buy More' : 'Bought'}</span>
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenDeepResearch(call.symbol)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline min-h-[34px] px-1"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                      <span>HD Check</span>
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Full Call Reason & Research Sheet / Modal */}
+      {selectedCall && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-contain"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${selectedCall.symbol} Full Call Reason`}
+        >
+          {/* Backdrop */}
+          <button
+            type="button"
+            aria-label="Close report"
+            onClick={() => setSelectedCall(null)}
+            className="fixed inset-0 bg-slate-900/50 dark:bg-black/70 backdrop-blur-[2px] touch-none"
+          />
+
+          {/* Modal File Container */}
+          <div className="relative z-10 w-full sm:max-w-2xl max-h-[90vh] bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden overscroll-contain">
+            {/* Scrollable Inside View — Stock Name Header is sticky inside the scroll container so touching/scrolling on the stock name scrolls the modal cleanly without leaking to background */}
+            {(() => {
+              const selectedGuard = getLockedCallCardGuardState(
+                selectedCall,
+                marketSession,
+                healthGuardV2Ui
+              );
+              const selectedWarningText = formatSessionCopy(
+                selectedCall.parameterWarning,
+                marketSession.isOpen,
+                healthGuardV2Ui
+              );
+              return (
+                <>
+                  <div className="flex-1 overflow-y-auto overscroll-contain">
+                    {/* Sticky Modal Header — Clear Bold Stock + Large Readable Call Time */}
+                    <div className="sticky top-0 z-10 bg-white/95 dark:bg-[#131A26]/95 backdrop-blur-sm px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!selectedCall.isClosed && typeof selectedCall.rank === 'number' && (
+                            <span
+                              className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${
+                                selectedCall.rank === 1
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-slate-900 dark:bg-slate-700 text-white'
+                              }`}
+                            >
+                              {selectedCall.rank === 1 ? '#1 Top Pick' : `#${selectedCall.rank}`}
+                            </span>
+                          )}
+                          <h2 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white font-display">
+                            {selectedCall.symbol}
+                          </h2>
+                          {renderStatusBadge(
+                            selectedCall,
+                            selectedGuard.activeStatusBadgeLabel
+                          )}
+                          {typeof selectedCall.accuracyScore === 'number' && (
+                            <span className="text-xs font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
+                              {selectedCall.accuracyScore}% Acc
+                            </span>
+                          )}
+                          <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                            HD {selectedCall.hdRating.toFixed(1)}/10
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          {selectedCall.companyName} · {selectedCall.exchange} · {selectedCall.sector}
+                        </div>
+                        <div className="pt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                            <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                            <span>{fmtCallDateTimeIst(selectedCall.calledAt, selectedCall.callDateLabel)}</span>
+                          </span>
+                          {selectedCall.section === 'swing' && selectedCall.callExpiryLabel && (
+                            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                              Expiry:{' '}
+                              <strong className="text-slate-900 dark:text-white">
+                                {selectedCall.callExpiryLabel}
+                              </strong>
+                              {selectedCall.expiryDays > 0 && ` (${selectedCall.expiryDays}d)`}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCall(null)}
+                        aria-label="Close"
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    <div className="px-4 sm:px-5 py-4 space-y-3.5">
+                    {/* Parameter Deterioration Warning Banner inside Modal */}
+                    {selectedGuard.showHealthBanner && selectedWarningText && (
+                      <div
+                        className={`rounded-2xl border px-3.5 py-2.5 text-xs space-y-1 ${
+                          selectedCall.healthStatus === 'DETERIORATED_WARN'
+                            ? 'bg-red-50 dark:bg-red-950/45 border-red-300 dark:border-red-800 text-red-900 dark:text-red-200'
+                            : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-bold">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          <span>
+                            {selectedCall.healthStatus === 'DETERIORATED_WARN'
+                              ? 'WARNING / EXIT SUGGESTED: Setup Ab Weak Hai'
+                              : 'WATCH: Parameter Weak Ho Rahe Hain'}
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] leading-snug opacity-95">
+                          {selectedWarningText}
+                        </p>
+                        {selectedCall.parameterWarningReasons &&
+                          selectedCall.parameterWarningReasons.length > 0 && (
+                            <ul className="list-disc pl-4 text-[11px] space-y-0.5 opacity-90">
+                              {selectedCall.parameterWarningReasons.map((reason, idx) => (
+                                <li key={idx}>
+                                  {formatSessionCopy(reason, marketSession.isOpen, healthGuardV2Ui)}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                      </div>
+                    )}
+
+                    {/* Section 1: Live Price & Exact Price Levels */}
+                    <div className="rounded-2xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-3">
+                      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/70 dark:border-slate-800">
+                        <div>
+                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {selectedGuard.modalPriceHeading}
+                          </div>
+                          <div className="text-xl font-extrabold text-slate-900 dark:text-white font-display tabular-nums">
+                            {fmtPrice(
+                              selectedCall.isClosed && selectedCall.closedPrice
+                                ? selectedCall.closedPrice
+                                : selectedCall.currentPrice,
+                              selectedCall.currency
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            Call Return ({selectedCall.daysHeld}d)
+                          </div>
+                          <div
+                            className={`text-base font-extrabold tabular-nums ${
+                              selectedCall.liveReturnPct >= 0
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-red-600 dark:text-red-400'
+                            }`}
+                          >
+                            {fmtSignedPct(selectedCall.liveReturnPct)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                              Entry Zone
+                            </span>
+                            {selectedGuard.showEntryMatLeinTag && (
+                              <span className="inline-flex items-center rounded bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300 px-1.5 py-0.5 text-[9.5px] font-bold leading-none">
+                                Entry mat lein
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[12.5px] font-bold text-blue-700 dark:text-blue-400 tabular-nums">
+                            {fmtPrice(selectedCall.entryMin, selectedCall.currency)} –{' '}
+                            {fmtPrice(selectedCall.entryMax, selectedCall.currency)}
+                          </div>
+                          <div className="text-[10.5px] text-slate-400 dark:text-slate-500 tabular-nums">
+                            Ref {fmtPrice(selectedCall.entryPriceRef, selectedCall.currency)}
+                          </div>
+                        </div>
+
+                  <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 p-2.5">
+                    <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                      Strict SL
+                    </div>
+                    <div className="mt-0.5 text-[12.5px] font-bold text-red-600 dark:text-red-400 tabular-nums">
+                      {fmtPrice(selectedCall.stopLoss, selectedCall.currency)}
+                    </div>
+                    <div className="text-[10.5px] font-semibold text-red-500/80 dark:text-red-400/80 tabular-nums">
+                      {pctDiff(selectedCall.entryPriceRef, selectedCall.stopLoss)}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 p-2.5">
+                    <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                      Target 1 (30%)
+                    </div>
+                    <div className="mt-0.5 text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {fmtPrice(selectedCall.target1, selectedCall.currency)}
+                    </div>
+                    <div className="text-[10.5px] font-semibold text-emerald-600/80 dark:text-emerald-400/80 tabular-nums">
+                      {pctDiff(selectedCall.entryPriceRef, selectedCall.target1)}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 p-2.5">
+                    <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                      Target 2 · R:R {selectedCall.riskReward}
+                    </div>
+                    <div className="mt-0.5 text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {fmtPrice(selectedCall.target2, selectedCall.currency)}
+                    </div>
+                    <div className="text-[10.5px] font-semibold text-emerald-600/80 dark:text-emerald-400/80 tabular-nums">
+                      {pctDiff(selectedCall.entryPriceRef, selectedCall.target2)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 2: Kyu Recommend Kiya (Selection Reason — Dedicated Clean Box) */}
+              <div className="rounded-2xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200/70 dark:border-blue-900/50 p-3.5 space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  Kyu Recommend Kiya (Selection Reason)
+                </div>
+                <p className="text-[13px] text-slate-800 dark:text-slate-200 leading-relaxed">
+                  {selectedCall.rationale}
+                </p>
+              </div>
+
+              {/* Section 3: Entry Plan & Exit Plan — 2 Clean Separate Boxes */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-2xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                    Kab Entry Karein
+                  </div>
+                  <p className="text-[12.5px] text-slate-700 dark:text-slate-300 leading-relaxed">
+                    {selectedCall.entryRule}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                    Kab Exit Karein
+                  </div>
+                  <p className="text-[12.5px] text-slate-700 dark:text-slate-300 leading-relaxed">
+                    {selectedCall.exitRule}
+                  </p>
+                </div>
+              </div>
+
+              {/* Section 4: SL Logic & Target Logic — 2 Clean Separate Boxes */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-2xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+                    Stoploss Basis
+                  </div>
+                  <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                    {selectedCall.slLogic}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                    Target Basis
+                  </div>
+                  <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                    {selectedCall.targetLogic}
+                  </p>
+                </div>
+              </div>
+
+              {selectedCall.section === 'swing' && selectedCall.expiryLogic && (
+                <div className="rounded-2xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                    Multi-Angle Swing Expiry Analysis ({selectedCall.holdingWindow})
+                  </div>
+                  <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                    {selectedCall.expiryLogic}
+                  </p>
+                </div>
+              )}
+
+              {/* Section 5: Complete 8-Point Audit Expanded Inside File View */}
+              {selectedCall.parameters && selectedCall.parameters.length > 0 && (
+                <ParameterAuditList
+                  parameters={selectedCall.parameters}
+                  title={`Complete 8-Point Audit (${selectedCall.passCount}/${selectedCall.totalChecks} Passed)`}
+                  defaultOpen={true}
+                />
+              )}
+                    </div>
+                  </div>
+
+            {/* Sticky Modal Action Bar */}
+            <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0B0F17] flex flex-wrap items-center justify-between gap-2 pb-safe shrink-0 overscroll-contain">
+              <div className="flex flex-wrap items-center gap-2">
+                {!selectedCall.isClosed && (
+                  <button
+                    type="button"
+                    disabled={selectedGuard.disableBoughtButton}
+                    title={
+                      selectedGuard.disableBoughtButton
+                        ? 'WARNING/EXIT active — fresh entry mat lein'
+                        : undefined
+                    }
+                    onClick={() => {
+                      if (!selectedGuard.disableBoughtButton) {
+                        handleAddToPortfolioClick(selectedCall);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-semibold ${
+                      selectedGuard.disableBoughtButton
+                        ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 opacity-50 cursor-not-allowed'
+                        : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                    }`}
+                  >
+                    <Briefcase className="w-3.5 h-3.5" />
+                    <span>Bought · Add Portfolio</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sym = selectedCall.symbol;
+                    setSelectedCall(null);
+                    onOpenDeepResearch(sym);
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Full HD Check</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadLockedCallPdf(selectedCall)}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadCallReasonFile(selectedCall)}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>.txt</span>
+                </button>
+
+                {toSafeHttpUrl(selectedCall.sources?.[0]?.uri) && (
+                  <a
+                    href={toSafeHttpUrl(selectedCall.sources?.[0]?.uri) || undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline px-1.5"
+                  >
+                    <span>Chart</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Shared Color-Coded Selection Rules Info Modal */}
+      <SectionRulesModal
+        open={rulesModalOpen}
+        onClose={() => setRulesModalOpen(false)}
+        section={section}
+        title={`${title} Selection Rules`}
+        subtitle={
+          isSwing
+            ? 'Har Swing call sirf in 8 strict checks pass hone ke baad hi select hota hai.'
+            : 'Har Long Term stock in 8 strong fundamental aur safety checks ke baad hi select hota hai.'
+        }
+        highlights={[
+          {
+            label: isSwing ? 'Dynamic Expiry' : 'Holding Time',
+            value: isSwing ? 'Multi-Angle (10–48d)' : '6M – 5 Years',
+            tone: 'blue',
+          },
+          {
+            label: 'Profit Plan',
+            value: isSwing ? '30% at T1 · Trail 50%' : 'Hold Compounders',
+            tone: 'emerald',
+          },
+          {
+            label: 'Ranking',
+            value: '#1 Top Accuracy First',
+            tone: 'amber',
+          },
+        ]}
+        footerNote="Official Nifty 500 (NSE + BSE) high-accuracy A+ setups (ranked #1 sabse upar) — Swing expiry har stock ke ATR, 5D speed, Volume aur EMA alignment se calculate hoti hai."
+      />
+    </div>
+  );
+};

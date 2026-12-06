@@ -1,0 +1,520 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  NEWS_DESK_CONFIG,
+  getIstClock,
+  isNseTradingDay,
+  resolveNewsTradeDate,
+} from './newsDeskConfig.ts';
+import {
+  buildLiveDocId,
+  buildMorningDocId,
+  computeDayRiskStateV3,
+  computeExpiresAtIso,
+  computeLedgerMetricsV3,
+  getPipelineStageAtUtcMs,
+} from './newsIntradayEngine.ts';
+import type {
+  NewsIntradayCall,
+  NewsIntradayDeskResponse,
+  NewsIntradayStatus,
+  NewsMarketRegimeSnapshot,
+  NewsRejectRecord,
+} from '../src/types.ts';
+
+/**
+ * MASTER SPEC v3.1.1 — Persistent + Firestore-Mirrored News Intraday Store
+ *
+ * - Persists state atomically to data/news-v3-ledger.json so restarts never wipe
+ *   overnight WATCHLIST / DRAFT / locked calls or 90-day ledger (auto-disabled
+ *   during unit tests when clearNewsStoreV3ForTest() is invoked).
+ * - ZERO in-process setInterval timers (driven strictly by Cloud Scheduler POST /api/tick
+ *   and owner-only POST /api/owner/news/force-tick).
+ * - Collections modeled 1:1 with Firestore:
+ *     1. news_intraday_calls (Doc ID: {tradeDate}_{SYMBOL} or {tradeDate}_{SYMBOL}_LIVE)
+ *     2. news_rejects        (90-day TTL on expiresAt)
+ * - Once a call is locked (PENDING+), its entry, sl, target, risk, rr, tradeDate, symbol,
+ *   source, and createdAt are strictly immutable.
+ */
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const NEWS_V3_STORE_PATH = path.resolve(__dirname, '..', 'data', 'news-v3-ledger.json');
+
+let diskPersistenceEnabled = process.env.NODE_ENV !== 'test';
+let storeHydrated = false;
+
+const TERMINAL_STATUSES = new Set<NewsIntradayStatus>([
+  'TARGET_HIT',
+  'SL_HIT',
+  'NOT_TRIGGERED',
+  'MISSED_MOVE',
+  'CLOSED_1515',
+]);
+
+const LOCKED_OR_TERMINAL_STATUSES = new Set<NewsIntradayStatus>([
+  'PENDING',
+  'TRIGGERED',
+  'TARGET_HIT',
+  'SL_HIT',
+  'NOT_TRIGGERED',
+  'MISSED_MOVE',
+  'CLOSED_1515',
+]);
+
+const callsById = new Map<string, NewsIntradayCall>();
+const rejectsById = new Map<string, NewsRejectRecord>();
+
+let lastTickAtIso: string | null = null;
+let lastTickStage = 'IDLE';
+let marketRegimeSnapshot: NewsMarketRegimeSnapshot = {
+  niftyGapPct: null,
+  indiaVix: null,
+  buyBlocked: false,
+  sellHalfQty: false,
+  note: 'Awaiting 09:12 NSE pre-open market regime check.',
+  checkedAt: '',
+};
+
+export function makeNewsCallDocId(
+  tradeDate: string,
+  symbol: string,
+  source: 'MORNING' | 'LIVE'
+): string {
+  return source === 'LIVE'
+    ? buildLiveDocId(tradeDate, symbol)
+    : buildMorningDocId(tradeDate, symbol);
+}
+
+export function computeExpiresAt90Days(createdAtMs: number): string {
+  return computeExpiresAtIso(new Date(createdAtMs).toISOString(), NEWS_DESK_CONFIG.RETENTION_DAYS);
+}
+
+export function isTerminalNewsStatus(status: NewsIntradayStatus): boolean {
+  return TERMINAL_STATUSES.has(status);
+}
+
+function hydrateNewsStoreFromDiskOnce(): void {
+  if (storeHydrated) return;
+  storeHydrated = true;
+  if (!diskPersistenceEnabled) return;
+  try {
+    if (!fs.existsSync(NEWS_V3_STORE_PATH)) return;
+    const raw = fs.readFileSync(NEWS_V3_STORE_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as {
+      calls?: NewsIntradayCall[];
+      rejects?: NewsRejectRecord[];
+      lastTickAtIso?: string | null;
+      lastTickStage?: string;
+      marketRegimeSnapshot?: NewsMarketRegimeSnapshot;
+    };
+    if (Array.isArray(parsed.calls)) {
+      for (const c of parsed.calls) {
+        if (c && typeof c.id === 'string' && c.id) {
+          callsById.set(c.id, c);
+        }
+      }
+    }
+    if (Array.isArray(parsed.rejects)) {
+      for (const r of parsed.rejects) {
+        if (r && typeof r.id === 'string' && r.id) {
+          rejectsById.set(r.id, r);
+        }
+      }
+    }
+    if (typeof parsed.lastTickAtIso === 'string') lastTickAtIso = parsed.lastTickAtIso;
+    if (typeof parsed.lastTickStage === 'string' && parsed.lastTickStage) {
+      lastTickStage = parsed.lastTickStage;
+    }
+    if (parsed.marketRegimeSnapshot && typeof parsed.marketRegimeSnapshot === 'object') {
+      marketRegimeSnapshot = { ...marketRegimeSnapshot, ...parsed.marketRegimeSnapshot };
+    }
+  } catch {
+    // Ignore corrupted or unreadable local cache and start clean
+  }
+}
+
+export function reloadNewsStoreV3FromDisk(): void {
+  callsById.clear();
+  rejectsById.clear();
+  lastTickAtIso = null;
+  lastTickStage = 'IDLE';
+  storeHydrated = false;
+  hydrateNewsStoreFromDiskOnce();
+}
+
+function persistNewsStoreToDisk(): void {
+  if (!diskPersistenceEnabled) return;
+  try {
+    const dir = path.dirname(NEWS_V3_STORE_PATH);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const payload = JSON.stringify(
+      {
+        version: '3.1.1',
+        updatedAt: new Date().toISOString(),
+        lastTickAtIso,
+        lastTickStage,
+        marketRegimeSnapshot,
+        calls: Array.from(callsById.values()),
+        rejects: Array.from(rejectsById.values()).slice(-600),
+      },
+      null,
+      2
+    );
+    const tmpPath = `${NEWS_V3_STORE_PATH}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpPath, payload, 'utf-8');
+    fs.renameSync(tmpPath, NEWS_V3_STORE_PATH);
+  } catch {
+    // Best-effort atomic disk snapshot
+  }
+}
+
+hydrateNewsStoreFromDiskOnce();
+
+export function setMarketRegimeSnapshotV3(snapshot: NewsMarketRegimeSnapshot): void {
+  hydrateNewsStoreFromDiskOnce();
+  marketRegimeSnapshot = { ...snapshot };
+  persistNewsStoreToDisk();
+}
+
+export function getMarketRegimeSnapshotV3(): NewsMarketRegimeSnapshot {
+  hydrateNewsStoreFromDiskOnce();
+  return { ...marketRegimeSnapshot };
+}
+
+export function recordNewsTickMetaV3(stage: string, nowUtcMs = Date.now()): void {
+  hydrateNewsStoreFromDiskOnce();
+  lastTickAtIso = new Date(nowUtcMs).toISOString();
+  lastTickStage = stage;
+  persistNewsStoreToDisk();
+}
+
+export function getCallByIdV3(id: string): NewsIntradayCall | null {
+  hydrateNewsStoreFromDiskOnce();
+  const found = callsById.get(id);
+  return found ? { ...found } : null;
+}
+
+export function upsertNewsCallV3(next: NewsIntradayCall): NewsIntradayCall {
+  hydrateNewsStoreFromDiskOnce();
+  const existing = callsById.get(next.id);
+  if (!existing) {
+    const saved = { ...next };
+    callsById.set(saved.id, saved);
+    persistNewsStoreToDisk();
+    return { ...saved };
+  }
+
+  // Enforce terminal immutability
+  if (TERMINAL_STATUSES.has(existing.status)) {
+    return { ...existing };
+  }
+
+  // Enforce locked-level immutability once status is PENDING+
+  if (LOCKED_OR_TERMINAL_STATUSES.has(existing.status)) {
+    const merged: NewsIntradayCall = {
+      ...existing,
+      status: next.status,
+      statusReason: next.statusReason ?? existing.statusReason,
+      triggeredAt: next.triggeredAt ?? existing.triggeredAt,
+      triggerPrice: next.triggerPrice ?? existing.triggerPrice,
+      liveLtp: next.liveLtp !== undefined ? next.liveLtp : existing.liveLtp,
+      exitTime: next.exitTime ?? existing.exitTime,
+      exitPrice: next.exitPrice ?? existing.exitPrice,
+      grossR: next.grossR ?? existing.grossR,
+      netR: next.netR ?? existing.netR,
+      outcome: next.outcome ?? existing.outcome,
+      updatedAt: next.updatedAt,
+    };
+    callsById.set(merged.id, merged);
+    persistNewsStoreToDisk();
+    return { ...merged };
+  }
+
+  // WATCHLIST / DRAFT -> allow promotion to DRAFT or lock to PENDING with levels & rank
+  const merged: NewsIntradayCall = {
+    ...existing,
+    ...next,
+    id: existing.id,
+    tradeDate: existing.tradeDate,
+    symbol: existing.symbol,
+    source: existing.source,
+    createdAt: existing.createdAt,
+    expiresAt: existing.expiresAt,
+  };
+  callsById.set(merged.id, merged);
+  persistNewsStoreToDisk();
+  return { ...merged };
+}
+
+export function deleteUnlockedCallV3(id: string): boolean {
+  hydrateNewsStoreFromDiskOnce();
+  const existing = callsById.get(id);
+  if (!existing) return false;
+  if (existing.status !== 'WATCHLIST' && existing.status !== 'DRAFT') {
+    return false;
+  }
+  const deleted = callsById.delete(id);
+  if (deleted) persistNewsStoreToDisk();
+  return deleted;
+}
+
+export function logRejectV3(params: {
+  tradeDate: string;
+  symbol: string;
+  source: 'MORNING' | 'LIVE';
+  stage: NewsRejectRecord['stage'];
+  newsTitle: string;
+  newsSource: string;
+  newsTime?: string | null;
+  filterTime?: string | null;
+  reason: string;
+  nowUtcMs?: number;
+}): NewsRejectRecord {
+  const nowMs = params.nowUtcMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const cleanSym =
+    (params.symbol || 'UNKNOWN').trim().toUpperCase().replace(/[^A-Z0-9&-]/g, '') || 'UNKNOWN';
+  const hash = crypto
+    .createHash('sha1')
+    .update(`${params.tradeDate}|${cleanSym}|${params.stage}|${params.newsTitle.slice(0, 80)}`)
+    .digest('hex')
+    .slice(0, 8);
+  const id = `rej_${params.tradeDate.replace(/-/g, '')}_${cleanSym.slice(0, 14)}_${hash}`;
+
+  const rec: NewsRejectRecord = {
+    id,
+    tradeDate: params.tradeDate,
+    symbol: cleanSym,
+    source: params.source,
+    stage: params.stage,
+    newsTitle: params.newsTitle.trim().slice(0, 300) || 'Skipped news item',
+    newsSource: params.newsSource.trim().slice(0, 100) || 'Unknown',
+    newsTime: params.newsTime || nowIso,
+    filterTime: params.filterTime || nowIso,
+    reason: params.reason.trim().slice(0, 300),
+    createdAt: nowIso,
+    expiresAt: computeExpiresAt90Days(nowMs),
+  };
+
+  rejectsById.set(rec.id, rec);
+  persistNewsStoreToDisk();
+  return { ...rec };
+}
+
+export function moveUnlockedCallToRejectsV3(
+  callId: string,
+  stage: NewsRejectRecord['stage'],
+  reason: string,
+  nowUtcMs = Date.now()
+): NewsRejectRecord | null {
+  hydrateNewsStoreFromDiskOnce();
+  const existing = callsById.get(callId);
+  if (!existing) return null;
+  if (existing.status !== 'WATCHLIST' && existing.status !== 'DRAFT') {
+    return null;
+  }
+  const rec = logRejectV3({
+    tradeDate: existing.tradeDate,
+    symbol: existing.symbol,
+    source: existing.source,
+    stage,
+    newsTitle: existing.newsTitle,
+    newsSource: existing.newsSource,
+    newsTime: existing.newsTime,
+    filterTime: existing.filterTime,
+    reason,
+    nowUtcMs,
+  });
+  callsById.delete(callId);
+  persistNewsStoreToDisk();
+  return rec;
+}
+
+export function listAllCallsV3(): NewsIntradayCall[] {
+  hydrateNewsStoreFromDiskOnce();
+  return Array.from(callsById.values()).map((c) => ({ ...c }));
+}
+
+export function listCallsForTradeDateV3(
+  tradeDate: string,
+  source?: 'MORNING' | 'LIVE'
+): NewsIntradayCall[] {
+  hydrateNewsStoreFromDiskOnce();
+  const out: NewsIntradayCall[] = [];
+  for (const c of callsById.values()) {
+    if (c.tradeDate !== tradeDate) continue;
+    if (source && c.source !== source) continue;
+    out.push({ ...c });
+  }
+  return out;
+}
+
+export function listRejectsV3(tradeDate?: string): NewsRejectRecord[] {
+  hydrateNewsStoreFromDiskOnce();
+  const out: NewsRejectRecord[] = [];
+  for (const r of rejectsById.values()) {
+    if (tradeDate && r.tradeDate !== tradeDate) continue;
+    out.push({ ...r });
+  }
+  return out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
+export function pruneExpiredNewsRecordsV3(nowUtcMs = Date.now()): {
+  removedCalls: number;
+  removedRejects: number;
+} {
+  hydrateNewsStoreFromDiskOnce();
+  let removedCalls = 0;
+  let removedRejects = 0;
+
+  for (const [id, c] of callsById.entries()) {
+    const expMs = Date.parse(c.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= nowUtcMs) {
+      callsById.delete(id);
+      removedCalls += 1;
+    }
+  }
+
+  for (const [id, r] of rejectsById.entries()) {
+    const expMs = Date.parse(r.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= nowUtcMs) {
+      rejectsById.delete(id);
+      removedRejects += 1;
+    }
+  }
+
+  if (removedCalls > 0 || removedRejects > 0) {
+    persistNewsStoreToDisk();
+  }
+  return { removedCalls, removedRejects };
+}
+
+export function clearNewsStoreV3ForTest(): void {
+  diskPersistenceEnabled = false;
+  storeHydrated = true;
+  callsById.clear();
+  rejectsById.clear();
+  lastTickAtIso = null;
+  lastTickStage = 'IDLE';
+  marketRegimeSnapshot = {
+    niftyGapPct: null,
+    indiaVix: null,
+    buyBlocked: false,
+    sellHalfQty: false,
+    note: 'Awaiting 09:12 NSE pre-open market regime check.',
+    checkedAt: '',
+  };
+}
+
+function sortActiveCalls(calls: NewsIntradayCall[]): NewsIntradayCall[] {
+  return [...calls].sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    if (b.score !== a.score) return b.score - a.score;
+    return Date.parse(b.newsTime) - Date.parse(a.newsTime);
+  });
+}
+
+function formatServerTimeIst(nowUtcMs: number): string {
+  const ist = getIstClock(nowUtcMs);
+  const hh = String(ist.hour).padStart(2, '0');
+  const mm = String(ist.minute).padStart(2, '0');
+  return `${ist.dateIso} ${hh}:${mm} IST`;
+}
+
+export function getNewsDeskResponseV3(params?: {
+  nowUtcMs?: number;
+  capital?: number;
+  riskPct?: number;
+}): NewsIntradayDeskResponse {
+  const nowUtcMs = params?.nowUtcMs ?? Date.now();
+  pruneExpiredNewsRecordsV3(nowUtcMs);
+
+  const ist = getIstClock(nowUtcMs);
+  const activeTradeDate = resolveNewsTradeDate(nowUtcMs);
+  const allCalls = listAllCallsV3();
+
+  // Today's Morning calls: NEVER show DRAFT in UI!
+  const todayMorning = sortActiveCalls(
+    allCalls.filter(
+      (c) =>
+        c.source === 'MORNING' &&
+        c.tradeDate === activeTradeDate &&
+        c.status !== 'DRAFT'
+    )
+  );
+
+  // Today's Live News calls (09:30–14:30, max 2/day)
+  const todayLive = sortActiveCalls(
+    allCalls.filter(
+      (c) =>
+        c.source === 'LIVE' &&
+        c.tradeDate === activeTradeDate &&
+        c.status !== 'DRAFT'
+    )
+  );
+
+  // Closed 90-day ledger (all terminal statuses across last 90 days)
+  const closed = allCalls
+    .filter((c) => TERMINAL_STATUSES.has(c.status))
+    .sort((a, b) => {
+      if (a.tradeDate !== b.tradeDate) return b.tradeDate.localeCompare(a.tradeDate);
+      return Date.parse(b.exitTime || b.updatedAt) - Date.parse(a.exitTime || a.updatedAt);
+    });
+
+  const metrics = computeLedgerMetricsV3(closed);
+
+  // Day Risk Guard applies to today's decided calls (Morning + Live for activeTradeDate)
+  const todayClosed = closed.filter((c) => c.tradeDate === activeTradeDate);
+  const dayRisk = computeDayRiskStateV3(todayClosed, {
+    capital: params?.capital,
+    riskPct: params?.riskPct,
+  });
+
+  return {
+    tradeDate: activeTradeDate,
+    serverTimeIst: formatServerTimeIst(nowUtcMs),
+    isTradingDay: isNseTradingDay(ist.dateIso),
+    stage: getPipelineStageAtUtcMs(nowUtcMs).stage,
+    today: todayMorning,
+    live: todayLive,
+    closed,
+    accuracyLabel: metrics.accuracyLabel,
+    winRate: metrics.winRate,
+    avgR: metrics.avgR,
+    netR: metrics.netR,
+    breakEvenWinRate: metrics.breakEvenWinRate,
+    metrics,
+    dayRisk,
+    marketRegime: getMarketRegimeSnapshotV3(),
+  };
+}
+
+export function getNewsDeskAuditSnapshotV3() {
+  const all = listAllCallsV3();
+  const active = all.filter((c) => !TERMINAL_STATUSES.has(c.status) && c.status !== 'DRAFT');
+  const closed = all.filter((c) => TERMINAL_STATUSES.has(c.status));
+  const brokenLevels = all.filter((c) => {
+    if (c.entry === null || c.sl === null || c.target === null) return false;
+    if (c.side === 'BUY') {
+      return !(c.sl < c.entry && c.entry < c.target);
+    }
+    return !(c.target < c.entry && c.entry < c.sl);
+  });
+  const invalidDraftExposed = all.filter((c) => c.status === 'DRAFT' && c.rank < 999);
+  return {
+    totalCalls: all.length,
+    activeCalls: active.length,
+    closedCalls: closed.length,
+    rejectsCount: rejectsById.size,
+    brokenLevelsCount: brokenLevels.length,
+    invalidDraftExposedCount: invalidDraftExposed.length,
+    lastTickAt: lastTickAtIso,
+    lastTickStage,
+    schedulerMode: 'CLOUD_SCHEDULER_TICK',
+  };
+}

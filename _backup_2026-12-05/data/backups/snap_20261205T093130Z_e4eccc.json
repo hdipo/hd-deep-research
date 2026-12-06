@@ -1,0 +1,971 @@
+{
+  "schemaVersion": 1,
+  "id": "snap_20261205T093130Z_e4eccc",
+  "createdAt": "2026-12-05T09:31:30.575Z",
+  "label": "Baseline Safe Backup",
+  "counts": {
+    "swingLive": 4,
+    "longTermLive": 4,
+    "closedCalls": 0,
+    "newsCalls": 0
+  },
+  "files": {
+    "locked-calls.json": {
+      "version": 2,
+      "updatedAt": "2026-12-05T09:28:22.209Z",
+      "lastAutoScanAtSwing": "2026-12-05T09:28:21.628Z",
+      "lastAutoScanAtLongTerm": "2026-12-05T09:28:22.209Z",
+      "calls": [
+        {
+          "id": "lock_swing_NSE_AXISBANK_1795868670505",
+          "section": "swing",
+          "market": "NSE",
+          "symbol": "AXISBANK",
+          "companyName": "Axis Bank Limited",
+          "exchange": "NSE",
+          "sector": "Banking",
+          "currency": "₹",
+          "calledAt": "2026-11-28T12:24:30.505Z",
+          "callDateLabel": "28 NOV 2026",
+          "expiryAt": "2027-01-03T12:24:30.505Z",
+          "callExpiryLabel": "03 JAN 2027",
+          "expiryDays": 36,
+          "holdingWindow": "~36 Days (Swing 1W–2M)",
+          "entryPriceRef": 1374.29,
+          "entryMin": 1358.78,
+          "entryMax": 1389.79,
+          "stopLoss": 1285.03,
+          "target1": 1549.74,
+          "target2": 1658.19,
+          "riskReward": "1 : 2.6",
+          "slLogic": "Swing Pivot ₹1,298.6 − ATR buffer",
+          "targetLogic": "T1: 60D Base 0.618 Move · T2: 60D Base Measured Move",
+          "hdRating": 8.39,
+          "passCount": 6,
+          "totalChecks": 8,
+          "setupType": "A+ High-Conviction Swing (1W–2M)",
+          "entryRule": "Locked Entry Zone ₹1,358.78–₹1,389.79. 20 EMA (₹1,343.3) hold karne par entry lein, ₹1,424.53 ke upar chase mat karein.",
+          "exitRule": "Strict SL ₹1,285.03 (Swing Pivot ₹1,298.6 − ATR buffer). Book 30% profit at Target 1 and trail Stoploss up by 50% towards Entry to lock gains. Target 1: ₹1,549.74 · Target 2: ₹1,658.19.",
+          "rationale": "Axis Bank Ltd ne 6/8 high-conviction swing checks pass kiye hain (HD Rating 8.39/10, RSI 59.22, 20/50/200 EMA ke upar, R:R 1 : 2.6).",
+          "parameters": [
+            {
+              "category": "Technical",
+              "name": "20 & 50 EMA Swing Uptrend",
+              "value": "20E ₹1,343.3 · 50E ₹1,297.42",
+              "status": "pass",
+              "note": "Price 20 & 50 EMA ke upar clean swing uptrend me hai."
+            },
+            {
+              "category": "Technical",
+              "name": "RSI (14) Swing Momentum",
+              "value": "RSI 59.22",
+              "status": "pass",
+              "note": "Ideal 50–68 swing zone — fresh upside room available."
+            },
+            {
+              "category": "Technical",
+              "name": "MACD & Trend Strength",
+              "value": "MACD 42.09 (Hist +5.88)",
+              "status": "pass",
+              "note": "Bullish MACD histogram swing move ko support kar raha hai."
+            },
+            {
+              "category": "Technical",
+              "name": "Volume Accumulation Surge",
+              "value": "1.06x of 20-day avg",
+              "status": "caution",
+              "note": "Normal volume activity."
+            },
+            {
+              "category": "Price Action",
+              "name": "20D Breakout / Pullback Structure",
+              "value": "5.4% from 20D High · +2.74% vs 20E",
+              "status": "pass",
+              "note": "Clean 20-day breakout ya 20 EMA support pullback setup."
+            },
+            {
+              "category": "Price Action",
+              "name": "Swing Speed & Volatility Fit",
+              "value": "ATR 2.8%/d · Avg 1W ±2.8%",
+              "status": "caution",
+              "note": "High daily swings — position size chhota rakhein."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Quality Trap Filter (ROE · PAT)",
+              "value": "ROE 13.9% · P/E 14.4 · Rev +21.1% · PAT +39.0%",
+              "status": "pass",
+              "note": "Profitable company — low fundamental trap risk."
+            },
+            {
+              "category": "Safety",
+              "name": "Liquidity & Multi-Year Safety",
+              "value": "₹1041 Cr/d · 3 Years +21.87%",
+              "status": "pass",
+              "note": "Strong daily liquidity aur clean multi-year trend — smooth entry/exit possible."
+            }
+          ],
+          "sources": [
+            {
+              "index": 1,
+              "title": "AXISBANK Live Exchange Chart",
+              "uri": "https://finance.yahoo.com/quote/AXISBANK.NS/",
+              "domain": "finance.yahoo.com"
+            }
+          ],
+          "status": "ACTIVE",
+          "isClosed": false,
+          "currentPrice": 1443,
+          "dayChangePct": 2.52,
+          "liveReturnPct": 5,
+          "highestPriceSinceCall": 1462.7,
+          "lowestPriceSinceCall": 1380.1,
+          "daysHeld": 6,
+          "lastCheckedAt": "2026-12-05T09:28:14.397Z",
+          "retentionUntil": "2027-02-26T12:24:30.505Z",
+          "healthStatus": "INTACT",
+          "parameterWarningReasons": [],
+          "accuracyScore": 72,
+          "rank": 3,
+          "healthWeakStreakDays": 0,
+          "rawHealthStatus": "INTACT"
+        },
+        {
+          "id": "lock_swing_NSE_SIEMENS_1796389856544",
+          "section": "swing",
+          "market": "NSE",
+          "symbol": "SIEMENS",
+          "companyName": "Siemens Limited",
+          "exchange": "NSE",
+          "sector": "Capital Goods",
+          "currency": "₹",
+          "calledAt": "2026-12-04T13:10:56.544Z",
+          "callDateLabel": "04 DEC 2026",
+          "expiryAt": "2026-12-28T13:10:56.544Z",
+          "callExpiryLabel": "28 DEC 2026",
+          "expiryDays": 24,
+          "holdingWindow": "~24 Days (~3.5W)",
+          "entryPriceRef": 3665.01,
+          "entryMin": 3646.68,
+          "entryMax": 3683.33,
+          "stopLoss": 3447.7,
+          "target1": 3990.98,
+          "target2": 4316.94,
+          "riskReward": "1 : 2.5",
+          "slLogic": "10D Swing Low (₹3,500.2) × 0.985 (min 1.5% below 10D low; ATR ₹104.09)",
+          "targetLogic": "T1: Entry_Mid + 1.5×Risk (₹3,990.98) · T2: max(52W High ₹4,149.4, Entry_Mid + 3×Risk) (₹4,316.94)",
+          "expiryLogic": "Balanced Swing · ATR 2.8%/d (₹104.09) · 5D 3.4% · Vol 0.9x · Above 50E → 24d",
+          "hdRating": 7.98,
+          "accuracyScore": 71,
+          "passCount": 7,
+          "totalChecks": 8,
+          "setupType": "A+ High-Conviction Swing (~24d)",
+          "entryRule": "CMP Entry Allowed: Entry Zone ₹3,646.68–₹3,683.33 (RSI 53.35, 20 EMA ₹3,628.84 ke 3% ke andar).",
+          "exitRule": "Strict SL ₹3,447.7 (10D Swing Low (₹3,500.2) × 0.985 (min 1.5% below 10D low; ATR ₹104.09)). Book 30% profit at Target 1 and trail Stoploss up by 50% towards Entry to lock gains. Target 1: ₹3,990.98 · Trailed SL: ₹3,556.36 · Target 2: ₹4,316.94.",
+          "rationale": "Siemens Ltd ne 7/8 high-conviction swing checks pass kiye hain (HD Rating 7.98/10, RSI 53.35, 20/50/200 EMA ke upar, R:R 1 : 2.5).",
+          "parameters": [
+            {
+              "category": "Technical",
+              "name": "20 & 50 EMA Swing Uptrend",
+              "value": "20E ₹3,628.84 · 50E ₹3,637.42",
+              "status": "pass",
+              "note": "Price 20 & 50 EMA ke upar clean swing uptrend me hai."
+            },
+            {
+              "category": "Technical",
+              "name": "RSI (14) Swing Momentum",
+              "value": "RSI 53.35",
+              "status": "pass",
+              "note": "Ideal 50–68 swing zone — fresh upside room available."
+            },
+            {
+              "category": "Technical",
+              "name": "MACD & Trend Strength",
+              "value": "MACD 36.29 (Hist +19.01)",
+              "status": "pass",
+              "note": "Bullish MACD histogram swing move ko support kar raha hai."
+            },
+            {
+              "category": "Technical",
+              "name": "Volume Accumulation Surge",
+              "value": "0.89x of 20-day avg",
+              "status": "caution",
+              "note": "Normal volume activity."
+            },
+            {
+              "category": "Price Action",
+              "name": "20D Breakout / Pullback Structure",
+              "value": "3.35% from 20D High · +1% vs 20E",
+              "status": "pass",
+              "note": "Clean 20-day breakout ya 20 EMA support pullback setup."
+            },
+            {
+              "category": "Price Action",
+              "name": "Swing Speed & Volatility Fit",
+              "value": "ATR 2.8%/d · Avg 1W ±3.4%",
+              "status": "pass",
+              "note": "1–4 week swing move ke liye healthy daily speed hai."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Quality Trap Filter (ROE · PAT · Sales)",
+              "value": "D/E 0.02x · P/E 88.3 · Sales +17.0% · PAT +3.9%",
+              "status": "pass",
+              "note": "Profitable company — low fundamental trap risk."
+            },
+            {
+              "category": "Safety",
+              "name": "Liquidity & Multi-Year Safety",
+              "value": "₹104 Cr/d · 3 Years +60.66%",
+              "status": "pass",
+              "note": "Strong daily liquidity aur clean multi-year trend — smooth entry/exit possible."
+            }
+          ],
+          "sources": [
+            {
+              "index": 1,
+              "title": "SIEMENS Live Exchange Chart",
+              "uri": "https://finance.yahoo.com/quote/SIEMENS.NS/",
+              "domain": "finance.yahoo.com"
+            }
+          ],
+          "status": "ACTIVE",
+          "isClosed": false,
+          "currentPrice": 3665,
+          "dayChangePct": -2.66,
+          "liveReturnPct": 0,
+          "highestPriceSinceCall": 3665,
+          "lowestPriceSinceCall": 3665,
+          "daysHeld": 0,
+          "lastCheckedAt": "2026-12-05T09:28:14.414Z",
+          "retentionUntil": "2027-03-04T13:10:56.544Z",
+          "healthStatus": "INTACT",
+          "rank": 4,
+          "parameterWarningReasons": [],
+          "healthWeakStreakDays": 0,
+          "rawHealthStatus": "INTACT"
+        },
+        {
+          "id": "lock_swing_NSE_BAJAJHLDNG_1796462901625",
+          "section": "swing",
+          "market": "NSE",
+          "symbol": "BAJAJHLDNG",
+          "companyName": "Bajaj Holdings & Investment Limited",
+          "exchange": "NSE",
+          "sector": "Financial Services",
+          "currency": "₹",
+          "calledAt": "2026-12-05T09:28:21.625Z",
+          "callDateLabel": "05 DEC 2026",
+          "expiryAt": "2026-12-21T09:28:21.625Z",
+          "callExpiryLabel": "21 DEC 2026",
+          "expiryDays": 16,
+          "holdingWindow": "~16 Days (~2.5W)",
+          "entryPriceRef": 11921.01,
+          "entryMin": 11861.4,
+          "entryMax": 11980.61,
+          "stopLoss": 10972.83,
+          "target1": 13343.28,
+          "target2": 14765.55,
+          "riskReward": "1 : 2.5",
+          "slLogic": "min(Pivot ₹11,219, 20 EMA ₹11,673.01) − 0.5×ATR (₹492.34)",
+          "targetLogic": "T1: Entry_Mid + 1.5×Risk (₹13,343.28) · T2: max(52W High ₹12,899, Entry_Mid + 3×Risk) (₹14,765.55)",
+          "expiryLogic": "High-ATR Fast · ATR 4.1%/d (₹492.34) · 5D 3.5% · Vol 2.6x · EMA Aligned → 16d",
+          "hdRating": 8.45,
+          "accuracyScore": 81,
+          "passCount": 8,
+          "totalChecks": 8,
+          "setupType": "A+ High-Conviction Swing (~16d)",
+          "entryRule": "CMP Entry Allowed: Entry Zone ₹11,861.4–₹11,980.61 (RSI 58.1, 20 EMA ₹11,673.01 ke 3% ke andar).",
+          "exitRule": "Strict SL ₹10,972.83 (min(Pivot ₹11,219, 20 EMA ₹11,673.01) − 0.5×ATR (₹492.34)). Book 30% profit at Target 1 and trail Stoploss up by 50% towards Entry to lock gains. Target 1: ₹13,343.28 · Trailed SL: ₹11,446.92 · Target 2: ₹14,765.55.",
+          "rationale": "Bajaj Holdings & Investment Ltd. ne 8/8 high-conviction swing checks pass kiye hain (HD Rating 8.45/10, RSI 58.1, 20/50/200 EMA ke upar, R:R 1 : 2.5).",
+          "parameters": [
+            {
+              "category": "Technical",
+              "name": "20 & 50 EMA Swing Uptrend",
+              "value": "20E ₹11,673.01 · 50E ₹11,311.82",
+              "status": "pass",
+              "note": "Price 20 & 50 EMA ke upar clean swing uptrend me hai."
+            },
+            {
+              "category": "Technical",
+              "name": "RSI (14) Swing Momentum",
+              "value": "RSI 58.1",
+              "status": "pass",
+              "note": "Ideal 50–68 swing zone — fresh upside room available."
+            },
+            {
+              "category": "Technical",
+              "name": "MACD & Trend Strength",
+              "value": "MACD 345.05 (Hist +63.41)",
+              "status": "pass",
+              "note": "Bullish MACD histogram swing move ko support kar raha hai."
+            },
+            {
+              "category": "Technical",
+              "name": "Volume Accumulation Surge",
+              "value": "2.64x of 20-day avg",
+              "status": "pass",
+              "note": "Buying volume 20-day average se upar hai."
+            },
+            {
+              "category": "Price Action",
+              "name": "20D Breakout / Pullback Structure",
+              "value": "7.58% from 20D High · +2.12% vs 20E",
+              "status": "pass",
+              "note": "Clean 20-day breakout ya 20 EMA support pullback setup."
+            },
+            {
+              "category": "Price Action",
+              "name": "Swing Speed & Volatility Fit",
+              "value": "ATR 4.1%/d · Avg 1W ±3.5%",
+              "status": "pass",
+              "note": "1–4 week swing move ke liye healthy daily speed hai."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Quality Trap Filter (Banking: PAT · ROE · P/B)",
+              "value": "PAT +27.8% · ROE 11.6% · P/B 1.80x",
+              "status": "pass",
+              "note": "Banking/Finance filter passed via PAT Growth, ROE & P/B (raw Sales Growth ignored)."
+            },
+            {
+              "category": "Safety",
+              "name": "Liquidity & Multi-Year Safety",
+              "value": "₹61 Cr/d · 3 Years +53.29%",
+              "status": "pass",
+              "note": "Strong daily liquidity aur clean multi-year trend — smooth entry/exit possible."
+            }
+          ],
+          "sources": [
+            {
+              "index": 1,
+              "title": "BAJAJHLDNG Live Exchange Chart",
+              "uri": "https://finance.yahoo.com/quote/BAJAJHLDNG.NS/",
+              "domain": "finance.yahoo.com"
+            }
+          ],
+          "status": "ACTIVE",
+          "isClosed": false,
+          "currentPrice": 11921,
+          "dayChangePct": -1.12,
+          "liveReturnPct": 0,
+          "highestPriceSinceCall": 11921,
+          "lowestPriceSinceCall": 11921,
+          "daysHeld": 0,
+          "lastCheckedAt": "2026-12-05T09:28:21.625Z",
+          "retentionUntil": "2027-03-05T09:28:21.625Z",
+          "healthStatus": "INTACT",
+          "healthWeakStreakDays": 0,
+          "rawHealthStatus": "INTACT",
+          "rank": 1
+        },
+        {
+          "id": "lock_swing_NSE_LODHA_1796462901625",
+          "section": "swing",
+          "market": "NSE",
+          "symbol": "LODHA",
+          "companyName": "Lodha Developers Limited",
+          "exchange": "NSE",
+          "sector": "Realty",
+          "currency": "₹",
+          "calledAt": "2026-12-05T09:28:21.625Z",
+          "callDateLabel": "05 DEC 2026",
+          "expiryAt": "2026-12-23T09:28:21.625Z",
+          "callExpiryLabel": "23 DEC 2026",
+          "expiryDays": 18,
+          "holdingWindow": "~18 Days (~2.5W)",
+          "entryPriceRef": 1244,
+          "entryMin": 1237.78,
+          "entryMax": 1250.22,
+          "stopLoss": 1156.88,
+          "target1": 1374.68,
+          "target2": 1505.36,
+          "riskReward": "1 : 2.5",
+          "slLogic": "10D Swing Low (₹1,174.5) × 0.985 (min 1.5% below 10D low; ATR ₹51.25)",
+          "targetLogic": "T1: Entry_Mid + 1.5×Risk (₹1,374.68) · T2: max(52W High ₹1,344.95, Entry_Mid + 3×Risk) (₹1,505.36)",
+          "expiryLogic": "High-ATR Fast · ATR 4.1%/d (₹51.25) · 5D 4.7% · Vol 1.1x · EMA Aligned → 18d",
+          "hdRating": 8.61,
+          "accuracyScore": 76,
+          "passCount": 7,
+          "totalChecks": 8,
+          "setupType": "A+ High-Conviction Swing (~18d)",
+          "entryRule": "CMP Entry Allowed: Entry Zone ₹1,237.78–₹1,250.22 (RSI 59.62, 20 EMA ₹1,210.49 ke 3% ke andar).",
+          "exitRule": "Strict SL ₹1,156.88 (10D Swing Low (₹1,174.5) × 0.985 (min 1.5% below 10D low; ATR ₹51.25)). Book 30% profit at Target 1 and trail Stoploss up by 50% towards Entry to lock gains. Target 1: ₹1,374.68 · Trailed SL: ₹1,200.44 · Target 2: ₹1,505.36.",
+          "rationale": "Lodha Developers Ltd. ne 7/8 high-conviction swing checks pass kiye hain (HD Rating 8.61/10, RSI 59.62, 20/50/200 EMA ke upar, R:R 1 : 2.5).",
+          "parameters": [
+            {
+              "category": "Technical",
+              "name": "20 & 50 EMA Swing Uptrend",
+              "value": "20E ₹1,210.49 · 50E ₹1,165.81",
+              "status": "pass",
+              "note": "Price 20 & 50 EMA ke upar clean swing uptrend me hai."
+            },
+            {
+              "category": "Technical",
+              "name": "RSI (14) Swing Momentum",
+              "value": "RSI 59.62",
+              "status": "pass",
+              "note": "Ideal 50–68 swing zone — fresh upside room available."
+            },
+            {
+              "category": "Technical",
+              "name": "MACD & Trend Strength",
+              "value": "MACD 38.75 (Hist +0.13)",
+              "status": "pass",
+              "note": "Bullish MACD histogram swing move ko support kar raha hai."
+            },
+            {
+              "category": "Technical",
+              "name": "Volume Accumulation Surge",
+              "value": "1.11x of 20-day avg",
+              "status": "caution",
+              "note": "Normal volume activity."
+            },
+            {
+              "category": "Price Action",
+              "name": "20D Breakout / Pullback Structure",
+              "value": "6.36% from 20D High · +2.77% vs 20E",
+              "status": "pass",
+              "note": "Clean 20-day breakout ya 20 EMA support pullback setup."
+            },
+            {
+              "category": "Price Action",
+              "name": "Swing Speed & Volatility Fit",
+              "value": "ATR 4.1%/d · Avg 1W ±4.7%",
+              "status": "pass",
+              "note": "1–4 week swing move ke liye healthy daily speed hai."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Quality Trap Filter (ROE · PAT · Sales)",
+              "value": "ROE 18.6% · D/E 0.41x · P/E 28.6 · Sales +17.6% · PAT +28.6%",
+              "status": "pass",
+              "note": "Profitable company — low fundamental trap risk."
+            },
+            {
+              "category": "Safety",
+              "name": "Liquidity & Multi-Year Safety",
+              "value": "₹219 Cr/d · 3 Years +39.03%",
+              "status": "pass",
+              "note": "Strong daily liquidity aur clean multi-year trend — smooth entry/exit possible."
+            }
+          ],
+          "sources": [
+            {
+              "index": 1,
+              "title": "LODHA Live Exchange Chart",
+              "uri": "https://finance.yahoo.com/quote/LODHA.NS/",
+              "domain": "finance.yahoo.com"
+            }
+          ],
+          "status": "ACTIVE",
+          "isClosed": false,
+          "currentPrice": 1244,
+          "dayChangePct": -0.08,
+          "liveReturnPct": 0,
+          "highestPriceSinceCall": 1244,
+          "lowestPriceSinceCall": 1244,
+          "daysHeld": 0,
+          "lastCheckedAt": "2026-12-05T09:28:21.625Z",
+          "retentionUntil": "2027-03-05T09:28:21.625Z",
+          "healthStatus": "INTACT",
+          "healthWeakStreakDays": 0,
+          "rawHealthStatus": "INTACT",
+          "rank": 2
+        },
+        {
+          "id": "lock_long_term_BSE_HAL_1795872887290",
+          "section": "long_term",
+          "market": "BSE",
+          "symbol": "HAL",
+          "companyName": "Hindustan Aeronautics Limited",
+          "exchange": "BSE",
+          "sector": "Aerospace & Defence",
+          "currency": "₹",
+          "calledAt": "2026-11-28T13:34:47.290Z",
+          "callDateLabel": "28 NOV 2026",
+          "expiryAt": "2028-11-27T13:34:47.290Z",
+          "callExpiryLabel": "27 NOV 2028",
+          "expiryDays": 730,
+          "holdingWindow": "~24 Months (>1 Yr)",
+          "entryPriceRef": 5053.98,
+          "entryMin": 5000.58,
+          "entryMax": 5107.37,
+          "stopLoss": 4499.6,
+          "target1": 6582.17,
+          "target2": 7456.8,
+          "riskReward": "1 : 3.5",
+          "slLogic": "200 EMA Major Support ₹4,633.09 − ATR buffer",
+          "targetLogic": "T1: 120D Fib 1.272 Structural · T2: 120D Double-Base Target",
+          "hdRating": 8.83,
+          "passCount": 8,
+          "totalChecks": 8,
+          "setupType": "A+ Compounder (1Y+)",
+          "entryRule": "Locked Entry Zone ₹5,000.58–₹5,107.37. 20 EMA (₹4,866.77) hold karne par entry lein, ₹5,235.05 ke upar chase mat karein.",
+          "exitRule": "Strict SL ₹4,499.6 (200 EMA Major Support ₹4,633.09 − ATR buffer). Book 30% profit at Target 1 and trail Stoploss up by 50% towards Entry to lock gains. Target 1: ₹6,582.17 · Target 2: ₹7,456.8.",
+          "rationale": "Hindustan Aeronautics Ltd ne 8/8 strict long-term checks pass kiye hain (HD Rating 8.83/10, Fair Value ₹5,398.29, 3Y +112.99%) aur rising 200 DMA ke upar strong hai.",
+          "parameters": [
+            {
+              "category": "Fundamental",
+              "name": "Sales & Profit Compounding",
+              "value": "Rev +14.9% · PAT +15.9%",
+              "status": "pass",
+              "note": "Long-term wealth compounding ke liye strong sales & profit growth."
+            },
+            {
+              "category": "Fundamental",
+              "name": "ROE Capital Efficiency (>= 15%)",
+              "value": "ROE 23.6%",
+              "status": "pass",
+              "note": "High return on equity — durable business compounding efficiency."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Debt-to-Equity & Margin Health",
+              "value": "D/E 0.00x · Net Margin 27.6%",
+              "status": "pass",
+              "note": "Clean balance sheet aur strong operating margin moat."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Valuation Comfort (P/E & Fair Value)",
+              "value": "P/E 34.2x · FV ₹5,398.29 (+6.39%)",
+              "status": "pass",
+              "note": "Reasonable long-term entry valuation (Consensus (27 analysts) + Earnings Fair P/E (26.7x))."
+            },
+            {
+              "category": "Price Action",
+              "name": "50 & 200 DMA Accumulation Zone",
+              "value": "200D ₹4,633.09 (+9.52%)",
+              "status": "pass",
+              "note": "Long-term 200 DMA uptrend me healthy accumulation zone hai."
+            },
+            {
+              "category": "Technical",
+              "name": "Multi-Year Trend (1Y & 3 Years)",
+              "value": "1Y +13.18% · 3 Years +112.99%",
+              "status": "pass",
+              "note": "Steady multi-year structural uptrend aur wealth compounding confirm hai."
+            },
+            {
+              "category": "Safety",
+              "name": "Peak Drawdown & Structural Shield",
+              "value": "-10.59% vs Peak (₹5,675)",
+              "status": "pass",
+              "note": "Stock apne multi-year high ke kareeb resilient compounder structure me hai."
+            },
+            {
+              "category": "Safety",
+              "name": "BSE Liquid & Thesis Safety",
+              "value": "BSE Liquid · ₹29 Cr/day",
+              "status": "pass",
+              "note": "Strong institutional liquidity aur clear 200 DMA thesis-invalidation level."
+            }
+          ],
+          "sources": [
+            {
+              "index": 1,
+              "title": "HAL Live Exchange Chart",
+              "uri": "https://finance.yahoo.com/quote/HAL.BO/",
+              "domain": "finance.yahoo.com"
+            }
+          ],
+          "status": "ACTIVE",
+          "isClosed": false,
+          "currentPrice": 5450,
+          "dayChangePct": -0.29,
+          "liveReturnPct": 7.84,
+          "highestPriceSinceCall": 5507,
+          "lowestPriceSinceCall": 5074,
+          "daysHeld": 6,
+          "lastCheckedAt": "2026-12-05T09:28:21.631Z",
+          "retentionUntil": "2027-11-28T13:34:47.290Z",
+          "healthStatus": "INTACT",
+          "parameterWarningReasons": [],
+          "accuracyScore": 84,
+          "rank": 1,
+          "healthWeakStreakDays": 0,
+          "rawHealthStatus": "INTACT"
+        },
+        {
+          "id": "lock_long_term_NSE_EICHERMOT_1795868671249",
+          "section": "long_term",
+          "market": "NSE",
+          "symbol": "EICHERMOT",
+          "companyName": "Eicher Motors Limited",
+          "exchange": "NSE",
+          "sector": "Automobile",
+          "currency": "₹",
+          "calledAt": "2026-11-28T12:24:31.249Z",
+          "callDateLabel": "28 NOV 2026",
+          "expiryAt": "2028-11-27T12:24:31.249Z",
+          "callExpiryLabel": "27 NOV 2028",
+          "expiryDays": 730,
+          "holdingWindow": "~24 Months (>1 Yr)",
+          "entryPriceRef": 7969.95,
+          "entryMin": 7880.48,
+          "entryMax": 8059.42,
+          "stopLoss": 6881.24,
+          "target1": 10530.64,
+          "target2": 11996.19,
+          "riskReward": "1 : 3.0",
+          "slLogic": "Major Swing Low ₹7,049 − ATR buffer",
+          "targetLogic": "T1: 120D Fib 1.272 Structural · T2: 120D Double-Base Target",
+          "hdRating": 8.86,
+          "passCount": 8,
+          "totalChecks": 8,
+          "setupType": "A+ Compounder (1Y+)",
+          "entryRule": "Locked Entry Zone ₹7,880.48–₹8,059.42. 20 EMA (₹7,787.57) hold karne par entry lein, ₹8,260.91 ke upar chase mat karein.",
+          "exitRule": "Strict SL ₹6,881.24 (Major Swing Low ₹7,049 − ATR buffer). Book 30% profit at Target 1 and trail Stoploss up by 50% towards Entry to lock gains. Target 1: ₹10,530.64 · Target 2: ₹11,996.19.",
+          "rationale": "Eicher Motors Ltd ne 8/8 strict long-term checks pass kiye hain (HD Rating 8.86/10, Fair Value ₹8,132.23, 3Y +93.48%) aur rising 200 DMA ke upar strong hai.",
+          "parameters": [
+            {
+              "category": "Fundamental",
+              "name": "Sales & Profit Compounding",
+              "value": "Rev +20.3% · PAT +14.8%",
+              "status": "pass",
+              "note": "Long-term wealth compounding ke liye strong sales & profit growth."
+            },
+            {
+              "category": "Fundamental",
+              "name": "ROE Capital Efficiency (>= 15%)",
+              "value": "ROE 24.9%",
+              "status": "pass",
+              "note": "High return on equity — durable business compounding efficiency."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Debt-to-Equity & Margin Health",
+              "value": "D/E 0.02x · Net Margin 22.9%",
+              "status": "pass",
+              "note": "Clean balance sheet aur strong operating margin moat."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Valuation Comfort (P/E & Fair Value)",
+              "value": "P/E 37.6x · FV ₹8,132.23 (+1.61%)",
+              "status": "pass",
+              "note": "Reasonable long-term entry valuation (Consensus (40 analysts) + Earnings Fair P/E (26.1x))."
+            },
+            {
+              "category": "Price Action",
+              "name": "50 & 200 DMA Accumulation Zone",
+              "value": "200D ₹7,361.06 (+8.73%)",
+              "status": "pass",
+              "note": "Long-term 200 DMA uptrend me healthy accumulation zone hai."
+            },
+            {
+              "category": "Technical",
+              "name": "Multi-Year Trend (1Y & 3 Years)",
+              "value": "1Y +13.47% · 3 Years +93.48%",
+              "status": "pass",
+              "note": "Steady multi-year structural uptrend aur wealth compounding confirm hai."
+            },
+            {
+              "category": "Safety",
+              "name": "Peak Drawdown & Structural Shield",
+              "value": "-4.26% vs Peak (₹8,360)",
+              "status": "pass",
+              "note": "Stock apne multi-year high ke kareeb resilient compounder structure me hai."
+            },
+            {
+              "category": "Safety",
+              "name": "Nifty 500 (Low Risk) & Thesis Safety",
+              "value": "Nifty 500 · ₹501 Cr/day",
+              "status": "pass",
+              "note": "Strong institutional liquidity aur clear 200 DMA thesis-invalidation level."
+            }
+          ],
+          "sources": [
+            {
+              "index": 1,
+              "title": "EICHERMOT Live Exchange Chart",
+              "uri": "https://finance.yahoo.com/quote/EICHERMOT.NS/",
+              "domain": "finance.yahoo.com"
+            }
+          ],
+          "status": "ACTIVE",
+          "isClosed": false,
+          "currentPrice": 8100,
+          "dayChangePct": -0.88,
+          "liveReturnPct": 1.63,
+          "highestPriceSinceCall": 8247.5,
+          "lowestPriceSinceCall": 7890.5,
+          "daysHeld": 6,
+          "lastCheckedAt": "2026-12-05T09:28:21.631Z",
+          "retentionUntil": "2027-11-28T12:24:31.249Z",
+          "healthStatus": "INTACT",
+          "parameterWarningReasons": [],
+          "accuracyScore": 82,
+          "rank": 2,
+          "healthWeakStreakDays": 0,
+          "rawHealthStatus": "INTACT"
+        },
+        {
+          "id": "lock_long_term_NSE_SOLARINDS_1795868671249",
+          "section": "long_term",
+          "market": "NSE",
+          "symbol": "SOLARINDS",
+          "companyName": "Solar Industries India Limited",
+          "exchange": "NSE",
+          "sector": "Defence & Explosives",
+          "currency": "₹",
+          "calledAt": "2026-11-28T12:24:31.249Z",
+          "callDateLabel": "28 NOV 2026",
+          "expiryAt": "2028-06-15T12:24:31.249Z",
+          "callExpiryLabel": "15 JUN 2028",
+          "expiryDays": 565,
+          "holdingWindow": "~19 Months (>1 Yr)",
+          "entryPriceRef": 19371.95,
+          "entryMin": 19163.8,
+          "entryMax": 19580.09,
+          "stopLoss": 16883.73,
+          "target1": 26836.04,
+          "target2": 31107.95,
+          "riskReward": "1 : 3.9",
+          "slLogic": "Major Swing Low ₹17,274 − ATR buffer",
+          "targetLogic": "T1: 120D Fib 1.272 Structural · T2: 120D Double-Base Target",
+          "hdRating": 8.8,
+          "passCount": 7,
+          "totalChecks": 8,
+          "setupType": "A+ Compounder (1Y+)",
+          "entryRule": "Locked Entry Zone ₹19,163.8–₹19,580.09. 20 EMA (₹18,877.18) hold karne par entry lein, ₹20,069.59 ke upar chase mat karein.",
+          "exitRule": "Strict SL ₹16,883.73 (Major Swing Low ₹17,274 − ATR buffer). Book 30% profit at Target 1 and trail Stoploss up by 50% towards Entry to lock gains. Target 1: ₹26,836.04 · Target 2: ₹31,107.95.",
+          "rationale": "Solar Industries India ne 7/8 strict long-term checks pass kiye hain (HD Rating 8.8/10, Fair Value ₹20,153.28, 3Y +222.39%) aur rising 200 DMA ke upar strong hai.",
+          "parameters": [
+            {
+              "category": "Fundamental",
+              "name": "Sales & Profit Compounding",
+              "value": "Rev +69.0% · PAT +78.9%",
+              "status": "pass",
+              "note": "Long-term wealth compounding ke liye strong sales & profit growth."
+            },
+            {
+              "category": "Fundamental",
+              "name": "ROE Capital Efficiency (>= 15%)",
+              "value": "ROE 35.1%",
+              "status": "pass",
+              "note": "High return on equity — durable business compounding efficiency."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Debt-to-Equity & Margin Health",
+              "value": "D/E 0.22x · Net Margin 17.7%",
+              "status": "pass",
+              "note": "Clean balance sheet aur strong operating margin moat."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Valuation Comfort (P/E & Fair Value)",
+              "value": "P/E 77.8x · FV ₹20,153.28 (+3.62%)",
+              "status": "caution",
+              "note": "Fairly valued — staggered SIP accumulation better rahega."
+            },
+            {
+              "category": "Price Action",
+              "name": "50 & 200 DMA Accumulation Zone",
+              "value": "200D ₹17,755.04 (+9.55%)",
+              "status": "pass",
+              "note": "Long-term 200 DMA uptrend me healthy accumulation zone hai."
+            },
+            {
+              "category": "Technical",
+              "name": "Multi-Year Trend (1Y & 3 Years)",
+              "value": "1Y +45.66% · 3 Years +222.39%",
+              "status": "pass",
+              "note": "Steady multi-year structural uptrend aur wealth compounding confirm hai."
+            },
+            {
+              "category": "Safety",
+              "name": "Peak Drawdown & Structural Shield",
+              "value": "-14.32% vs Peak (₹22,700)",
+              "status": "pass",
+              "note": "Stock apne multi-year high ke kareeb resilient compounder structure me hai."
+            },
+            {
+              "category": "Safety",
+              "name": "Nifty 500 (Low Risk) & Thesis Safety",
+              "value": "Nifty 500 · ₹262 Cr/day",
+              "status": "pass",
+              "note": "Strong institutional liquidity aur clear 200 DMA thesis-invalidation level."
+            }
+          ],
+          "sources": [
+            {
+              "index": 1,
+              "title": "SOLARINDS Live Exchange Chart",
+              "uri": "https://finance.yahoo.com/quote/SOLARINDS.NS/",
+              "domain": "finance.yahoo.com"
+            }
+          ],
+          "status": "ACTIVE",
+          "isClosed": false,
+          "currentPrice": 20040,
+          "dayChangePct": -2.48,
+          "liveReturnPct": 3.45,
+          "highestPriceSinceCall": 20740,
+          "lowestPriceSinceCall": 19450,
+          "daysHeld": 6,
+          "lastCheckedAt": "2026-12-05T09:28:21.632Z",
+          "retentionUntil": "2027-11-28T12:24:31.249Z",
+          "healthStatus": "INTACT",
+          "parameterWarningReasons": [],
+          "accuracyScore": 82,
+          "rank": 3,
+          "healthWeakStreakDays": 0,
+          "rawHealthStatus": "INTACT"
+        },
+        {
+          "id": "lock_long_term_NSE_WELCORP_1796462902208",
+          "section": "long_term",
+          "market": "NSE",
+          "symbol": "WELCORP",
+          "companyName": "Welspun Corp Limited",
+          "exchange": "NSE",
+          "sector": "Capital Goods",
+          "currency": "₹",
+          "calledAt": "2026-12-05T09:28:22.208Z",
+          "callDateLabel": "05 DEC 2026",
+          "expiryAt": "",
+          "callExpiryLabel": "",
+          "expiryDays": 0,
+          "holdingWindow": "Long Term (1Y+)",
+          "entryPriceRef": 2336.8,
+          "entryMin": 2325.12,
+          "entryMax": 2348.48,
+          "stopLoss": 2064.17,
+          "target1": 2745.75,
+          "target2": 3154.69,
+          "riskReward": "1 : 2.5",
+          "slLogic": "10D Swing Low (₹2,095.6) × 0.985 (min 1.5% below 10D low; ATR ₹88.56)",
+          "targetLogic": "T1: Entry_Mid + 1.5×Risk (₹2,745.75) · T2: max(52W High ₹2,900, Entry_Mid + 3×Risk) (₹3,154.69)",
+          "expiryLogic": "",
+          "hdRating": 8.39,
+          "accuracyScore": 73,
+          "passCount": 7,
+          "totalChecks": 8,
+          "setupType": "A+ Compounder (1Y+)",
+          "entryRule": "CMP Entry Allowed: Entry Zone ₹2,325.12–₹2,348.48 (RSI 51.04, 20 EMA ₹2,306.14 ke 3% ke andar).",
+          "exitRule": "Strict SL ₹2,064.17 (10D Swing Low (₹2,095.6) × 0.985 (min 1.5% below 10D low; ATR ₹88.56)). Book 30% profit at Target 1 and trail Stoploss up by 50% towards Entry to lock gains. Target 1: ₹2,745.75 · Trailed SL: ₹2,200.49 · Target 2: ₹3,154.69.",
+          "rationale": "Welspun Corp Ltd. ne 7/8 strict long-term checks pass kiye hain (HD Rating 8.39/10, Fair Value ₹3,016.32, 3Y +327.42%) aur rising 200 DMA ke upar strong hai.",
+          "parameters": [
+            {
+              "category": "Fundamental",
+              "name": "Sales & Profit Compounding",
+              "value": "Sales +6.2% · PAT +13.2%",
+              "status": "pass",
+              "note": "Long-term wealth compounding ke liye strong sales & profit growth."
+            },
+            {
+              "category": "Fundamental",
+              "name": "ROE Capital Efficiency (>= 15%)",
+              "value": "ROE 24.5%",
+              "status": "pass",
+              "note": "High return on equity — durable business compounding efficiency."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Debt-to-Equity & Margin Health",
+              "value": "D/E 0.10x · Net Margin 13.5%",
+              "status": "pass",
+              "note": "Clean balance sheet aur strong operating margin moat."
+            },
+            {
+              "category": "Fundamental",
+              "name": "Valuation Comfort (P/E & Fair Value)",
+              "value": "P/E 26.6x · FV ₹3,016.32 (+29.08%)",
+              "status": "pass",
+              "note": "Reasonable long-term entry valuation (Consensus (8 analysts) + Earnings Fair P/E (25.2x))."
+            },
+            {
+              "category": "Price Action",
+              "name": "50 & 200 DMA Accumulation Zone",
+              "value": "200D ₹1,854.8 (+25.99%)",
+              "status": "caution",
+              "note": "200 DMA ke aaspaas base confirmation ka wait karein."
+            },
+            {
+              "category": "Technical",
+              "name": "Multi-Year Trend (1Y & 3 Years)",
+              "value": "1Y +182.48% · 3 Years +327.42%",
+              "status": "pass",
+              "note": "Steady multi-year structural uptrend aur wealth compounding confirm hai."
+            },
+            {
+              "category": "Safety",
+              "name": "Peak Drawdown & Structural Shield",
+              "value": "-19.42% vs Peak (₹2,900)",
+              "status": "pass",
+              "note": "Stock apne multi-year high ke kareeb resilient compounder structure me hai."
+            },
+            {
+              "category": "Safety",
+              "name": "Nifty 500 (Low Risk) & Thesis Safety",
+              "value": "Nifty 500 · ₹220.7 Cr/day",
+              "status": "pass",
+              "note": "Strong institutional liquidity aur clear 200 DMA thesis-invalidation level."
+            }
+          ],
+          "sources": [
+            {
+              "index": 1,
+              "title": "WELCORP Live Exchange Chart",
+              "uri": "https://finance.yahoo.com/quote/WELCORP.NS/",
+              "domain": "finance.yahoo.com"
+            }
+          ],
+          "status": "ACTIVE",
+          "isClosed": false,
+          "currentPrice": 2336.8,
+          "dayChangePct": -2.06,
+          "liveReturnPct": 0,
+          "highestPriceSinceCall": 2336.8,
+          "lowestPriceSinceCall": 2336.8,
+          "daysHeld": 0,
+          "lastCheckedAt": "2026-12-05T09:28:22.208Z",
+          "retentionUntil": "2027-12-05T09:28:22.208Z",
+          "healthStatus": "INTACT",
+          "healthWeakStreakDays": 0,
+          "rawHealthStatus": "INTACT",
+          "rank": 4
+        }
+      ]
+    },
+    "hd-research-data.json": {
+      "app": "HD Deep Research",
+      "repository": "hdipo/hd-deep-research",
+      "updatedAt": "2026-11-20T00:00:00.000Z",
+      "reports": []
+    },
+    "app-config.json": {
+      "latestAppVersion": "1.1.0",
+      "minRequiredVersion": "1.1.0",
+      "forceUpdate": false,
+      "updateNotes": "Performance analytics tab with Win Rate, R:R & Sector charts; Nifty 1000 full scan + live Market Regime guard; Long/Short live recheck & risk-capped MTF calculator; automatic major update alerts.",
+      "apiBaseUrl": "https://ais-pre-2k7kerau3t33iwfz2q7qjf-273113077839.asia-northeast1.run.app",
+      "announcement": "",
+      "featuredTopics": [
+        {
+          "category": "Android Engineering",
+          "title": "Capacitor vs Trusted Web Activity (TWA) for free Android APKs in 2026",
+          "query": "Compare Capacitor vs Google Bubblewrap Trusted Web Activity (TWA) for building free Android APKs from React apps, including performance and offline storage."
+        },
+        {
+          "category": "AI & Hardware",
+          "title": "On-device AI models vs cloud APIs on mid-range Android smartphones",
+          "query": "Analyze running on-device small language models versus free cloud AI APIs on mid-range Android phones: battery impact, RAM requirements, latency, and accuracy."
+        },
+        {
+          "category": "Developer Ecosystem",
+          "title": "Best free GitHub Actions CI/CD workflows for automated APK releases",
+          "query": "What are the best free GitHub Actions workflows and caching strategies for compiling Android APKs automatically with Gradle and Capacitor?"
+        },
+        {
+          "category": "India Tech (Hinglish)",
+          "title": "Free AI tools aur Android app growth strategies 2026 me",
+          "query": "2026 me free Android AI research apps kaise build aur share karein bina server cost ke? Best free tools aur architecture Hinglish me samjhao."
+        }
+      ]
+    }
+  }
+}

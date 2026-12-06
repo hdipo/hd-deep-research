@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,14 +18,37 @@ import {
 } from './server/marketEngine.ts';
 import {
   analyzePortfolioHoldings,
+  getActiveSymbolsInOtherSection,
   getLockedDeskCalls,
+  manualExitLockedCallOnServer,
+  reconcileLockedCallsOnServer,
+  startLockedDeskAutoScheduler,
 } from './server/lockedCallsEngine.ts';
+import { isHealthLabelEnabled } from './server/healthLabelV2.ts';
+import { getNewsDeskResponseV3 } from './server/newsCallsStore.ts';
 import {
-  getNewsCallsLedger,
-  recheckAndPersistNewsCalls,
-  scanAndPersistNewsCalls,
-} from './server/newsCallsStore.ts';
+  runNewsTickV3,
+  verifyCronSecretHeader,
+  type InjectedMarketRegime,
+  type InjectedNewsItem,
+  type InjectedQuoteSnapshot,
+  type NewsTickMode,
+} from './server/newsScheduler.ts';
+import { startNewsDeskAutoScheduler } from './server/newsAutoScheduler.ts';
+import type { Intraday5mIntervalBar } from './server/newsIntradayEngine.ts';
 import { mountAuthGate } from './server/authGate.ts';
+import {
+  buildLiveBackupPayload,
+  createBackupSnapshot,
+  deleteBackupSnapshot,
+  ensureAutoDailyBackup,
+  listBackupSnapshots,
+  readBackupSnapshot,
+  restoreBackupById,
+  restoreFromBackupPayload,
+} from './server/backupManager.ts';
+import { runFullAppSelfAudit } from './server/ownerAuditEngine.ts';
+import { clearRuntimeErrors, recordRuntimeError } from './server/runtimeErrorLog.ts';
 import type { PortfolioHolding } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -119,6 +143,7 @@ function formatGeminiError(err: unknown): string {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use((req, res, next) => {
     const origin = req.headers.origin;
     if (
@@ -137,14 +162,246 @@ async function startServer() {
     }
     next();
   });
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '6mb' }));
+
+  // Capture server-side 5xx API errors into sanitized in-memory ring buffer for Owner Self-Audit
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/')) {
+      res.on('finish', () => {
+        if (res.statusCode >= 500) {
+          recordRuntimeError({
+            method: req.method,
+            path: req.path,
+            statusCode: res.statusCode,
+            source: 'api',
+            message: `HTTP ${res.statusCode} on ${req.method} ${req.path}`,
+          });
+        }
+      });
+    }
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, model: MODEL_FREE });
   });
 
-  // Server-side password gate protecting all private /api/* routes
+  // Server-side password gate protecting all private /api/* routes (including /api/owner/*)
   mountAuthGate(app);
+
+  // Owner-only Full App Self-Audit & Automatic AI Studio Fix Prompt endpoint
+  app.get('/api/owner/audit', async (_req, res) => {
+    try {
+      const report = await runFullAppSelfAudit();
+      res.json(report);
+    } catch (err) {
+      recordRuntimeError({
+        method: 'GET',
+        path: '/api/owner/audit',
+        statusCode: 500,
+        source: 'server',
+        message: err instanceof Error ? err.message : 'Self-audit failed',
+      });
+      res.status(500).json({ error: 'App self-audit run failed. Dobara koshish karein.' });
+    }
+  });
+
+  app.post('/api/owner/audit/clear-errors', (_req, res) => {
+    clearRuntimeErrors();
+    res.json({ ok: true });
+  });
+
+  // Owner-only manual trigger for 16:05 Audit closer (Password 2 protected via /api/owner/*)
+  app.post('/api/owner/news/nightly-close', async (_req, res) => {
+    try {
+      const result = await runNewsTickV3({ mode: 'AUDIT' });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'News Desk audit close failed.',
+      });
+    }
+  });
+
+  // Owner-only pipeline force-tick (Password 2 protected via /api/owner/*)
+  app.post('/api/owner/news/force-tick', async (req, res) => {
+    const body = (req.body || {}) as {
+      mode?: NewsTickMode;
+      nowUtcMs?: number;
+      injectedNews?: InjectedNewsItem[];
+      injectedQuotes?: Record<string, InjectedQuoteSnapshot>;
+      injected5mBars?: Record<string, Intraday5mIntervalBar[]>;
+      injectedMarketRegime?: InjectedMarketRegime;
+    };
+
+    const allowedModes = new Set<NewsTickMode>([
+      'AUTO',
+      'NIGHT_INGEST',
+      'PRE_OPEN',
+      'MARKET',
+      'AUDIT',
+    ]);
+    const mode: NewsTickMode =
+      body.mode && allowedModes.has(body.mode) ? body.mode : 'AUTO';
+    const nowUtcMs =
+      typeof body.nowUtcMs === 'number' && Number.isFinite(body.nowUtcMs)
+        ? body.nowUtcMs
+        : undefined;
+
+    try {
+      const result = await runNewsTickV3({
+        mode,
+        nowUtcMs,
+        injectedNews: Array.isArray(body.injectedNews) ? body.injectedNews.slice(0, 60) : undefined,
+        injectedQuotes:
+          body.injectedQuotes && typeof body.injectedQuotes === 'object'
+            ? body.injectedQuotes
+            : undefined,
+        injected5mBars:
+          body.injected5mBars && typeof body.injected5mBars === 'object'
+            ? body.injected5mBars
+            : undefined,
+        injectedMarketRegime:
+          body.injectedMarketRegime && typeof body.injectedMarketRegime === 'object'
+            ? body.injectedMarketRegime
+            : undefined,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Owner force-tick failed.',
+      });
+    }
+  });
+
+  // Owner-only App Backup & Restore endpoints (Password 2 protected via /api/owner/*; NEVER exposes app-auth.json)
+  app.get('/api/owner/backups', (_req, res) => {
+    try {
+      ensureAutoDailyBackup();
+      const backups = listBackupSnapshots();
+      res.json({ backups });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Backups list load nahi ho payi.',
+      });
+    }
+  });
+
+  app.post('/api/owner/backups/create', (req, res) => {
+    try {
+      const label = typeof req.body?.label === 'string' ? req.body.label : undefined;
+      const { metadata } = createBackupSnapshot(label);
+      res.json({
+        ok: true,
+        backup: metadata,
+        backups: listBackupSnapshots(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Backup create fail hua.',
+      });
+    }
+  });
+
+  app.get('/api/owner/backups/export', (req, res) => {
+    try {
+      const label = typeof req.query?.label === 'string' ? req.query.label : 'Full Download Backup';
+      const payload = buildLiveBackupPayload(label);
+      res.json(payload);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Live backup export fail hua.',
+      });
+    }
+  });
+
+  app.get('/api/owner/backups/:id/download', (req, res) => {
+    try {
+      const payload = readBackupSnapshot(req.params.id);
+      res.json(payload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Backup download fail hua.';
+      const status = msg.includes('Invalid') ? 400 : msg.includes('nahi mila') ? 404 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/owner/backups/:id/restore', (req, res) => {
+    try {
+      const result = restoreBackupById(req.params.id);
+      res.json({
+        ok: true,
+        ...result,
+        backups: listBackupSnapshots(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Backup restore fail hua.';
+      const status = msg.includes('Invalid') ? 400 : msg.includes('nahi mila') ? 404 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/owner/backups/restore-upload', (req, res) => {
+    try {
+      const result = restoreFromBackupPayload(req.body);
+      res.json({
+        ok: true,
+        ...result,
+        backups: listBackupSnapshots(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Uploaded backup restore fail hua.';
+      const status =
+        msg.includes('Invalid') || msg.includes('Valid HD') || msg.includes('limit') || msg.includes('koi valid')
+          ? 400
+          : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/owner/backups/:id', (req, res) => {
+    try {
+      deleteBackupSnapshot(req.params.id);
+      res.json({
+        ok: true,
+        backups: listBackupSnapshots(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Backup delete fail hua.';
+      const status = msg.includes('Invalid') ? 400 : msg.includes('nahi mila') ? 404 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  // Cloud Scheduler protected tick endpoint (x-cron-secret timing-safe auth, fail-closed)
+  app.post('/api/tick', async (req, res) => {
+    const cronCheck = verifyCronSecretHeader(req.headers['x-cron-secret'], process.env.CRON_SECRET);
+    if (!cronCheck.ok) {
+      res.status(cronCheck.status).json({ error: cronCheck.error });
+      return;
+    }
+
+    const body = (req.body || {}) as { mode?: NewsTickMode };
+    const rawQueryMode = String(req.query.mode || '').toUpperCase() as NewsTickMode;
+    const rawMode = (body.mode || rawQueryMode || 'AUTO') as NewsTickMode;
+    const allowedModes = new Set<NewsTickMode>([
+      'AUTO',
+      'NIGHT_INGEST',
+      'PRE_OPEN',
+      'MARKET',
+      'AUDIT',
+    ]);
+    const mode: NewsTickMode = allowedModes.has(rawMode) ? rawMode : 'AUTO';
+
+    try {
+      const result = await runNewsTickV3({ mode });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Scheduled tick execution failed.',
+      });
+    }
+  });
 
   // Real GitHub repository metadata, tree, languages, and README
   app.get('/api/github/repo', async (req, res) => {
@@ -814,9 +1071,9 @@ async function startServer() {
       now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     const currency: '₹' = '₹';
     const marketDesc =
-      market === 'NSE'
-        ? 'Indian stock market (NSE liquid large-cap & quality mid-cap stocks in INR ₹)'
-        : 'US stock market (NYSE/NASDAQ liquid large-cap & mid-cap stocks in USD $)';
+      market === 'BSE'
+        ? 'Indian stock market (BSE liquid large-cap & quality mid-cap stocks in INR ₹)'
+        : 'Indian stock market (NSE liquid large-cap & quality mid-cap stocks in INR ₹)';
 
     const sectionSpecs: Record<
       'swing' | 'short_term' | 'long_term' | 'mtf',
@@ -859,7 +1116,7 @@ async function startServer() {
         role: 'strict MTF (Margin Trading Facility) risk-first trading analyst',
         holdingDefault: '≤ 14 Days',
         weightsPrompt:
-          'ONLY pick Group-1 liquid MTF-eligible NSE/US stocks with high daily turnover, zero circuit-trap risk, and clean immediate momentum so leveraged interest stays minimal (5 to 14 calendar days).',
+          'ONLY pick Group-1 liquid MTF-eligible NSE/BSE Indian stocks with high daily turnover, zero circuit-trap risk, and clean immediate momentum so leveraged interest stays minimal (5 to 14 calendar days).',
         riskPrompt:
           'Tight data-driven Stop Loss anchored to 10D swing low / 20 EMA, Target 1 & Target 2 achievable within 14 days based on daily ATR speed. Specify typical broker MTF leverage like "3x–4x MTF".',
         defaultSetupType: 'MTF High-Liquidity Momentum',
@@ -875,8 +1132,13 @@ async function startServer() {
           ? 'Write all text explanations (setupType, entryRule, exitRule, rationale, strengths, weaknesses, trapWarning, newsSummary, marketNote) in super simple, everyday Hinglish (Hindi in Latin script) that any normal investor/trader can understand immediately without confusing jargon.'
           : 'Write all text explanations in clear, simple, jargon-free English.';
 
+    const crossSectionExcluded =
+      section === 'swing' || section === 'long_term'
+        ? getActiveSymbolsInOtherSection(section)
+        : new Set<string>();
+
     try {
-      // Fast, mathematically verified live Nifty 500 / Nifty 1000 / US OHLCV + Google News screener (zero 429 rate limits)
+      // Fast, mathematically verified live Nifty 500 / Nifty 1000 / BSE OHLCV + Google News screener (zero 429 rate limits)
       if (!customCriteria) {
         const liveResult = await scanUniverseLive({
           section,
@@ -885,6 +1147,7 @@ async function startServer() {
           count,
           language,
           watchlist,
+          excludedSymbols: crossSectionExcluded,
         });
         res.json({
           section,
@@ -905,6 +1168,9 @@ async function startServer() {
       const focusLines = [
         watchlist ? `Evaluate these specific stocks/tickers first: ${watchlist}.` : '',
         customCriteria ? `Strictly enforce the user's custom stock-finding rule: ${customCriteria}.` : '',
+        crossSectionExcluded.size > 0
+          ? `STRICT EXCLUSION: Do NOT recommend any of these stocks because they are already active in the other desk (${section === 'swing' ? 'Long Term' : 'Swing'}): ${Array.from(crossSectionExcluded).join(', ')}.`
+          : '',
       ]
         .filter(Boolean)
         .join('\n');
@@ -1397,7 +1663,7 @@ Rules:
 - recentNews: 2 to 4 recent news items (last 60 days) with title, date, concise summary, importance (1-10), and sentiment ("Positive", "Neutral", or "Negative").
 - parameters: 10 daily audit checks (EMA Trend, RSI 14, MACD/Volume, Support/Resistance, Quarterly Growth, ROE/ROCE, Debt & P/E, Promoter/FII Holding, Latest News, Trap & MTF Safety) with pass/caution/fail.
 - Ensure numeric prices are clean positive numbers without currency signs (stopLoss < entryMin <= entryMax < target1 < target2 for long bias).
-- Set currency to "₹" for Indian NSE/BSE stocks and "$" for US stocks.
+- Set currency strictly to "₹" (Indian NSE/BSE stocks only).
 
 Verified 360-Degree Research Notes:
 ${researchNotes}`,
@@ -1411,7 +1677,7 @@ ${researchNotes}`,
               companyName: { type: Type.STRING },
               exchange: { type: Type.STRING },
               sector: { type: Type.STRING },
-              currency: { type: Type.STRING, description: '₹ or $' },
+              currency: { type: Type.STRING, description: '₹' },
               currentPrice: { type: Type.NUMBER },
               prevClose: { type: Type.NUMBER },
               dayChangePct: { type: Type.NUMBER },
@@ -1817,7 +2083,7 @@ ${researchNotes}`,
       const liveUpdates = await recheckSetupsLive(
         setups.map((s) => ({
           ...s,
-          currency: s.currency === '$' ? '$' : '₹',
+          currency: '₹' as const,
           direction: s.direction === 'Short' ? 'Short' : 'Long',
         })),
         language
@@ -1933,77 +2199,33 @@ ${notes}`,
     }
   });
 
-  // Dedicated Market-Hours Breaking News Strong Buy Scanner & Persistent Call Record
-  app.get('/api/news/calls', async (req, res) => {
-    const market: 'NSE' | 'BSE' =
-      String(req.query.market || 'NSE').toUpperCase() === 'BSE' ? 'BSE' : 'NSE';
-    const rawLang = String(req.query.language || 'hinglish');
-    const language: 'auto' | 'en' | 'hi' | 'hinglish' =
-      rawLang === 'en' || rawLang === 'hi' || rawLang === 'auto' ? rawLang : 'hinglish';
+  // Intraday News Desk v3.1.1 Ledger (Morning Intraday · Live News · Closed 90-Day Ledger)
+  app.get('/api/news/calls', (req, res) => {
+    const rawCapital = Number(req.query.capital);
+    const rawRiskPct = Number(req.query.riskPct);
+    const capital = Number.isFinite(rawCapital) && rawCapital > 0 ? rawCapital : undefined;
+    const riskPct = Number.isFinite(rawRiskPct) && rawRiskPct > 0 ? rawRiskPct : undefined;
 
     try {
-      const result = await getNewsCallsLedger({ market, language });
+      const result = getNewsDeskResponseV3({ capital, riskPct });
       res.json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'News calls ledger sync failed.';
+      const msg = err instanceof Error ? err.message : 'News calls ledger load failed.';
       res.status(502).json({ error: msg });
     }
   });
 
-  app.post('/api/news/scan', async (req, res) => {
-    const body = req.body as {
-      market?: 'NSE' | 'BSE';
-      language?: 'auto' | 'en' | 'hi' | 'hinglish';
-      symbolQuery?: string;
-    };
-    const market: 'NSE' | 'BSE' = body.market === 'BSE' ? 'BSE' : 'NSE';
-    const language: 'auto' | 'en' | 'hi' | 'hinglish' =
-      body.language === 'en' || body.language === 'hi' || body.language === 'auto'
-        ? body.language
-        : 'hinglish';
-    const symbolQuery = typeof body.symbolQuery === 'string' ? body.symbolQuery.trim().slice(0, 40) : '';
-
-    try {
-      const result = await scanAndPersistNewsCalls({ market, language, symbolQuery });
-      res.json(result);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'News scan failed. Please retry.';
-      res.status(502).json({ error: msg });
-    }
+  // Manual scan & recheck disabled per Master Spec v3.1.1 (automated via Cloud Scheduler /api/tick)
+  app.post('/api/news/scan', (_req, res) => {
+    res.status(410).json({
+      error: 'Manual News Scan is disabled in v3.1.1. Calls lock automatically via Cloud Scheduler (09:12 pre-open & Live 09:30–14:30).',
+    });
   });
 
-  app.post('/api/news/recheck', async (req, res) => {
-    const body = req.body as {
-      market?: 'NSE' | 'BSE';
-      language?: 'auto' | 'en' | 'hi' | 'hinglish';
-      setups?: Array<{
-        id: string;
-        symbol: string;
-        exchange?: string;
-        currency?: '₹' | '$';
-        entryMax: number;
-        stopLoss: number;
-        target1: number;
-        newsPublishedAt: string;
-        hdRating?: number;
-        passCount?: number;
-      }>;
-    };
-    const setups = Array.isArray(body.setups) ? body.setups.slice(0, 20) : [];
-    const market: 'NSE' | 'BSE' | undefined =
-      body.market === 'BSE' ? 'BSE' : body.market === 'NSE' ? 'NSE' : undefined;
-    const language: 'auto' | 'en' | 'hi' | 'hinglish' =
-      body.language === 'en' || body.language === 'hi' || body.language === 'auto'
-        ? body.language
-        : 'hinglish';
-
-    try {
-      const result = await recheckAndPersistNewsCalls({ setups, market, language });
-      res.json(result);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Live news impact recheck failed.';
-      res.status(502).json({ error: msg });
-    }
+  app.post('/api/news/recheck', (_req, res) => {
+    res.status(410).json({
+      error: 'Manual News Recheck is disabled in v3.1.1. Execution updates run automatically every 5 minutes via Cloud Scheduler.',
+    });
   });
 
   // Deterministic Locked System Calls (Swing 1W–2M & Long Term 1Y+) with Live/Closed 3M Ledger
@@ -2018,10 +2240,88 @@ ${notes}`,
       req.query.evaluateNew === '1' || req.query.evaluateNew === 'true';
 
     try {
-      const data = await getLockedDeskCalls({ section, market, language, evaluateNew });
+      const data = await getLockedDeskCalls({
+        section,
+        market,
+        language,
+        evaluateNew,
+        triggerSource: evaluateNew ? 'manual' : 'sync',
+      });
       res.json(data);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Locked calls sync failed. Please retry.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  // Monotonic re-hydration endpoint: restores locked active calls lost on stateless container restart
+  // and immediately re-verifies them against live exchange candles (never resurrects closed calls).
+  app.post('/api/locked-calls/reconcile', async (req, res) => {
+    const body = (req.body || {}) as {
+      section?: string;
+      market?: string;
+      language?: string;
+      calls?: unknown[];
+    };
+    const section: 'swing' | 'long_term' = body.section === 'long_term' ? 'long_term' : 'swing';
+    const market: 'NSE' | 'BSE' = String(body.market || 'NSE').toUpperCase() === 'BSE' ? 'BSE' : 'NSE';
+    const rawLang = String(body.language || 'hinglish');
+    const language: 'auto' | 'en' | 'hi' | 'hinglish' =
+      rawLang === 'en' || rawLang === 'hi' || rawLang === 'auto' ? rawLang : 'hinglish';
+    const calls = Array.isArray(body.calls) ? body.calls.slice(0, 20) : [];
+
+    try {
+      const result = await reconcileLockedCallsOnServer({ section, market, language, calls });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Locked calls reconciliation failed.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  // PART 6 (flag HEALTH_LABEL_ENABLED, default OFF): User-initiated MANUAL_EXIT (excluded from accuracy)
+  app.post('/api/locked-calls/manual-exit', async (req, res) => {
+    if (!isHealthLabelEnabled()) {
+      res.status(403).json({ error: 'Health Label manual exit is disabled (HEALTH_LABEL_ENABLED=false).' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      section?: string;
+      market?: string;
+      language?: string;
+      callId?: string;
+      exitPrice?: number;
+    };
+    const section: 'swing' | 'long_term' = body.section === 'long_term' ? 'long_term' : 'swing';
+    const market: 'NSE' | 'BSE' = String(body.market || 'NSE').toUpperCase() === 'BSE' ? 'BSE' : 'NSE';
+    const rawLang = String(body.language || 'hinglish');
+    const language: 'auto' | 'en' | 'hi' | 'hinglish' =
+      rawLang === 'en' || rawLang === 'hi' || rawLang === 'auto' ? rawLang : 'hinglish';
+    const callId = typeof body.callId === 'string' ? body.callId.trim() : '';
+    if (!callId || callId.length < 5 || callId.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(callId)) {
+      res.status(400).json({ error: 'Invalid callId' });
+      return;
+    }
+    const exitPrice =
+      typeof body.exitPrice === 'number' && Number.isFinite(body.exitPrice) && body.exitPrice > 0
+        ? body.exitPrice
+        : undefined;
+
+    try {
+      const result = await manualExitLockedCallOnServer({
+        section,
+        market,
+        language,
+        callId,
+        exitPrice,
+      });
+      if (!result.exitedCall) {
+        res.status(404).json({ error: 'Locked call not found' });
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Manual exit failed.';
       res.status(502).json({ error: msg });
     }
   });
@@ -2071,10 +2371,33 @@ ${notes}`,
     }
   });
 
-  const isProd = process.env.NODE_ENV === 'production';
+  const distDir = path.resolve(__dirname, 'dist');
+  const hasDistIndex = fs.existsSync(path.join(distDir, 'index.html'));
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.NODE_ENV !== 'development' &&
+      process.env.npm_lifecycle_event === 'start' &&
+      hasDistIndex);
   let viteServerRef: { close: () => Promise<void> } | null = null;
 
   if (!isProd) {
+    // Self-unregister any stale PWA service worker that may have been cached on this dev preview origin
+    app.get('/sw.js', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.send(
+        `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+      .then(() => self.registration.unregister())
+      .then(() => self.clients.matchAll({ type: 'window' }))
+      .then((clients) => clients.forEach((c) => c.navigate(c.url)))
+  );
+});`
+      );
+    });
+
     const viteReadyPromise = (async () => {
       const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
@@ -2132,15 +2455,31 @@ ${notes}`,
       }
     });
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/')) {
         next();
         return;
       }
+      // Never return HTML for missing hashed JS/CSS/asset chunks (prevents MIME-type white screen)
+      if (
+        req.path.startsWith('/assets/') ||
+        /\.(?:js|mjs|css|map|png|jpg|jpeg|svg|ico|webp|woff2?|webmanifest|json)$/i.test(req.path)
+      ) {
+        res.status(404).end();
+        return;
+      }
       const indexHtml = path.join(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         res.sendFile(indexHtml);
       } else {
         res.status(404).send('Build output not found. Run npm run build first.');
@@ -2150,6 +2489,17 @@ ${notes}`,
 
   const httpServer = app.listen(PORT, HOST, () => {
     console.log(`HD Deep Research server listening on http://${HOST}:${PORT}`);
+    try {
+      ensureAutoDailyBackup();
+    } catch {
+      // Non-fatal startup backup check
+    }
+    startLockedDeskAutoScheduler();
+    startNewsDeskAutoScheduler({
+      onDailyBackup: () => {
+        ensureAutoDailyBackup();
+      },
+    });
   });
 
   const shutdown = () => {

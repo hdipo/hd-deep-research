@@ -31,6 +31,7 @@ import {
 import { RemoteAppConfig } from '../config/appConfig';
 import { resolveBackendApiBase } from '../utils/runtimeApi';
 import { authFetch } from '../utils/authSession';
+import { getIstDateIso } from '../utils/safeHelpers';
 
 export interface PortfolioPrefill {
   symbol: string;
@@ -49,19 +50,18 @@ interface PortfolioViewProps {
   onConsumePrefill: () => void;
   onSaveHolding: (holding: PortfolioHolding) => void;
   onDeleteHolding: (id: string) => void;
-  onImportHoldings: (holdings: PortfolioHolding[]) => void;
+  onImportHoldings: (holdings: PortfolioHolding[], mode?: 'merge' | 'replace') => void;
   onOpenDeepResearch: (symbol: string) => void;
 }
 
-function fmtMoney(val: number, currency: '₹' | '$', decimals?: number): string {
+function fmtMoney(val: number, _currency: '₹' = '₹', decimals?: number): string {
   if (!Number.isFinite(val)) return '—';
-  const locale = currency === '₹' ? 'en-IN' : 'en-US';
   const d = decimals ?? (Math.abs(val) >= 1000 ? 0 : 2);
-  const abs = Math.abs(val).toLocaleString(locale, {
+  const abs = Math.abs(val).toLocaleString('en-IN', {
     minimumFractionDigits: d,
     maximumFractionDigits: d,
   });
-  return `${val < 0 ? '-' : ''}${currency}${abs}`;
+  return `${val < 0 ? '-' : ''}₹${abs}`;
 }
 
 function fmtSignedPct(val: number): string {
@@ -146,8 +146,9 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [pendingImportHoldings, setPendingImportHoldings] = useState<PortfolioHolding[] | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = getIstDateIso();
 
   // Pre-fill Add Stock form when user clicks "Add to Portfolio" from another tab
   useEffect(() => {
@@ -299,7 +300,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `hd-portfolio-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `hd-portfolio-backup-${getIstDateIso()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -313,8 +314,18 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
         const parsed = JSON.parse(String(reader.result || '')) as {
           holdings?: PortfolioHolding[];
         };
-        if (Array.isArray(parsed.holdings)) {
-          onImportHoldings(parsed.holdings);
+        const validItems = Array.isArray(parsed.holdings)
+          ? parsed.holdings.filter((h) => h && typeof h.symbol === 'string' && h.symbol.trim().length > 0)
+          : [];
+        if (validItems.length === 0) {
+          setAnalyzeError('Backup file me koi valid stock holding nahi mili.');
+          return;
+        }
+        setAnalyzeError(null);
+        if (holdings.length === 0) {
+          onImportHoldings(validItems, 'replace');
+        } else {
+          setPendingImportHoldings(validItems);
         }
       } catch {
         setAnalyzeError('Backup file valid JSON nahi hai.');
@@ -324,14 +335,11 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
     e.target.value = '';
   };
 
-  // Portfolio totals (separated cleanly for INR ₹ and USD $)
+  // Portfolio totals (India NSE/BSE INR ₹)
   const totals = useMemo(() => {
     let inrInvested = 0;
     let inrCurrent = 0;
     let inrDividends = 0;
-    let usdInvested = 0;
-    let usdCurrent = 0;
-    let usdDividends = 0;
     let sellCount = 0;
     let trimCount = 0;
     let dipBuyCount = 0;
@@ -342,17 +350,10 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
       const inv = adv ? adv.investedValue : h.entryPrice * h.quantity;
       const cur = adv ? adv.currentValue : inv;
       const div = adv ? adv.dividendsEarned : 0;
-      const curr = adv ? adv.currency : '₹';
 
-      if (curr === '$') {
-        usdInvested += inv;
-        usdCurrent += cur;
-        usdDividends += div;
-      } else {
-        inrInvested += inv;
-        inrCurrent += cur;
-        inrDividends += div;
-      }
+      inrInvested += inv;
+      inrCurrent += cur;
+      inrDividends += div;
 
       if (adv) {
         if (adv.action === 'SELL_EXIT') sellCount++;
@@ -368,11 +369,6 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
       inrDividends,
       inrPnl: inrCurrent - inrInvested,
       inrPnlPct: inrInvested > 0 ? ((inrCurrent - inrInvested) / inrInvested) * 100 : 0,
-      usdInvested,
-      usdCurrent,
-      usdDividends,
-      usdPnl: usdCurrent - usdInvested,
-      usdPnlPct: usdInvested > 0 ? ((usdCurrent - usdInvested) / usdInvested) * 100 : 0,
       sellCount,
       trimCount,
       dipBuyCount,
@@ -427,6 +423,45 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
             )}
           </div>
         </div>
+
+        {/* Inline Import Merge / Replace Confirmation Bar */}
+        {pendingImportHoldings && (
+          <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-amber-950 dark:text-amber-100 leading-relaxed">
+              <strong>Backup file me {pendingImportHoldings.length} stocks mile.</strong>{' '}
+              Aapke current {holdings.length} stocks ke saath <strong>Merge</strong> karein ya purana hata kar <strong>Replace</strong> karein?
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onImportHoldings(pendingImportHoldings, 'merge');
+                  setPendingImportHoldings(null);
+                }}
+                className="min-h-[36px] px-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors"
+              >
+                Merge (Naye add karo)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onImportHoldings(pendingImportHoldings, 'replace');
+                  setPendingImportHoldings(null);
+                }}
+                className="min-h-[36px] px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors"
+              >
+                Replace All
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingImportHoldings(null)}
+                className="min-h-[36px] px-3 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Add / Edit Holding Form */}
         {showForm && (
@@ -562,25 +597,15 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
             <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
               <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Invested</div>
               <div className="mt-0.5 text-base sm:text-lg font-extrabold font-display tabular-nums text-slate-900 dark:text-white">
-                {totals.inrInvested > 0 ? fmtMoney(totals.inrInvested, '₹', 0) : fmtMoney(totals.usdInvested, '$', 0)}
+                {fmtMoney(totals.inrInvested, '₹', 0)}
               </div>
-              {totals.inrInvested > 0 && totals.usdInvested > 0 && (
-                <div className="text-[11px] tabular-nums text-slate-500">
-                  + {fmtMoney(totals.usdInvested, '$', 0)}
-                </div>
-              )}
             </div>
 
             <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
               <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Current Value</div>
               <div className="mt-0.5 text-base sm:text-lg font-extrabold font-display tabular-nums text-slate-900 dark:text-white">
-                {totals.inrInvested > 0 ? fmtMoney(totals.inrCurrent, '₹', 0) : fmtMoney(totals.usdCurrent, '$', 0)}
+                {fmtMoney(totals.inrCurrent, '₹', 0)}
               </div>
-              {totals.inrInvested > 0 && totals.usdInvested > 0 && (
-                <div className="text-[11px] tabular-nums text-slate-500">
-                  + {fmtMoney(totals.usdCurrent, '$', 0)}
-                </div>
-              )}
             </div>
 
             <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2.5">
@@ -724,7 +749,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {visibleHoldings.map((h) => {
             const adv = adviceMap[h.id];
-            const curr: '₹' | '$' = adv?.currency || '₹';
+            const curr: '₹' = '₹';
             const currentPrice = adv?.currentPrice ?? h.entryPrice;
             const pnlVal = adv ? adv.pnlValue : 0;
             const pnlPct = adv ? adv.pnlPct : 0;

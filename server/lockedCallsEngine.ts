@@ -15,7 +15,7 @@ import type {
 import {
   BSE_LIQUID_UNIVERSE,
   buildSectionRiskLevels,
-  ChartMetrics,
+  type ChartMetrics,
   computeCallAccuracyScore,
   computeFundamentalFairValue,
   computeTrailingSlAfterT1,
@@ -25,23 +25,110 @@ import {
   fmtCurrency,
   isFinancialSector,
   KAB_EXIT_RULE_EXACT,
-  LiveFundamentals,
+  type LiveFundamentals,
   mapWithConcurrency,
   NIFTY_500_UNIVERSE,
   resolveSymbolQuery,
   round2,
 } from './marketEngine.ts';
+import {
+  evaluateCallParameterHealth,
+  evaluatePersistentCallHealthV2,
+  fetchLiveMarketFilterSnapshot,
+  fetchNseAsmGsmSymbols,
+  getIndianMarketSessionState,
+  isLockedHealthGuardV2Enabled,
+  shouldBlockNewCallByHealthV2,
+} from './newsQuantEngine.ts';
+import { listAllCallsV3 } from './newsCallsStore.ts';
+import { maybeRefreshOfficialNifty500InBackground } from './nifty500Universe.ts';
+import { getLockedCallsConfig } from './lockedCallsConfig.ts';
+import {
+  applyStickyScanMergeV2,
+  computeStickyLiveCountV2,
+  evaluateStickyCloseOnCandlesV2,
+  getStickyCallStateV2,
+  isStickyLiveCallsEnabled,
+} from './stickyCallsV2.ts';
+import {
+  buildStrictPicksFunnelSummaryV2,
+  computeStrictDailyNewCapV2,
+  evaluateStrictLiquidityGateV2,
+  evaluateStrictQualityGateV2,
+  isStrictPicksEnabled,
+  logStrictPicksFunnelV2,
+  selectStrictTopPicksV2,
+  toIstDateKeyStrict,
+  type StrictRankedCandidate,
+} from './strictPicksV2.ts';
+import {
+  applyManualExitToCallV2,
+  computeAccuracyExcludingManualExitV2,
+  evaluateHealthLabelAfterCloseV2,
+  isHealthLabelEnabled,
+  shouldBlockNewCallByHealthLabelV2,
+} from './healthLabelV2.ts';
+import type {
+  LongReportMetaV2,
+  StrictPicksFunnelSummary,
+  StrictPicksSkipLogEntry,
+} from '../src/types.ts';
+
+function isReportV2ServerFlagEnabled(
+  env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {}
+): boolean {
+  return env.REPORT_V2_ENABLED === 'true';
+}
+
+const lastStrictFunnelBySection = new Map<LockedCallSection, StrictPicksFunnelSummary>();
+
+function getVerifiedNegativeNewsSymbolsRecent(): Set<string> {
+  const out = new Set<string>();
+  try {
+    const calls = listAllCallsV3();
+    const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+    for (const c of calls) {
+      if (!c || c.side !== 'SELL') continue;
+      const tMs = Date.parse(c.newsTime || c.createdAt || '');
+      if (!Number.isFinite(tMs) || tMs >= cutoffMs) {
+        const sym = normalizeLockedSymbol(c.symbol);
+        if (sym) out.add(sym);
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+  return out;
+}
 
 const LOCKED_CALLS_FILE = path.resolve(process.cwd(), 'data', 'locked-calls.json');
+const LOCKED_AUTO_SCAN_INTERVAL_MINUTES = 60;
+const LOCKED_AUTO_NEW_CALL_COOLDOWN_MS = 6 * 60 * 60 * 1000; // Max 1 background discovery scan per NSE trading session
 
-interface LockedCallsStore {
+export type LockedDeskTriggerSource = 'sync' | 'auto' | 'manual';
+
+export function shouldAutoScanIssueNewCalls(params: {
+  isMarketOpen: boolean;
+  lastAutoScanAt?: string;
+  nowMs?: number;
+}): boolean {
+  if (!params.isMarketOpen) return false;
+  const nowMs = typeof params.nowMs === 'number' && Number.isFinite(params.nowMs) ? params.nowMs : Date.now();
+  const lastMs = params.lastAutoScanAt ? Date.parse(params.lastAutoScanAt) : NaN;
+  if (!Number.isFinite(lastMs) || lastMs <= 0) return true;
+  return nowMs - lastMs >= LOCKED_AUTO_NEW_CALL_COOLDOWN_MS;
+}
+
+export interface LockedCallsStore {
   version: number;
   updatedAt: string;
+  lastAutoScanAtSwing?: string;
+  lastAutoScanAtLongTerm?: string;
   calls: LockedSystemCall[];
 }
 
 interface DailyCandle {
-  dateIso: string; // YYYY-MM-DD
+  dateIso: string; // YYYY-MM-DD (IST)
   tsMs: number;
   high: number;
   low: number;
@@ -49,12 +136,37 @@ interface DailyCandle {
 }
 
 const activeMutex = new Map<string, Promise<LockedDeskResponse>>();
+const sectionSerialQueue = new Map<string, Promise<unknown>>();
+
+export function normalizeLockedSymbol(symbol: string): string {
+  return String(symbol || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\.(NS|BO)$/i, '');
+}
+
+function toIstDateKey(isoOrMs: string | number | Date | undefined): string {
+  if (isoOrMs === undefined || isoOrMs === null || isoOrMs === '') return '';
+  const d = isoOrMs instanceof Date ? isoOrMs : new Date(isoOrMs);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
 
 function formatShortDate(isoOrDate: string | Date, includeYear = true): string {
   const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
   if (Number.isNaN(d.getTime())) return '';
   return d
     .toLocaleDateString('en-GB', {
+      timeZone: 'Asia/Kolkata',
       day: '2-digit',
       month: 'short',
       ...(includeYear ? { year: 'numeric' as const } : {}),
@@ -62,37 +174,356 @@ function formatShortDate(isoOrDate: string | Date, includeYear = true): string {
     .toUpperCase();
 }
 
-function readLockedStore(): LockedCallsStore {
+function pickCanonicalEarlierCall(a: LockedSystemCall, b: LockedSystemCall): LockedSystemCall {
+  const aMs = Date.parse(a.calledAt);
+  const bMs = Date.parse(b.calledAt);
+  const aValid = !Number.isNaN(aMs);
+  const bValid = !Number.isNaN(bMs);
+  if (aValid && bValid && aMs !== bMs) {
+    return aMs < bMs ? a : b;
+  }
+  if (aValid !== bValid) {
+    return aValid ? a : b;
+  }
+  // Tie-breaker: prefer primary NSE exchange over BSE, then deterministic id order
+  if (a.market !== b.market) {
+    return a.market === 'NSE' ? a : b;
+  }
+  return String(a.id || '').localeCompare(String(b.id || '')) <= 0 ? a : b;
+}
+
+/**
+ * Guarantees zero duplicate calls:
+ * - Active calls: strictly max 1 active call per canonicalSymbol across BOTH Swing & Long Term (and NSE+BSE).
+ *   A stock active in Long Term cannot appear in Swing, and a stock active in Swing cannot appear in Long Term.
+ *   If duplicates exist, keeps the earliest locked call so original entry/SL/targets stay intact.
+ * - Closed calls: unique by id AND collapsed by (section, canonicalSymbol, calledAtIstDate).
+ */
+export function dedupeLockedCalls(calls: LockedSystemCall[]): LockedSystemCall[] {
+  const activeByKey = new Map<string, LockedSystemCall>();
+  const closedById = new Map<string, LockedSystemCall>();
+
+  for (const raw of calls) {
+    if (!raw || !raw.symbol || !raw.section) continue;
+    const baseSym = normalizeLockedSymbol(raw.symbol);
+    if (!baseSym) continue;
+    const normalizedCall: LockedSystemCall =
+      raw.symbol === baseSym ? raw : { ...raw, symbol: baseSym };
+
+    if (!normalizedCall.isClosed) {
+      // Mutual exclusion across Swing & Long Term: 1 active call per canonical symbol globally
+      const key = baseSym;
+      const existing = activeByKey.get(key);
+      activeByKey.set(
+        key,
+        existing ? pickCanonicalEarlierCall(existing, normalizedCall) : normalizedCall
+      );
+    } else {
+      const idKey =
+        normalizedCall.id ||
+        `${normalizedCall.section}:${baseSym}:${normalizedCall.calledAt || ''}`;
+      const existingById = closedById.get(idKey);
+      if (!existingById) {
+        closedById.set(idKey, normalizedCall);
+      }
+    }
+  }
+
+  const closedBySemanticKey = new Map<string, LockedSystemCall>();
+  for (const closed of closedById.values()) {
+    const baseSym = normalizeLockedSymbol(closed.symbol);
+    const dayKey = toIstDateKey(closed.calledAt) || closed.id;
+    const semKey = `${closed.section}:${baseSym}:${dayKey}`;
+    const existing = closedBySemanticKey.get(semKey);
+    closedBySemanticKey.set(
+      semKey,
+      existing ? pickCanonicalEarlierCall(existing, closed) : closed
+    );
+  }
+
+  return [...Array.from(activeByKey.values()), ...Array.from(closedBySemanticKey.values())];
+}
+
+function tryParseLockedStoreFile(filePath: string): LockedCallsStore | null {
+  if (!fs.existsSync(filePath)) return null;
+  const raw = fs.readFileSync(filePath, 'utf-8');
+  if (!raw.trim()) return null;
+  const parsed = JSON.parse(raw) as LockedCallsStore;
+  if (!parsed || !Array.isArray(parsed.calls)) return null;
+  return {
+    ...parsed,
+    calls: dedupeLockedCalls(parsed.calls),
+  };
+}
+
+function atomicWriteJson(targetPath: string, payload: string): void {
+  const dir = path.dirname(targetPath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 10)}`;
+  const tmpPath = `${targetPath}.${uniqueSuffix}.tmp`;
   try {
-    if (fs.existsSync(LOCKED_CALLS_FILE)) {
-      const raw = fs.readFileSync(LOCKED_CALLS_FILE, 'utf-8');
-      const parsed = JSON.parse(raw) as LockedCallsStore;
-      if (parsed && Array.isArray(parsed.calls)) {
-        return parsed;
+    fs.writeFileSync(tmpPath, payload, 'utf-8');
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err;
+  }
+}
+
+export function readLockedStoreFromPath(filePath = LOCKED_CALLS_FILE): LockedCallsStore {
+  const backupPath = `${filePath}.bak`;
+  const primaryExists = fs.existsSync(filePath);
+  let primaryReadError: unknown = null;
+
+  if (primaryExists) {
+    try {
+      const parsed = tryParseLockedStoreFile(filePath);
+      if (parsed) return parsed;
+      primaryReadError = new Error('Malformed or empty locked-calls store');
+    } catch (err) {
+      primaryReadError = err;
+    }
+  }
+
+  // Fallback to backup if primary is missing or corrupted
+  if (fs.existsSync(backupPath)) {
+    try {
+      const recovered = tryParseLockedStoreFile(backupPath);
+      if (recovered) {
+        console.warn(`[LockedCallsStore] Recovered store from backup: ${backupPath}`);
+        try {
+          atomicWriteJson(filePath, JSON.stringify(recovered, null, 2));
+        } catch {
+          // non-fatal recovery write failure
+        }
+        return recovered;
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  // CRITICAL: Never silently wipe an existing non-empty unreadable file to []!
+  if (primaryExists && primaryReadError) {
+    const size = (() => {
+      try {
+        return fs.statSync(filePath).size;
+      } catch {
+        return 0;
+      }
+    })();
+    if (size > 2) {
+      throw new Error(
+        `Locked calls store (${path.basename(filePath)}) is temporarily unreadable; refusing to reset calls.`
+      );
+    }
+  }
+
+  return { version: 2, updatedAt: new Date().toISOString(), calls: [] };
+}
+
+export function writeLockedStoreToPath(
+  store: LockedCallsStore,
+  filePath = LOCKED_CALLS_FILE
+): LockedCallsStore {
+  const backupPath = `${filePath}.bak`;
+  const normalizedStore: LockedCallsStore = {
+    ...store,
+    version: Math.max(2, store.version || 2),
+    updatedAt: store.updatedAt || new Date().toISOString(),
+    calls: dedupeLockedCalls(store.calls),
+  };
+  const serialized = JSON.stringify(normalizedStore, null, 2);
+
+  // Refresh backup from previous valid primary before replacing primary
+  try {
+    if (fs.existsSync(filePath)) {
+      const prev = tryParseLockedStoreFile(filePath);
+      if (prev && prev.calls.length > 0) {
+        atomicWriteJson(backupPath, JSON.stringify(prev, null, 2));
       }
     }
   } catch {
-    // Fall back to empty store cleanly
+    // ignore backup errors when primary wasn't valid
   }
-  return { version: 1, updatedAt: new Date().toISOString(), calls: [] };
+
+  atomicWriteJson(filePath, serialized);
+
+  // Keep backup synced with latest valid non-empty store
+  if (normalizedStore.calls.length > 0) {
+    try {
+      atomicWriteJson(backupPath, serialized);
+    } catch {
+      // non-fatal
+    }
+  }
+
+  return normalizedStore;
 }
 
-function writeLockedStore(store: LockedCallsStore): void {
+function readLockedStore(): LockedCallsStore {
+  return readLockedStoreFromPath(LOCKED_CALLS_FILE);
+}
+
+/**
+ * Returns canonical symbols currently ACTIVE in the opposite section
+ * (Long Term active symbols when checking Swing, and Swing active symbols when checking Long Term).
+ */
+export function getActiveSymbolsInOtherSection(
+  section: LockedCallSection,
+  filePath = LOCKED_CALLS_FILE
+): Set<string> {
+  const result = new Set<string>();
   try {
-    const dir = path.dirname(LOCKED_CALLS_FILE);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    const store = readLockedStoreFromPath(filePath);
+    for (const c of store.calls) {
+      if (!c.isClosed && c.section !== section) {
+        const sym = normalizeLockedSymbol(c.symbol);
+        if (sym) result.add(sym);
+      }
     }
-    const tmpPath = `${LOCKED_CALLS_FILE}.tmp`;
-    fs.writeFileSync(
-      tmpPath,
-      JSON.stringify({ ...store, updatedAt: new Date().toISOString() }, null, 2),
-      'utf-8'
-    );
-    fs.renameSync(tmpPath, LOCKED_CALLS_FILE);
-  } catch (err) {
-    console.error('Failed to persist locked-calls.json:', err);
+  } catch {
+    // Non-fatal if store is not yet initialized
   }
+  return result;
+}
+
+function preserveLockedFields(
+  existing: LockedSystemCall,
+  updated: LockedSystemCall
+): LockedSystemCall {
+  // Never flip a previously closed call back to live
+  if (existing.isClosed && !updated.isClosed) {
+    return existing;
+  }
+  return {
+    ...updated,
+    id: existing.id,
+    section: existing.section,
+    market: existing.market,
+    symbol: normalizeLockedSymbol(existing.symbol),
+    calledAt: existing.calledAt,
+    callDateLabel: existing.callDateLabel,
+    entryPriceRef: existing.entryPriceRef,
+    entryMin: existing.entryMin,
+    entryMax: existing.entryMax,
+    stopLoss: existing.stopLoss,
+    target1: existing.target1,
+    target2: existing.target2,
+    riskReward: existing.riskReward,
+  };
+}
+
+/**
+ * Race-safe merge write: re-reads latest disk state right before saving so concurrent
+ * Swing & Long Term scans NEVER overwrite or drop each other's locked calls,
+ * AND strictly enforces 1 active call per (section, canonicalSymbol)!
+ */
+export function mergeAndWriteSectionCallsToPath(params: {
+  section: LockedCallSection;
+  updatedSectionCalls: LockedSystemCall[];
+  lastAutoScanAtSwing?: string;
+  lastAutoScanAtLongTerm?: string;
+  nowIso: string;
+  filePath?: string;
+}): LockedSystemCall[] {
+  const targetPath = params.filePath || LOCKED_CALLS_FILE;
+  const latest = readLockedStoreFromPath(targetPath);
+  const otherSectionCalls = latest.calls.filter((c) => c.section !== params.section);
+
+  const byId = new Map<string, LockedSystemCall>();
+  // Keep any existing disk call for this section that might have been added concurrently
+  for (const existing of latest.calls) {
+    if (existing.section === params.section && existing.id) {
+      byId.set(existing.id, existing);
+    }
+  }
+  // Apply our freshest refreshed & newly locked calls on top while preserving locked levels
+  for (const updated of params.updatedSectionCalls) {
+    if (!updated.id) continue;
+    const prev = byId.get(updated.id);
+    byId.set(updated.id, prev ? preserveLockedFields(prev, updated) : updated);
+  }
+
+  const otherActiveSymbols = new Set<string>(
+    otherSectionCalls
+      .filter((c) => !c.isClosed)
+      .map((c) => normalizeLockedSymbol(c.symbol))
+      .filter(Boolean)
+  );
+
+  // Drop any newly proposed active call whose symbol is already active in the other section
+  const filteredSectionCandidates = Array.from(byId.values()).filter((c) => {
+    if (!c.isClosed && otherActiveSymbols.has(normalizeLockedSymbol(c.symbol))) {
+      // Allow dedupeLockedCalls to arbitrate if this call was actually locked earlier on disk
+      const existingOnDisk = latest.calls.some(
+        (d) => d.id === c.id && d.section === params.section && !d.isClosed
+      );
+      return existingOnDisk;
+    }
+    return true;
+  });
+
+  const savedStore = writeLockedStoreToPath(
+    {
+      version: 2,
+      updatedAt: params.nowIso,
+      lastAutoScanAtSwing: params.lastAutoScanAtSwing || latest.lastAutoScanAtSwing,
+      lastAutoScanAtLongTerm: params.lastAutoScanAtLongTerm || latest.lastAutoScanAtLongTerm,
+      calls: [...otherSectionCalls, ...filteredSectionCandidates],
+    },
+    targetPath
+  );
+
+  return savedStore.calls.filter((c) => c.section === params.section);
+}
+
+function mergeAndWriteSectionCalls(params: {
+  section: LockedCallSection;
+  updatedSectionCalls: LockedSystemCall[];
+  lastAutoScanAtSwing?: string;
+  lastAutoScanAtLongTerm?: string;
+  nowIso: string;
+}): LockedSystemCall[] {
+  return mergeAndWriteSectionCallsToPath({ ...params, filePath: LOCKED_CALLS_FILE });
+}
+
+/**
+ * Heals any legacy duplicate active/closed calls on disk immediately without altering locked levels.
+ */
+export function healLockedCallsStoreOnDisk(filePath = LOCKED_CALLS_FILE): {
+  beforeCount: number;
+  afterCount: number;
+  removedCount: number;
+} {
+  if (!fs.existsSync(filePath)) {
+    return { beforeCount: 0, afterCount: 0, removedCount: 0 };
+  }
+  const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as LockedCallsStore;
+  const beforeCalls = Array.isArray(raw?.calls) ? raw.calls : [];
+  const afterCalls = dedupeLockedCalls(beforeCalls);
+  if (afterCalls.length !== beforeCalls.length) {
+    writeLockedStoreToPath(
+      {
+        ...raw,
+        version: Math.max(2, raw.version || 2),
+        updatedAt: new Date().toISOString(),
+        calls: afterCalls,
+      },
+      filePath
+    );
+  }
+  return {
+    beforeCount: beforeCalls.length,
+    afterCount: afterCalls.length,
+    removedCount: beforeCalls.length - afterCalls.length,
+  };
 }
 
 async function fetchDailyCandlesSince(
@@ -152,7 +583,7 @@ async function fetchDailyCandlesSince(
 
     const sinceDateStr = Number.isNaN(sinceMs)
       ? '1970-01-01'
-      : new Date(sinceMs).toISOString().slice(0, 10);
+      : toIstDateKey(sinceMs);
 
     const candles: DailyCandle[] = [];
     let lastValidClose = 0;
@@ -165,8 +596,8 @@ async function fetchDailyCandlesSince(
       lastValidClose = c;
 
       const tsMs = timestamps[i] * 1000;
-      const dateIso = new Date(tsMs).toISOString().slice(0, 10);
-      // Only inspect candles strictly AFTER the call issuance date to check first-hit SL/Target cleanly
+      const dateIso = toIstDateKey(tsMs);
+      // Only inspect candles strictly AFTER the IST call issuance date to check first-hit SL/Target cleanly
       if (dateIso > sinceDateStr) {
         const h = typeof quote.high?.[i] === 'number' && Number.isFinite(quote.high[i] as number) ? (quote.high[i] as number) : c;
         const l = typeof quote.low?.[i] === 'number' && Number.isFinite(quote.low[i] as number) ? (quote.low[i] as number) : c;
@@ -198,7 +629,10 @@ async function fetchDailyCandlesSince(
   }
 }
 
-async function refreshActiveCallStatus(call: LockedSystemCall): Promise<LockedSystemCall> {
+async function refreshActiveCallStatus(
+  call: LockedSystemCall,
+  healthCtx?: { niftyVixGuardBad?: boolean; negativeNewsSymbols?: ReadonlySet<string> }
+): Promise<LockedSystemCall> {
   if (call.isClosed) return call;
 
   const nowIso = new Date().toISOString();
@@ -207,7 +641,111 @@ async function refreshActiveCallStatus(call: LockedSystemCall): Promise<LockedSy
   const expiryMs = Date.parse(call.expiryAt) || calledMs + call.expiryDays * 24 * 60 * 60 * 1000;
   const daysHeld = Math.max(0, Math.floor((nowMs - calledMs) / (24 * 60 * 60 * 1000)));
 
-  const feed = await fetchDailyCandlesSince(call.symbol, call.market, call.calledAt);
+  const [feed, liveMetrics] = await Promise.all([
+    fetchDailyCandlesSince(call.symbol, call.market, call.calledAt),
+    fetchChartMetrics(call.symbol, call.market, false),
+  ]);
+
+  const computeHealthLabelV2Fields = (closePrice: number, marketSessionNow: ReturnType<typeof getIndianMarketSessionState>) => {
+    if (!isHealthLabelEnabled()) return {};
+    const sym = normalizeLockedSymbol(call.symbol);
+    const hl = evaluateHealthLabelAfterCloseV2({
+      signals: {
+        close: closePrice,
+        entryPriceRef: call.entryPriceRef,
+        stopLoss: call.stopLoss,
+        ema20: liveMetrics?.ema20 ?? null,
+        ema50: liveMetrics?.ema50 ?? null,
+        rsi14: liveMetrics?.rsi14 ?? null,
+        macdHist: liveMetrics?.macdHist ?? null,
+        hasVerifiedNegativeNews: Boolean(healthCtx?.negativeNewsSymbols?.has(sym)),
+        niftyVixGuardBad: Boolean(healthCtx?.niftyVixGuardBad),
+      },
+      sessionDateIso: marketSessionNow.lastTradingDate,
+      isAfterMarketClose: !marketSessionNow.isOpen,
+      prevLabel: call.healthLabelV2,
+      prevPendingLabel: call.healthLabelPendingV2,
+      prevPendingDays: call.healthLabelPendingDaysV2,
+      prevLastEvalDate: call.healthLabelLastEvalDateV2,
+      prevHistory: call.healthLabelHistoryV2,
+      nowIso,
+    });
+    return {
+      healthLabelV2: hl.label,
+      healthLabelReasonV2: hl.reason,
+      healthLabelFlagsV2: hl.flags,
+      healthLabelPendingV2: hl.pendingLabel,
+      healthLabelPendingDaysV2: hl.pendingDays,
+      healthLabelLastEvalDateV2: hl.lastEvalDate,
+      healthLabelHistoryV2: hl.history,
+    };
+  };
+
+  // PART 4 (flag STICKY_LIVE_CALLS_ENABLED, default OFF):
+  // Strict sticky close rules: missing data stays OPEN; close ONLY on low <= SL (dono = SL_HIT),
+  // high >= target (TARGET_HIT), or Swing expiry. Never alter entry/SL/target.
+  if (isStickyLiveCallsEnabled()) {
+    const stickyEval = evaluateStickyCloseOnCandlesV2({
+      call,
+      feed: feed
+        ? {
+            candles: feed.candles,
+            currentPrice: feed.currentPrice,
+            dayChangePct: feed.dayChangePct,
+          }
+        : null,
+      nowMs,
+    });
+
+    if (stickyEval.dataUnavailable || stickyEval.closedNow) {
+      return stickyEval.updatedCall;
+    }
+
+    const healthGuardV2Sticky = isLockedHealthGuardV2Enabled();
+    const marketSessionSticky = getIndianMarketSessionState(nowMs);
+    const stickyHealthInput = {
+      scope: (call.section === 'long_term' ? 'long_term' : 'swing') as 'swing' | 'long_term',
+      currentPrice: stickyEval.updatedCall.currentPrice,
+      entryPriceRef: call.entryPriceRef,
+      stopLoss: call.stopLoss,
+      ema20: liveMetrics?.ema20 ?? null,
+      ema50: liveMetrics?.ema50 ?? null,
+      ema200: liveMetrics?.ema200 ?? null,
+      rsi14: liveMetrics?.rsi14 ?? null,
+      macdHist: liveMetrics?.macdHist ?? null,
+      dayChangePct: stickyEval.updatedCall.dayChangePct,
+      isMarketOpen: healthGuardV2Sticky ? marketSessionSticky.isOpen : true,
+    };
+    const stickyHealth = healthGuardV2Sticky
+      ? evaluatePersistentCallHealthV2({
+          input: stickyHealthInput,
+          sessionDateIso: marketSessionSticky.lastTradingDate,
+          prevWeakStreakDays: call.healthWeakStreakDays,
+          prevWeakLastDate: call.healthWeakLastDate,
+          daysHeld,
+          flagEnabled: true,
+        })
+      : {
+          ...evaluateCallParameterHealth(stickyHealthInput),
+          healthWeakStreakDays: call.healthWeakStreakDays ?? 0,
+          healthWeakLastDate: call.healthWeakLastDate,
+          rawHealthStatus: call.rawHealthStatus,
+        };
+
+    return {
+      ...stickyEval.updatedCall,
+      healthStatus: stickyHealth.healthStatus,
+      parameterWarning: stickyHealth.warningMessage,
+      parameterWarningReasons: stickyHealth.warningReasons,
+      parameterWarningAt:
+        stickyHealth.healthStatus !== 'INTACT' ? call.parameterWarningAt || nowIso : undefined,
+      healthWeakStreakDays: stickyHealth.healthWeakStreakDays,
+      healthWeakLastDate: stickyHealth.healthWeakLastDate,
+      rawHealthStatus: stickyHealth.rawHealthStatus,
+      ...computeHealthLabelV2Fields(stickyEval.updatedCall.currentPrice, marketSessionSticky),
+    };
+  }
+
   if (!feed || feed.currentPrice <= 0) {
     return {
       ...call,
@@ -351,6 +889,53 @@ async function refreshActiveCallStatus(call: LockedSystemCall): Promise<LockedSy
       ? round2(((refExitPrice - call.entryPriceRef) / call.entryPriceRef) * 100)
       : 0;
 
+  // Live Parameter Deterioration Check — WARN trader if setup weakens; NEVER delete/hide the locked call!
+  const healthGuardV2 = isLockedHealthGuardV2Enabled();
+  const marketSession = getIndianMarketSessionState(nowMs);
+  const healthInput = {
+    scope: (call.section === 'long_term' ? 'long_term' : 'swing') as 'swing' | 'long_term',
+    currentPrice: feed.currentPrice,
+    entryPriceRef: call.entryPriceRef,
+    stopLoss: call.stopLoss,
+    ema20: liveMetrics?.ema20 ?? null,
+    ema50: liveMetrics?.ema50 ?? null,
+    ema200: liveMetrics?.ema200 ?? null,
+    rsi14: liveMetrics?.rsi14 ?? null,
+    macdHist: liveMetrics?.macdHist ?? null,
+    dayChangePct: feed.dayChangePct,
+    isMarketOpen: healthGuardV2 ? marketSession.isOpen : true,
+  };
+
+  const health = !isClosed
+    ? healthGuardV2
+      ? evaluatePersistentCallHealthV2({
+          input: healthInput,
+          sessionDateIso: marketSession.lastTradingDate,
+          prevWeakStreakDays: call.healthWeakStreakDays,
+          prevWeakLastDate: call.healthWeakLastDate,
+          daysHeld,
+          flagEnabled: true,
+        })
+      : {
+          ...evaluateCallParameterHealth(healthInput),
+          healthWeakStreakDays: call.healthWeakStreakDays ?? 0,
+          healthWeakLastDate: call.healthWeakLastDate,
+          rawHealthStatus: call.rawHealthStatus,
+        }
+    : {
+        healthStatus: call.healthStatus ?? ('INTACT' as const),
+        warningReasons: call.parameterWarningReasons ?? [],
+        warningMessage: call.parameterWarning,
+        healthWeakStreakDays: call.healthWeakStreakDays ?? 0,
+        healthWeakLastDate: call.healthWeakLastDate,
+        rawHealthStatus: call.rawHealthStatus,
+      };
+
+  const minRetentionDays = call.section === 'long_term' ? 365 : 90;
+  const retentionUntil =
+    call.retentionUntil ||
+    new Date(calledMs + minRetentionDays * 24 * 60 * 60 * 1000).toISOString();
+
   return {
     ...call,
     status,
@@ -369,6 +954,36 @@ async function refreshActiveCallStatus(call: LockedSystemCall): Promise<LockedSy
     closedReason,
     daysHeld,
     lastCheckedAt: nowIso,
+    retentionUntil,
+    healthStatus: health.healthStatus,
+    parameterWarning: health.warningMessage,
+    parameterWarningReasons: health.warningReasons,
+    parameterWarningAt:
+      health.healthStatus !== 'INTACT' ? call.parameterWarningAt || nowIso : undefined,
+    healthWeakStreakDays: health.healthWeakStreakDays,
+    healthWeakLastDate: health.healthWeakLastDate,
+    rawHealthStatus: health.rawHealthStatus,
+    ...(!isClosed ? computeHealthLabelV2Fields(feed.currentPrice, marketSession) : {}),
+    ...(liveMetrics
+      ? {
+          reportMetaV2: {
+            ...(call.reportMetaV2 || {}),
+            ema200: liveMetrics.ema200 > 0 ? liveMetrics.ema200 : call.reportMetaV2?.ema200 ?? null,
+            ema200SlopePct: Number.isFinite(liveMetrics.ema200SlopePct)
+              ? liveMetrics.ema200SlopePct
+              : call.reportMetaV2?.ema200SlopePct ?? null,
+            ret3Y: Number.isFinite(liveMetrics.ret3Y)
+              ? liveMetrics.ret3Y
+              : call.reportMetaV2?.ret3Y ?? null,
+            ret1Y: Number.isFinite(liveMetrics.ret1Y)
+              ? liveMetrics.ret1Y
+              : call.reportMetaV2?.ret1Y ?? null,
+            ret3M: Number.isFinite(liveMetrics.ret3M)
+              ? liveMetrics.ret3M
+              : call.reportMetaV2?.ret3M ?? null,
+          } satisfies LongReportMetaV2,
+        }
+      : {}),
   };
 }
 
@@ -383,6 +998,8 @@ async function evaluateMarketRegime(
   regime: 'BULLISH' | 'NEUTRAL' | 'WEAK';
   benchRet1M: number;
   benchRet3M: number;
+  hasBenchData: boolean;
+  niftyBelow50Ema: boolean;
   note: string;
 }> {
   const benchSym = market === 'BSE' ? '^BSESN' : '^NSEI';
@@ -394,18 +1011,23 @@ async function evaluateMarketRegime(
       regime: 'NEUTRAL',
       benchRet1M: 0,
       benchRet3M: 0,
+      hasBenchData: false,
+      niftyBelow50Ema: false,
       note: `${benchName} benchmark live check — strict A+ filter active.`,
     };
   }
 
   const above50 = bench.currentPrice >= bench.ema50;
   const above200 = bench.currentPrice >= bench.ema200;
+  const niftyBelow50Ema = !above50;
 
   if (!above50 && bench.ret1M <= -3.5) {
     return {
       regime: 'WEAK',
       benchRet1M: bench.ret1M,
       benchRet3M: bench.ret3M,
+      hasBenchData: true,
+      niftyBelow50Ema,
       note: `${benchName} weak zone me hai (50 EMA ke neeche, 1M ${bench.ret1M}%) — naye calls rok diye gaye hain, cash safe rakhein.`,
     };
   }
@@ -415,6 +1037,8 @@ async function evaluateMarketRegime(
       regime: 'BULLISH',
       benchRet1M: bench.ret1M,
       benchRet3M: bench.ret3M,
+      hasBenchData: true,
+      niftyBelow50Ema,
       note: `${benchName} bullish uptrend me hai (1M ${bench.ret1M >= 0 ? '+' : ''}${bench.ret1M}%) — sirf high-conviction A+ setups lock honge.`,
     };
   }
@@ -423,8 +1047,356 @@ async function evaluateMarketRegime(
     regime: 'NEUTRAL',
     benchRet1M: bench.ret1M,
     benchRet3M: bench.ret3M,
+    hasBenchData: true,
+    niftyBelow50Ema,
     note: `${benchName} selective / consolidation zone me hai (1M ${bench.ret1M >= 0 ? '+' : ''}${bench.ret1M}%) — sirf ultra-strong leaders pass honge.`,
   };
+}
+
+/**
+ * PART 5: STRICT PICKS discovery pipeline (flag STRICT_PICKS_ENABLED, default OFF).
+ * Uses existing untouched buildSectionRiskLevels() for SL/Target calculation!
+ */
+async function discoverStrictPicksCallsV2(params: {
+  section: LockedCallSection;
+  language: ResearchLanguage;
+  excludedSymbols: Set<string>;
+  existingOpenCallsAllSections: LockedSystemCall[];
+  benchRet1M: number;
+  benchRet3M: number;
+  niftyBelow50Ema: boolean;
+}): Promise<{ calls: LockedSystemCall[]; funnel: StrictPicksFunnelSummary }> {
+  const {
+    section,
+    language,
+    excludedSymbols,
+    existingOpenCallsAllSections,
+    benchRet1M,
+    benchRet3M,
+    niftyBelow50Ema,
+  } = params;
+  const cfg = getLockedCallsConfig();
+  const skipLogs: StrictPicksSkipLogEntry[] = [];
+
+  // Deduplicated Nifty 500 universe
+  const universe: Array<(typeof NIFTY_500_UNIVERSE)[number] & { stockMarket: SwingMarket }> = [];
+  const seenSyms = new Set<string>();
+  for (const s of NIFTY_500_UNIVERSE) {
+    const sym = normalizeLockedSymbol(s.symbol);
+    if (sym && !seenSyms.has(sym)) {
+      seenSyms.add(sym);
+      universe.push({ ...s, symbol: sym, stockMarket: 'NSE' });
+    }
+  }
+
+  const asmGsm = await fetchNseAsmGsmSymbols();
+  let liquidityPassedCount = 0;
+  let qualityPassedCount = 0;
+
+  type StrictStageCandidate = {
+    stock: (typeof universe)[number];
+    m: ChartMetrics;
+    risk: ReturnType<typeof buildSectionRiskLevels>;
+    rrNum: number;
+    preScore: number;
+  };
+
+  const stageResults = await mapWithConcurrency(universe, 24, async (stock) => {
+    if (excludedSymbols.has(stock.symbol)) {
+      skipLogs.push({
+        symbol: stock.symbol,
+        stage: 'PORTFOLIO_LIMIT',
+        reasonCode: 'ALREADY_OPEN',
+        detail: `${stock.symbol}: Pehle se OPEN ya recent cooldown me hai`,
+      });
+      return null;
+    }
+
+    const m = await fetchChartMetrics(stock.symbol, stock.stockMarket, false);
+    if (!m || m.currentPrice <= 0) {
+      skipLogs.push({
+        symbol: stock.symbol,
+        stage: 'LIQUIDITY',
+        reasonCode: 'NO_MARKET_DATA',
+        detail: `${stock.symbol}: Live chart data unavailable`,
+      });
+      return null;
+    }
+
+    const liqGate = evaluateStrictLiquidityGateV2(
+      {
+        symbol: stock.symbol,
+        avgTurnoverCr: m.avgTurnoverCr,
+        dayChangePct: m.dayChangePct,
+        dayHigh: m.dayHigh,
+        dayLow: m.dayLow,
+        asmGsmSymbols: asmGsm.symbols,
+        asmGsmFeedAvailable: asmGsm.available,
+      },
+      cfg
+    );
+    if (!liqGate.passed) {
+      skipLogs.push({
+        symbol: stock.symbol,
+        stage: 'LIQUIDITY',
+        reasonCode: liqGate.reasonCode || 'LOW_LIQUIDITY',
+        detail: liqGate.detail || `${stock.symbol}: Liquidity/safety skip`,
+      });
+      return null;
+    }
+    liquidityPassedCount += 1;
+
+    // SL/Target formula 100% untouched (reuse buildSectionRiskLevels directly!)
+    const risk = buildSectionRiskLevels(m, section, 'nifty500');
+    const rrNum = parseRrRatio(risk.riskReward);
+
+    const qualGate = evaluateStrictQualityGateV2(
+      {
+        symbol: stock.symbol,
+        close: m.currentPrice,
+        ema20: m.ema20,
+        ema50: m.ema50,
+        ema200: m.ema200,
+        ret3M: m.ret3M,
+        niftyRet3M: benchRet3M,
+        macdHist: m.macdHist,
+        rsi14: m.rsi14,
+        rrValue: risk.levelsValid ? rrNum : 0,
+      },
+      cfg
+    );
+    if (!qualGate.passed) {
+      skipLogs.push({
+        symbol: stock.symbol,
+        stage: 'QUALITY',
+        reasonCode: qualGate.reasonCode || 'BELOW_EMA_TREND',
+        detail: qualGate.detail || `${stock.symbol}: Quality gate skip`,
+      });
+      return null;
+    }
+
+    // PART 6 (flag HEALTH_LABEL_ENABLED): New call (0d) par WARNING/EXIT aaye to call bane hi nahi!
+    if (isHealthLabelEnabled()) {
+      const entryRefPreview = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
+      const negNewsSet = getVerifiedNegativeNewsSymbolsRecent();
+      const hlGate = shouldBlockNewCallByHealthLabelV2({
+        close: m.currentPrice,
+        entryPriceRef: entryRefPreview,
+        stopLoss: risk.stopLoss,
+        ema20: m.ema20,
+        ema50: m.ema50,
+        rsi14: m.rsi14,
+        macdHist: m.macdHist,
+        hasVerifiedNegativeNews: negNewsSet.has(stock.symbol),
+        niftyVixGuardBad: false,
+      });
+      if (hlGate.blocked) {
+        skipLogs.push({
+          symbol: stock.symbol,
+          stage: 'QUALITY',
+          reasonCode: `HEALTH_${hlGate.rawLabel}`,
+          detail: `${stock.symbol}: 0d Health Label ${hlGate.rawLabel} — call skip`,
+        });
+        return null;
+      }
+    }
+
+    qualityPassedCount += 1;
+    const preScore =
+      (m.ret3M - benchRet3M) * 0.45 +
+      (m.ret1M - benchRet1M) * 0.25 +
+      rrNum * 4 +
+      (m.volumeRatio >= 1.1 ? 6 : 0);
+
+    return { stock, m, risk, rrNum, preScore } as StrictStageCandidate;
+  });
+
+  const qualityPassed = stageResults
+    .filter((x): x is StrictStageCandidate => x !== null)
+    .sort((a, b) => b.preScore - a.preScore || a.stock.symbol.localeCompare(b.stock.symbol))
+    .slice(0, 16);
+
+  const audited = await mapWithConcurrency(qualityPassed, 5, async ({ stock, m, risk, rrNum }) => {
+    const fund: LiveFundamentals | null = await fetchLiveFundamentals(stock.symbol, stock.stockMarket);
+    const evalRes = evaluateCandidate(stock, m, benchRet1M, benchRet3M, section, stock.stockMarket, 'nifty500', fund);
+    const valuation = computeFundamentalFairValue(m, fund, stock.sector, stock.name);
+    const passCount = evalRes.parameters.filter((p) => p.status === 'pass').length;
+
+    const rankScore =
+      evalRes.hdRating * 10 +
+      passCount * 3 +
+      rrNum * 2.5 +
+      (m.ret3M - benchRet3M) * 0.3 +
+      (fund?.roePct ? Math.min(fund.roePct, 30) * 0.2 : 0);
+
+    return {
+      symbol: stock.symbol,
+      sector: stock.sector,
+      section,
+      rankScore,
+      payload: { stock, m, fund, evalRes, risk, valuation, passCount, rrNum },
+    } satisfies StrictRankedCandidate<{
+      stock: (typeof universe)[number];
+      m: ChartMetrics;
+      fund: LiveFundamentals | null;
+      evalRes: ReturnType<typeof evaluateCandidate>;
+      risk: ReturnType<typeof buildSectionRiskLevels>;
+      valuation: ReturnType<typeof computeFundamentalFairValue>;
+      passCount: number;
+      rrNum: number;
+    }>;
+  });
+
+  const todayIst = toIstDateKeyStrict(Date.now());
+  const selection = selectStrictTopPicksV2({
+    rankedCandidates: audited,
+    existingOpenCallsAllSections,
+    niftyBelow50Ema,
+    todayIstDate: todayIst,
+    config: cfg,
+  });
+
+  skipLogs.push(...selection.skipped);
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const isEn = language === 'en';
+
+  const calls: LockedSystemCall[] = selection.selected.map(({ payload }) => {
+    const { stock, m, fund, evalRes, risk, valuation, passCount, rrNum } = payload;
+    const expiryDate = new Date(now.getTime() + risk.expiryDays * 24 * 60 * 60 * 1000);
+    const entryMid = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
+
+    const entryRule = isEn
+      ? `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, within ${cfg.STRICT_MAX_DIST_20EMA_PCT}% of 20 EMA ${fmtCurrency(m.ema20, m.currency)}).`
+      : `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, 20 EMA ${fmtCurrency(m.ema20, m.currency)} ke ${cfg.STRICT_MAX_DIST_20EMA_PCT}% ke andar).`;
+
+    const exitRule = `Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). ${KAB_EXIT_RULE_EXACT} Target 1: ${fmtCurrency(risk.target1, m.currency)} · Trailed SL: ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)} · Target 2: ${fmtCurrency(risk.target2, m.currency)}.`;
+
+    const rationale =
+      section === 'long_term'
+        ? isEn
+          ? `${stock.name} passed strict liquidity & quality picks (${passCount}/8 checks, HD ${evalRes.hdRating}/10, Fair Value ${fmtCurrency(valuation.fairValue, m.currency)}, 3M ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}% vs Nifty ${benchRet3M}%).`
+          : `${stock.name} ne strict picks filter pass kiya (${passCount}/8 checks, HD ${evalRes.hdRating}/10, Fair Value ${fmtCurrency(valuation.fairValue, m.currency)}, 3M ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}% vs Nifty ${benchRet3M}%).`
+        : isEn
+          ? `${stock.name} passed strict picks swing filter (${passCount}/8 checks, HD ${evalRes.hdRating}/10, RSI ${m.rsi14}, above 20/50/200 EMA, R:R ${risk.riskReward}).`
+          : `${stock.name} ne strict picks swing filter pass kiya (${passCount}/8 checks, HD ${evalRes.hdRating}/10, RSI ${m.rsi14}, 20/50/200 EMA ke upar, R:R ${risk.riskReward}).`;
+
+    const accuracyScore = computeCallAccuracyScore({
+      hdRating: evalRes.hdRating,
+      passCount,
+      totalChecks: evalRes.parameters.length,
+      rrValue: rrNum,
+      volumeRatio: m.volumeRatio,
+    });
+
+    return {
+      id: `lock_${section}_${stock.stockMarket}_${stock.symbol}_${now.getTime()}`,
+      section,
+      market: stock.stockMarket,
+      symbol: stock.symbol,
+      companyName: m.companyName || stock.name,
+      exchange: m.exchange,
+      sector: stock.sector,
+      currency: m.currency,
+      calledAt: nowIso,
+      callDateLabel: formatShortDate(nowIso, true),
+      expiryAt: section === 'long_term' ? '' : expiryDate.toISOString(),
+      callExpiryLabel: section === 'long_term' ? '' : formatShortDate(expiryDate, true),
+      expiryDays: section === 'long_term' ? 0 : risk.expiryDays,
+      holdingWindow: section === 'long_term' ? 'Long Term (1Y+)' : risk.holdingWindow,
+      entryPriceRef: entryMid,
+      entryMin: risk.entryMin,
+      entryMax: risk.entryMax,
+      stopLoss: risk.stopLoss,
+      target1: risk.target1,
+      target2: risk.target2,
+      riskReward: risk.riskReward,
+      slLogic: risk.slLogic,
+      targetLogic: risk.targetLogic,
+      expiryLogic: section === 'long_term' ? '' : risk.expiryLogic,
+      hdRating: evalRes.hdRating,
+      accuracyScore,
+      passCount,
+      totalChecks: evalRes.parameters.length,
+      setupType:
+        section === 'long_term'
+          ? 'Strict A+ Compounder (1Y+)'
+          : `Strict A+ Swing (~${risk.expiryDays}d)`,
+      entryRule,
+      exitRule,
+      rationale,
+      parameters: evalRes.parameters,
+      sources: [
+        {
+          index: 1,
+          title: `${stock.symbol} Live Exchange Chart`,
+          uri: m.chartUrl,
+          domain: 'finance.yahoo.com',
+        },
+      ],
+      status: 'ACTIVE',
+      isClosed: false,
+      currentPrice: m.currentPrice,
+      dayChangePct: m.dayChangePct,
+      liveReturnPct:
+        entryMid > 0 ? round2(((m.currentPrice - entryMid) / entryMid) * 100) : 0,
+      highestPriceSinceCall: m.currentPrice,
+      lowestPriceSinceCall: m.currentPrice,
+      daysHeld: 0,
+      lastCheckedAt: nowIso,
+      retentionUntil: new Date(
+        now.getTime() +
+          (section === 'long_term' ? cfg.RETENTION_DAYS_LONG_TERM : cfg.RETENTION_DAYS_SWING) *
+            24 *
+            60 *
+            60 *
+            1000
+      ).toISOString(),
+      healthStatus: 'INTACT',
+      healthWeakStreakDays: 0,
+      rawHealthStatus: 'INTACT',
+      reportMetaV2: {
+        fairValue: valuation.fairValue > 0 ? valuation.fairValue : null,
+        ema200: m.ema200 > 0 ? m.ema200 : null,
+        ema200SlopePct: Number.isFinite(m.ema200SlopePct) ? m.ema200SlopePct : null,
+        ret3Y: Number.isFinite(m.ret3Y) ? m.ret3Y : null,
+        ret1Y: Number.isFinite(m.ret1Y) ? m.ret1Y : null,
+        ret3M: Number.isFinite(m.ret3M) ? m.ret3M : null,
+        fundamentals: fund
+          ? {
+              roePct: fund.roePct,
+              trailingPe: fund.trailingPe,
+              debtToEquityRatio: fund.debtToEquityRatio,
+              revenueGrowthPct: fund.revenueGrowthPct,
+              profitMarginPct: fund.profitMarginPct,
+              marketCapCr: fund.marketCapCr,
+            }
+          : undefined,
+      },
+    };
+  });
+
+  const dailyIssuedSoFar = existingOpenCallsAllSections.filter(
+    (c) => !c.isClosed && toIstDateKeyStrict(c.calledAt) === todayIst
+  ).length;
+
+  const funnel = buildStrictPicksFunnelSummaryV2({
+    universeCount: universe.length,
+    liquidityPassedCount,
+    qualityPassedCount,
+    selectedCount: calls.length,
+    dailyNewCap: selection.effectiveDailyCap,
+    dailyIssuedSoFar: dailyIssuedSoFar + calls.length,
+    niftyBelow50Ema,
+    totalOpenCombined: selection.totalOpenAfter,
+    skipLogs,
+    config: cfg,
+    evaluatedAt: nowIso,
+  });
+
+  logStrictPicksFunnelV2(section, funnel);
+  return { calls, funnel };
 }
 
 async function discoverNewHighConvictionCalls(params: {
@@ -444,22 +1416,22 @@ async function discoverNewHighConvictionCalls(params: {
   const unifiedUniverse: TaggedStock[] = [];
   const seenSyms = new Set<string>();
   for (const s of NIFTY_500_UNIVERSE) {
-    const u = s.symbol.toUpperCase();
-    if (!seenSyms.has(u) && !excludedSymbols.has(u)) {
+    const u = normalizeLockedSymbol(s.symbol);
+    if (u && !seenSyms.has(u) && !excludedSymbols.has(u)) {
       seenSyms.add(u);
-      unifiedUniverse.push({ ...s, stockMarket: 'NSE' });
+      unifiedUniverse.push({ ...s, symbol: u, stockMarket: 'NSE' });
     }
   }
   for (const s of BSE_LIQUID_UNIVERSE) {
-    const u = s.symbol.toUpperCase();
-    if (!seenSyms.has(u) && !excludedSymbols.has(u)) {
+    const u = normalizeLockedSymbol(s.symbol);
+    if (u && !seenSyms.has(u) && !excludedSymbols.has(u)) {
       seenSyms.add(u);
-      unifiedUniverse.push({ ...s, stockMarket: 'BSE' });
+      unifiedUniverse.push({ ...s, symbol: u, stockMarket: 'BSE' });
     }
   }
 
-  // Stage 1: Fetch chart metrics across the entire unified deterministic universe (strict single-exchange feed per stock!)
-  const chartResults = await mapWithConcurrency(unifiedUniverse, 8, async (stock) => {
+  // Stage 1: Fetch chart metrics across the full official Nifty 500 + BSE liquid universe (strict single-exchange feed per stock!)
+  const chartResults = await mapWithConcurrency(unifiedUniverse, 24, async (stock) => {
     const m = await fetchChartMetrics(stock.symbol, stock.stockMarket, false);
     if (!m || m.currentPrice <= 0) return null;
     if (m.isMultiYearWeak) return null;
@@ -497,6 +1469,10 @@ async function discoverNewHighConvictionCalls(params: {
       if (m.rsi14 < 45 || m.rsi14 > 65) return null;
       const dist20 = m.ema20 > 0 ? Math.abs((m.currentPrice - m.ema20) / m.ema20) * 100 : 100;
       if (dist20 > 3.0) return null;
+      // Feature-flagged V2 alignment: enforce same health flags (MACD bullish, 20/50 EMA) at call creation
+      if (isLockedHealthGuardV2Enabled()) {
+        if (!above20 || !above50 || m.macdHist <= 0) return null;
+      }
     }
 
     const preScore =
@@ -550,6 +1526,44 @@ async function discoverNewHighConvictionCalls(params: {
       if (valuation.upsidePct < -12) return null; // Avoid extreme bubble valuation
     }
 
+    // Feature-flagged V2 New-Call Creation Guard: block age 0d call if live health is WARNING/EXIT or flags fail
+    if (isLockedHealthGuardV2Enabled()) {
+      const entryRefPreview = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
+      const healthGate = shouldBlockNewCallByHealthV2({
+        scope: section === 'long_term' ? 'long_term' : 'swing',
+        currentPrice: m.currentPrice,
+        entryPriceRef: entryRefPreview,
+        stopLoss: risk.stopLoss,
+        ema20: m.ema20,
+        ema50: m.ema50,
+        ema200: m.ema200,
+        rsi14: m.rsi14,
+        macdHist: m.macdHist,
+        dayChangePct: m.dayChangePct,
+        isMarketOpen: getIndianMarketSessionState().isOpen,
+        flagEnabled: true,
+      });
+      if (healthGate.blocked) return null;
+    }
+
+    // PART 6 (flag HEALTH_LABEL_ENABLED): New call (0d) par WARNING/EXIT aaye to call bane hi nahi!
+    if (isHealthLabelEnabled()) {
+      const entryRefPreview = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
+      const negNewsSet = getVerifiedNegativeNewsSymbolsRecent();
+      const hlGate = shouldBlockNewCallByHealthLabelV2({
+        close: m.currentPrice,
+        entryPriceRef: entryRefPreview,
+        stopLoss: risk.stopLoss,
+        ema20: m.ema20,
+        ema50: m.ema50,
+        rsi14: m.rsi14,
+        macdHist: m.macdHist,
+        hasVerifiedNegativeNews: negNewsSet.has(normalizeLockedSymbol(stock.symbol)),
+        niftyVixGuardBad: false,
+      });
+      if (hlGate.blocked) return null;
+    }
+
     // Deterministic final conviction score (no randomness!)
     const convictionScore =
       evalRes.hdRating * 10 +
@@ -568,9 +1582,13 @@ async function discoverNewHighConvictionCalls(params: {
 
   const picked: typeof ranked = [];
   const usedSectors = new Set<string>();
+  const usedSymbols = new Set<string>();
   for (const item of ranked) {
     if (picked.length >= slotsAvailable) break;
+    const baseSym = normalizeLockedSymbol(item.stock.symbol);
+    if (!baseSym || usedSymbols.has(baseSym) || excludedSymbols.has(baseSym)) continue;
     if (usedSectors.has(item.stock.sector) && ranked.length > slotsAvailable) continue;
+    usedSymbols.add(baseSym);
     usedSectors.add(item.stock.sector);
     picked.push(item);
   }
@@ -579,7 +1597,7 @@ async function discoverNewHighConvictionCalls(params: {
   const nowIso = now.toISOString();
   const isEn = language === 'en';
 
-  return picked.map(({ stock, m, evalRes, risk, valuation, passCount }) => {
+  return picked.map(({ stock, m, fund, evalRes, risk, valuation, passCount }) => {
     const expiryDate = new Date(now.getTime() + risk.expiryDays * 24 * 60 * 60 * 1000);
     const entryMid = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
 
@@ -662,6 +1680,30 @@ async function discoverNewHighConvictionCalls(params: {
       lowestPriceSinceCall: m.currentPrice,
       daysHeld: 0,
       lastCheckedAt: nowIso,
+      retentionUntil: new Date(
+        now.getTime() + (section === 'long_term' ? 365 : 90) * 24 * 60 * 60 * 1000
+      ).toISOString(),
+      healthStatus: 'INTACT',
+      healthWeakStreakDays: 0,
+      rawHealthStatus: 'INTACT',
+      reportMetaV2: {
+        fairValue: valuation.fairValue > 0 ? valuation.fairValue : null,
+        ema200: m.ema200 > 0 ? m.ema200 : null,
+        ema200SlopePct: Number.isFinite(m.ema200SlopePct) ? m.ema200SlopePct : null,
+        ret3Y: Number.isFinite(m.ret3Y) ? m.ret3Y : null,
+        ret1Y: Number.isFinite(m.ret1Y) ? m.ret1Y : null,
+        ret3M: Number.isFinite(m.ret3M) ? m.ret3M : null,
+        fundamentals: fund
+          ? {
+              roePct: fund.roePct,
+              trailingPe: fund.trailingPe,
+              debtToEquityRatio: fund.debtToEquityRatio,
+              revenueGrowthPct: fund.revenueGrowthPct,
+              profitMarginPct: fund.profitMarginPct,
+              marketCapCr: fund.marketCapCr,
+            }
+          : undefined,
+      },
     };
   });
 }
@@ -671,45 +1713,68 @@ async function runLockedDeskCore(params: {
   market: SwingMarket;
   language: ResearchLanguage;
   evaluateNew: boolean;
+  triggerSource?: LockedDeskTriggerSource;
 }): Promise<LockedDeskResponse> {
   const { section, market, language, evaluateNew } = params;
+  const triggerSource: LockedDeskTriggerSource =
+    params.triggerSource || (evaluateNew ? 'manual' : 'sync');
   const store = readLockedStore();
+  const stickyMode = isStickyLiveCallsEnabled();
+  const strictPicksMode = isStrictPicksEnabled();
+  const lockedCfg = getLockedCallsConfig();
 
-  // Flexible High-Accuracy Slots: base 2 live slots, plus up to 2 A+ bonus slots (max 4)
-  // ONLY when a strictly stronger A+ setup (hdRating >= 8.4 & higher than existing live calls) appears!
-  const baseLiveSlots = 2;
-  const maxLiveSlots = 4;
-  const retentionDays = section === 'swing' ? 90 : 365;
-  const cadenceDays = section === 'long_term' ? 15 : 0;
+  // Ranked High-Accuracy Slots:
+  // - Flag OFF (legacy): Long Term up to 12 (base 8), Swing up to 8 (base 4).
+  // - Flag ON (PART 4 Sticky): single config-driven MAX_OPEN_CALLS (default 12); append-only.
+  // - Flag ON (PART 5 Strict Picks): combined Long+Swing max OPEN cap (default 10) enforced without evicting old OPEN.
+  const baseLiveSlots = strictPicksMode
+    ? lockedCfg.STRICT_MAX_TOTAL_OPEN_COMBINED
+    : stickyMode
+      ? lockedCfg.MAX_OPEN_CALLS
+      : section === 'long_term'
+        ? lockedCfg.LEGACY_BASE_LIVE_SLOTS_LONG_TERM
+        : lockedCfg.LEGACY_BASE_LIVE_SLOTS_SWING;
+  const maxLiveSlots = strictPicksMode
+    ? lockedCfg.STRICT_MAX_TOTAL_OPEN_COMBINED
+    : stickyMode
+      ? lockedCfg.MAX_OPEN_CALLS
+      : section === 'long_term'
+        ? lockedCfg.LEGACY_MAX_LIVE_SLOTS_LONG_TERM
+        : lockedCfg.LEGACY_MAX_LIVE_SLOTS_SWING;
+  const retentionDays =
+    section === 'swing' ? lockedCfg.RETENTION_DAYS_SWING : lockedCfg.RETENTION_DAYS_LONG_TERM;
+  const cadenceDays = 0; // Never artificially block a genuine A+ ranked call
 
-  // Unified India (NSE + BSE) partition: merge NSE & BSE calls for this section cleanly!
-  const otherCalls = store.calls.filter((c) => c.section !== section);
-  const rawBucketCalls = store.calls.filter((c) => c.section === section);
+  // Unified India (NSE + BSE) partition for this section — strictly deduplicated by (section, canonicalSymbol)
+  const rawBucketCalls = dedupeLockedCalls(
+    store.calls.filter((c) => c.section === section)
+  );
+  const activeBucket = rawBucketCalls.filter((c) => !c.isClosed);
+  const alreadyClosedBucket = rawBucketCalls.filter((c) => c.isClosed);
 
-  // Deduplicate active calls by symbol (if both NSE & BSE existed before merge, prefer NSE) while keeping full closed history
-  const activeDedupMap = new Map<string, LockedSystemCall>();
-  const alreadyClosedBucket: LockedSystemCall[] = [];
-  for (const c of rawBucketCalls) {
-    if (c.isClosed) {
-      alreadyClosedBucket.push(c);
-    } else {
-      const symKey = c.symbol.toUpperCase();
-      const prev = activeDedupMap.get(symKey);
-      if (!prev || (prev.market === 'BSE' && c.market === 'NSE')) {
-        activeDedupMap.set(symKey, c);
-      }
-    }
-  }
-  const activeBucket = Array.from(activeDedupMap.values());
+  const healthLabelMode = isHealthLabelEnabled();
+  const [marketFilterSnap, negativeNewsSymbols] = healthLabelMode
+    ? await Promise.all([
+        fetchLiveMarketFilterSnapshot().catch(() => null),
+        Promise.resolve(getVerifiedNegativeNewsSymbolsRecent()),
+      ])
+    : [null, undefined];
+  const niftyVixGuardBad = Boolean(marketFilterSnap && marketFilterSnap.blocked);
 
   const refreshedActive = await mapWithConcurrency(activeBucket, 4, (c) =>
-    refreshActiveCallStatus(c)
+    refreshActiveCallStatus(
+      c,
+      healthLabelMode ? { niftyVixGuardBad, negativeNewsSymbols } : undefined
+    )
   );
 
-  // 2. Retain closed calls within the 3-month (90d) window for Swing or 365d for Long Term
-  const cutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+  // 2. Strict 90d (Swing) / 365d (Long Term) never-disappear retention — NEVER drop any live call!
+  const nowMs = Date.now();
+  const cutoffMs = nowMs - retentionDays * 24 * 60 * 60 * 1000;
   const allBucketAfterRefresh = [...refreshedActive, ...alreadyClosedBucket].filter((c) => {
     if (!c.isClosed) return true;
+    const retentionMs = c.retentionUntil ? Date.parse(c.retentionUntil) : NaN;
+    if (!Number.isNaN(retentionMs) && nowMs < retentionMs) return true;
     const closedMs = Date.parse(c.closedAt || c.calledAt);
     return Number.isNaN(closedMs) ? true : closedMs >= cutoffMs;
   });
@@ -720,12 +1785,26 @@ async function runLockedDeskCore(params: {
   // 3. Check Market Regime (NIFTY 50 unified Indian market benchmark)
   const regimeInfo = await evaluateMarketRegime('NSE');
   let newCallIssuedMessage = '';
+  let strictPicksFunnel: StrictPicksFunnelSummary | undefined = strictPicksMode
+    ? lastStrictFunnelBySection.get(section)
+    : undefined;
 
-  // 4. Deterministic New Call Issuance (Base 2 slots + Flexible A+ Bonus up to 4 if strictly stronger!)
-  const shouldAttemptNew = evaluateNew || liveCalls.length === 0;
-  const baseSlotsOpen = Math.max(0, baseLiveSlots - liveCalls.length);
+  // 4. Deterministic New Call Issuance:
+  //    - Plain sync (evaluateNew: false) NEVER spawns surprise new calls.
+  //    - Background auto-scan ('auto') only fills open base slots during live market hours (never auto-stuffs bonus slots).
+  //    - Manual "Check New Call" ('manual') may also fill stronger A+ bonus slots up to maxLiveSlots.
+  const otherSectionOpenCalls = store.calls.filter((c) => !c.isClosed && c.section !== section);
+  const combinedOpenCount = liveCalls.length + otherSectionOpenCalls.length;
+  const shouldAttemptNew = evaluateNew;
+  const baseSlotsOpen = strictPicksMode
+    ? Math.max(0, lockedCfg.STRICT_MAX_TOTAL_OPEN_COMBINED - combinedOpenCount)
+    : Math.max(0, baseLiveSlots - liveCalls.length);
   const bonusSlotsOpen =
-    baseSlotsOpen === 0 && evaluateNew && liveCalls.length < maxLiveSlots
+    !strictPicksMode &&
+    baseSlotsOpen === 0 &&
+    evaluateNew &&
+    triggerSource === 'manual' &&
+    liveCalls.length < maxLiveSlots
       ? maxLiveSlots - liveCalls.length
       : 0;
   const slotsAvailable = baseSlotsOpen > 0 ? baseSlotsOpen : bonusSlotsOpen;
@@ -756,35 +1835,109 @@ async function runLockedDeskCore(params: {
           ? `Long Term cadence active: top compounders every 15–30 days. Next review slot in ~${nextCadenceDaysLeft}d.`
           : `Long Term rule: 15–30 din me top compounders. Agla review ~${nextCadenceDaysLeft} din me khulega.`;
     } else {
-      // Exclude currently active symbols AND anything closed in the last 14 days (prevent repeat churn)
+      // Exclude currently active symbols in THIS section, active symbols in the OTHER section (Swing <-> Long Term mutual exclusion),
+      // AND anything closed in this section in the last 14 days (normalized across NSE/BSE)
       const recentCooldownMs = Date.now() - 14 * 24 * 60 * 60 * 1000;
       const excluded = new Set<string>();
-      for (const c of liveCalls) excluded.add(c.symbol.toUpperCase());
+      for (const c of liveCalls) excluded.add(normalizeLockedSymbol(c.symbol));
+      for (const c of store.calls) {
+        if (!c.isClosed && c.section !== section) {
+          const sym = normalizeLockedSymbol(c.symbol);
+          if (sym) excluded.add(sym);
+        }
+      }
       for (const c of closedCalls) {
         const cms = Date.parse(c.closedAt || c.calledAt) || 0;
-        if (cms >= recentCooldownMs) excluded.add(c.symbol.toUpperCase());
+        if (cms >= recentCooldownMs) excluded.add(normalizeLockedSymbol(c.symbol));
       }
 
-      let newlyLocked = await discoverNewHighConvictionCalls({
-        section,
-        market,
-        language,
-        slotsAvailable,
-        excludedSymbols: excluded,
-        benchRet1M: regimeInfo.benchRet1M,
-        benchRet3M: regimeInfo.benchRet3M,
-      });
+      let newlyLocked: LockedSystemCall[] = [];
+      if (strictPicksMode) {
+        const strictRes = await discoverStrictPicksCallsV2({
+          section,
+          language,
+          excludedSymbols: excluded,
+          existingOpenCallsAllSections: [...liveCalls, ...otherSectionOpenCalls],
+          benchRet1M: regimeInfo.benchRet1M,
+          benchRet3M: regimeInfo.benchRet3M,
+          niftyBelow50Ema: regimeInfo.niftyBelow50Ema,
+        });
+        newlyLocked = strictRes.calls;
+        strictPicksFunnel = strictRes.funnel;
+        lastStrictFunnelBySection.set(section, strictRes.funnel);
+      } else {
+        newlyLocked = await discoverNewHighConvictionCalls({
+          section,
+          market,
+          language,
+          slotsAvailable,
+          excludedSymbols: excluded,
+          benchRet1M: regimeInfo.benchRet1M,
+          benchRet3M: regimeInfo.benchRet3M,
+        });
+      }
 
-      // Bonus slots (above base 2) ONLY accept ultra-high A+ calls strictly stronger than current active calls!
-      if (bonusSlotsOpen > 0) {
-        const maxActiveRating = liveCalls.reduce((mx, c) => Math.max(mx, c.hdRating), 0);
-        newlyLocked = newlyLocked.filter(
-          (c) => c.hdRating >= 8.4 && c.hdRating > maxActiveRating
+      // Bonus slots (above base) accept strong A+ calls (hdRating >= 8.2) — no longer blocked just because #1 is 8.9!
+      if (!strictPicksMode && bonusSlotsOpen > 0) {
+        newlyLocked = newlyLocked.filter((c) => c.hdRating >= 8.2);
+      }
+
+      // Re-check latest disk state right before committing so overlapping/concurrent runs NEVER duplicate a symbol (within OR across Swing/Long Term) or exceed maxLiveSlots
+      if (newlyLocked.length > 0) {
+        const latestDisk = readLockedStore();
+        const latestSectionCalls = dedupeLockedCalls(
+          latestDisk.calls.filter((c) => c.section === section)
         );
+        const latestExcluded = new Set<string>(excluded);
+        for (const c of latestDisk.calls) {
+          if (!c.isClosed && c.section !== section) {
+            const sym = normalizeLockedSymbol(c.symbol);
+            if (sym) latestExcluded.add(sym);
+          }
+        }
+        let latestLiveCount = 0;
+        for (const c of latestSectionCalls) {
+          const sym = normalizeLockedSymbol(c.symbol);
+          if (!c.isClosed) {
+            latestLiveCount += 1;
+            latestExcluded.add(sym);
+          } else {
+            const cms = Date.parse(c.closedAt || c.calledAt) || 0;
+            if (cms >= recentCooldownMs) latestExcluded.add(sym);
+          }
+        }
+        const remainingSlots = Math.max(0, maxLiveSlots - Math.max(liveCalls.length, latestLiveCount));
+        const seenNew = new Set<string>();
+        newlyLocked = newlyLocked
+          .filter((c) => {
+            const sym = normalizeLockedSymbol(c.symbol);
+            if (!sym || latestExcluded.has(sym) || seenNew.has(sym)) return false;
+            seenNew.add(sym);
+            return true;
+          })
+          .slice(0, remainingSlots);
       }
 
       if (newlyLocked.length > 0) {
-        liveCalls = [...newlyLocked, ...liveCalls];
+        if (stickyMode) {
+          const otherOpenSyms = store.calls
+            .filter((c) => !c.isClosed && c.section !== section)
+            .map((c) => normalizeLockedSymbol(c.symbol));
+          const mergedSticky = applyStickyScanMergeV2({
+            section,
+            existingSectionCalls: [...liveCalls, ...closedCalls],
+            otherSectionOpenSymbols: otherOpenSyms,
+            proposedNewCalls: newlyLocked,
+            config: lockedCfg,
+          });
+          liveCalls = mergedSticky.openCalls;
+          newlyLocked = mergedSticky.addedCalls;
+        } else {
+          liveCalls = [...newlyLocked, ...liveCalls];
+        }
+      }
+
+      if (newlyLocked.length > 0) {
         newCallIssuedMessage =
           bonusSlotsOpen > 0
             ? language === 'en'
@@ -842,28 +1995,72 @@ async function runLockedDeskCore(params: {
       (a, b) => Date.parse(b.closedAt || b.calledAt) - Date.parse(a.closedAt || a.calledAt)
     );
 
-  // Persist updated store back to disk so locked calls NEVER disappear or shuffle
-  writeLockedStore({
-    version: 2,
-    updatedAt: new Date().toISOString(),
-    calls: [...otherCalls, ...liveCalls, ...rankedClosedCalls],
+  const nowIso = new Date().toISOString();
+  const nextLastSwing =
+    section === 'swing' && (evaluateNew || !store.lastAutoScanAtSwing)
+      ? nowIso
+      : store.lastAutoScanAtSwing;
+  const nextLastLongTerm =
+    section === 'long_term' && (evaluateNew || !store.lastAutoScanAtLongTerm)
+      ? nowIso
+      : store.lastAutoScanAtLongTerm;
+  const sectionLastScan = section === 'swing' ? nextLastSwing : nextLastLongTerm;
+  const sectionNextScan = sectionLastScan
+    ? new Date(Date.parse(sectionLastScan) + LOCKED_AUTO_SCAN_INTERVAL_MINUTES * 60 * 1000).toISOString()
+    : new Date(Date.now() + LOCKED_AUTO_SCAN_INTERVAL_MINUTES * 60 * 1000).toISOString();
+
+  // Race-safe persist: re-read latest disk state before saving so concurrent scans NEVER lose or duplicate any locked call!
+  const persistedSectionCalls = mergeAndWriteSectionCalls({
+    section,
+    updatedSectionCalls: [...liveCalls, ...rankedClosedCalls],
+    lastAutoScanAtSwing: nextLastSwing,
+    lastAutoScanAtLongTerm: nextLastLongTerm,
+    nowIso,
   });
 
-  // Compute transparent 3-month track record summary
-  const winsCount = rankedClosedCalls.filter((c) => c.outcome === 'WIN').length;
-  const lossesCount = rankedClosedCalls.filter((c) => c.outcome === 'LOSS').length;
-  const decidedCount = winsCount + lossesCount;
-  const winRatePct =
-    decidedCount > 0 ? round2((winsCount / decidedCount) * 100) : null;
+  // Always return the exact deduplicated calls persisted on disk so UI count & disk stay 100% consistent
+  liveCalls = persistedSectionCalls
+    .filter((c) => !c.isClosed)
+    .map((c) => (stickyMode ? { ...withAccuracy(c), stickyState: 'OPEN' as const } : withAccuracy(c)))
+    .sort((a, b) => {
+      const accDiff = (b.accuracyScore ?? 0) - (a.accuracyScore ?? 0);
+      if (accDiff !== 0) return accDiff;
+      const ratingDiff = b.hdRating - a.hdRating;
+      if (ratingDiff !== 0) return ratingDiff;
+      return Date.parse(a.calledAt) - Date.parse(b.calledAt);
+    })
+    .map((c, idx) => ({ ...c, rank: idx + 1 }));
+
+  const finalClosedCalls = persistedSectionCalls
+    .filter((c) => c.isClosed)
+    .map((c) => ({
+      ...withAccuracy(c),
+      rank: undefined,
+      ...(stickyMode ? { stickyState: getStickyCallStateV2(c) } : {}),
+    }))
+    .sort(
+      (a, b) => Date.parse(b.closedAt || b.calledAt) - Date.parse(a.closedAt || a.calledAt)
+    );
+  rankedClosedCalls.length = 0;
+  rankedClosedCalls.push(...finalClosedCalls);
+
+  // Compute transparent 3-month track record summary (MANUAL_EXIT strictly excluded from accuracy!)
+  const accStats = computeAccuracyExcludingManualExitV2(rankedClosedCalls);
+  const winsCount = accStats.winsCount;
+  const lossesCount = accStats.lossesCount;
+  const winRatePct = accStats.winRatePct;
   const avgClosedReturnPct =
     rankedClosedCalls.length > 0
       ? round2(
           rankedClosedCalls.reduce((sum, c) => sum + c.liveReturnPct, 0) / rankedClosedCalls.length
         )
       : null;
+  const deterioratedCount = liveCalls.filter(
+    (c) => c.healthStatus === 'DETERIORATED_WARN' || c.healthStatus === 'CAUTION_WATCH'
+  ).length;
 
   const summary: LockedDeskSummary = {
-    liveCount: liveCalls.length,
+    liveCount: stickyMode ? computeStickyLiveCountV2(liveCalls) : liveCalls.length,
     closedCount: rankedClosedCalls.length,
     winsCount,
     lossesCount,
@@ -875,23 +2072,527 @@ async function runLockedDeskCore(params: {
     maxLiveSlots,
     cadenceLabel:
       section === 'swing'
-        ? 'NSE + BSE · Multi-Angle Dynamic Expiry · Accuracy Ranked #1'
-        : 'NSE + BSE · A+ Compounders (6M–5Y) · Accuracy Ranked #1',
+        ? 'Nifty 500 (NSE + BSE) · Max 2 Months (10–60d) · Auto-Scan Active'
+        : 'Nifty 500 (NSE + BSE) · A+ Compounders (1Y+) · Auto-Scan Active',
     retentionDays,
+    deterioratedCount,
   };
+
+  if (strictPicksMode && !strictPicksFunnel) {
+    const todayIstNow = toIstDateKeyStrict(Date.now());
+    const allOpenNow = [...liveCalls, ...otherSectionOpenCalls];
+    const dailyIssuedNow = allOpenNow.filter(
+      (c) => toIstDateKeyStrict(c.calledAt) === todayIstNow
+    ).length;
+    strictPicksFunnel = buildStrictPicksFunnelSummaryV2({
+      universeCount: NIFTY_500_UNIVERSE.length,
+      liquidityPassedCount: 0,
+      qualityPassedCount: 0,
+      selectedCount: 0,
+      dailyNewCap: computeStrictDailyNewCapV2(regimeInfo.niftyBelow50Ema, lockedCfg),
+      dailyIssuedSoFar: dailyIssuedNow,
+      niftyBelow50Ema: regimeInfo.niftyBelow50Ema,
+      totalOpenCombined: allOpenNow.length,
+      skipLogs: [],
+      config: lockedCfg,
+      evaluatedAt: nowIso,
+    });
+  }
+
+  const reportV2Mode = isReportV2ServerFlagEnabled();
 
   return {
     section,
     market,
     language,
-    syncedAt: new Date().toISOString(),
+    syncedAt: nowIso,
+    lastAutoScanAt: sectionLastScan,
+    nextAutoScanAt: sectionNextScan,
+    autoScanIntervalMinutes: LOCKED_AUTO_SCAN_INTERVAL_MINUTES,
     marketRegime: regimeInfo.regime,
     marketNote: regimeInfo.note,
+    marketSession: getIndianMarketSessionState(),
     newCallIssuedMessage: newCallIssuedMessage || undefined,
     summary,
     liveCalls,
     closedCalls: rankedClosedCalls,
+    ...(stickyMode ? { stickyModeEnabled: true } : {}),
+    ...(strictPicksMode && strictPicksFunnel ? { strictPicksFunnel } : {}),
+    ...(regimeInfo.hasBenchData ? { benchRet1M: regimeInfo.benchRet1M } : {}),
+    ...(reportV2Mode ? { reportV2Enabled: true } : {}),
   };
+}
+
+let lockedAutoSchedulerStarted = false;
+let lockedAutoScanRunning = false;
+
+export function getLockedAutoScanScheduleSnapshot(): {
+  lastAutoScanAtSwing?: string;
+  lastAutoScanAtLongTerm?: string;
+  intervalMinutes: number;
+} {
+  const store = readLockedStore();
+  return {
+    lastAutoScanAtSwing: store.lastAutoScanAtSwing,
+    lastAutoScanAtLongTerm: store.lastAutoScanAtLongTerm,
+    intervalMinutes: LOCKED_AUTO_SCAN_INTERVAL_MINUTES,
+  };
+}
+
+export function startLockedDeskAutoScheduler(): void {
+  if (lockedAutoSchedulerStarted) return;
+  lockedAutoSchedulerStarted = true;
+
+  try {
+    const healed = healLockedCallsStoreOnDisk();
+    if (healed.removedCount > 0) {
+      console.log(
+        `[LockedDeskAutoScanner] Healed ${healed.removedCount} duplicate locked call(s) on boot (${healed.beforeCount} -> ${healed.afterCount}).`
+      );
+    }
+  } catch (err) {
+    console.error('[LockedDeskAutoScanner] Startup store heal error:', err);
+  }
+
+  const runTick = async (allowNewDiscovery: boolean) => {
+    if (lockedAutoScanRunning) return;
+    lockedAutoScanRunning = true;
+    try {
+      void maybeRefreshOfficialNifty500InBackground();
+      const marketSession = getIndianMarketSessionState();
+      const store = readLockedStore();
+      const evalSwing =
+        allowNewDiscovery &&
+        shouldAutoScanIssueNewCalls({
+          isMarketOpen: marketSession.isOpen,
+          lastAutoScanAt: store.lastAutoScanAtSwing,
+        });
+      const evalLongTerm =
+        allowNewDiscovery &&
+        shouldAutoScanIssueNewCalls({
+          isMarketOpen: marketSession.isOpen,
+          lastAutoScanAt: store.lastAutoScanAtLongTerm,
+        });
+
+      await getLockedDeskCalls({
+        section: 'swing',
+        market: 'NSE',
+        language: 'hinglish',
+        evaluateNew: evalSwing,
+        triggerSource: evalSwing ? 'auto' : 'sync',
+      });
+      await getLockedDeskCalls({
+        section: 'long_term',
+        market: 'NSE',
+        language: 'hinglish',
+        evaluateNew: evalLongTerm,
+        triggerSource: evalLongTerm ? 'auto' : 'sync',
+      });
+    } catch (err) {
+      console.error('[LockedDeskAutoScanner] Background scan error:', err);
+    } finally {
+      lockedAutoScanRunning = false;
+    }
+  };
+
+  // Gentle status-only warm-up 30s after startup (NEVER spawns surprise new calls on container boot/restart!)
+  const warmup = setTimeout(() => {
+    void runTick(false);
+  }, 30_000);
+  warmup.unref();
+
+  const timer = setInterval(() => {
+    void runTick(true);
+  }, LOCKED_AUTO_SCAN_INTERVAL_MINUTES * 60 * 1000);
+  timer.unref();
+}
+
+export function validateReconcileCandidateCall(
+  raw: unknown,
+  expectedSection: LockedCallSection
+): LockedSystemCall | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw as Partial<LockedSystemCall>;
+  if (c.section !== expectedSection) return null;
+  if (c.isClosed === true) return null;
+
+  const id = typeof c.id === 'string' ? c.id.trim() : '';
+  if (!id || id.length < 5 || id.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(id)) return null;
+
+  const symbol = normalizeLockedSymbol(typeof c.symbol === 'string' ? c.symbol : '');
+  if (!symbol || symbol.length > 30 || !/^[A-Z0-9&-]+$/.test(symbol)) return null;
+
+  const calledAt = typeof c.calledAt === 'string' ? c.calledAt.trim() : '';
+  const calledMs = Date.parse(calledAt);
+  if (!Number.isFinite(calledMs) || calledMs <= 0 || calledMs > Date.now() + 24 * 60 * 60 * 1000) {
+    return null;
+  }
+
+  const entryPriceRef = Number(c.entryPriceRef);
+  const stopLoss = Number(c.stopLoss);
+  const target1 = Number(c.target1);
+  const target2 = Number(c.target2);
+  if (
+    !Number.isFinite(entryPriceRef) ||
+    !Number.isFinite(stopLoss) ||
+    !Number.isFinite(target1) ||
+    !Number.isFinite(target2) ||
+    entryPriceRef <= 0 ||
+    stopLoss <= 0 ||
+    !(stopLoss < entryPriceRef && target1 > entryPriceRef && target2 >= target1)
+  ) {
+    return null;
+  }
+
+  const entryMin =
+    Number.isFinite(Number(c.entryMin)) && Number(c.entryMin) > 0
+      ? round2(Number(c.entryMin))
+      : round2(entryPriceRef * 0.99);
+  const entryMax =
+    Number.isFinite(Number(c.entryMax)) && Number(c.entryMax) >= entryMin
+      ? round2(Number(c.entryMax))
+      : round2(entryPriceRef * 1.01);
+
+  const market: SwingMarket = c.market === 'BSE' ? 'BSE' : 'NSE';
+  const currency: '₹' = '₹';
+  const status = c.status === 'TARGET_1_HIT' ? 'TARGET_1_HIT' : 'ACTIVE';
+  const nowIso = new Date().toISOString();
+  const retentionDays = expectedSection === 'long_term' ? 365 : 90;
+  const expiryDays =
+    expectedSection === 'long_term'
+      ? 0
+      : Math.max(7, Math.min(90, Math.round(Number(c.expiryDays) || 35)));
+  const expiryAt =
+    expectedSection === 'long_term'
+      ? ''
+      : typeof c.expiryAt === 'string' && Number.isFinite(Date.parse(c.expiryAt))
+        ? c.expiryAt
+        : new Date(calledMs + expiryDays * 24 * 60 * 60 * 1000).toISOString();
+
+  const hdRating = Math.max(1, Math.min(10, round2(Number(c.hdRating) || 8.0)));
+  const totalChecks = Math.max(1, Math.min(20, Math.round(Number(c.totalChecks) || 10)));
+  const passCount = Math.max(0, Math.min(totalChecks, Math.round(Number(c.passCount) || 8)));
+  const currentPrice =
+    Number.isFinite(Number(c.currentPrice)) && Number(c.currentPrice) > 0
+      ? round2(Number(c.currentPrice))
+      : round2(entryPriceRef);
+
+  return {
+    id,
+    section: expectedSection,
+    market,
+    symbol,
+    companyName:
+      typeof c.companyName === 'string' && c.companyName.trim()
+        ? c.companyName.trim().slice(0, 120)
+        : symbol,
+    exchange: market,
+    sector:
+      typeof c.sector === 'string' && c.sector.trim()
+        ? c.sector.trim().slice(0, 60)
+        : 'Equity',
+    currency,
+    calledAt,
+    callDateLabel:
+      typeof c.callDateLabel === 'string' && c.callDateLabel.trim()
+        ? c.callDateLabel.trim().slice(0, 24)
+        : formatShortDate(calledAt, true),
+    expiryAt,
+    callExpiryLabel:
+      expectedSection === 'long_term'
+        ? ''
+        : typeof c.callExpiryLabel === 'string' && c.callExpiryLabel.trim()
+          ? c.callExpiryLabel.trim().slice(0, 24)
+          : formatShortDate(expiryAt, true),
+    expiryDays,
+    holdingWindow:
+      typeof c.holdingWindow === 'string' && c.holdingWindow.trim()
+        ? c.holdingWindow.trim().slice(0, 60)
+        : expectedSection === 'long_term'
+          ? 'Long Term (1Y+)'
+          : `~${expiryDays} Days (Swing 1W–2M)`,
+    entryPriceRef: round2(entryPriceRef),
+    entryMin,
+    entryMax,
+    stopLoss: round2(stopLoss),
+    target1: round2(target1),
+    target2: round2(target2),
+    riskReward:
+      typeof c.riskReward === 'string' && c.riskReward.trim()
+        ? c.riskReward.trim().slice(0, 24)
+        : `1 : ${round2((target2 - entryPriceRef) / Math.max(0.01, entryPriceRef - stopLoss))}`,
+    slLogic:
+      typeof c.slLogic === 'string' && c.slLogic.trim()
+        ? c.slLogic.trim().slice(0, 160)
+        : 'Locked Swing Structure SL',
+    targetLogic:
+      typeof c.targetLogic === 'string' && c.targetLogic.trim()
+        ? c.targetLogic.trim().slice(0, 160)
+        : 'Locked T1/T2 Measured Move',
+    expiryLogic:
+      expectedSection === 'long_term'
+        ? ''
+        : typeof c.expiryLogic === 'string'
+          ? c.expiryLogic.trim().slice(0, 160)
+          : '',
+    hdRating,
+    accuracyScore:
+      typeof c.accuracyScore === 'number' && Number.isFinite(c.accuracyScore) && c.accuracyScore > 0
+        ? Math.min(100, Math.round(c.accuracyScore))
+        : computeCallAccuracyScore({
+            hdRating,
+            passCount,
+            totalChecks,
+            rrValue: parseRrRatio(typeof c.riskReward === 'string' ? c.riskReward : '1:2'),
+          }),
+    passCount,
+    totalChecks,
+    setupType:
+      typeof c.setupType === 'string' && c.setupType.trim()
+        ? c.setupType.trim().slice(0, 80)
+        : expectedSection === 'long_term'
+          ? 'A+ Compounder (1Y+)'
+          : `A+ High-Conviction Swing (~${expiryDays}d)`,
+    entryRule:
+      typeof c.entryRule === 'string' && c.entryRule.trim()
+        ? c.entryRule.trim().slice(0, 280)
+        : `Entry zone ${fmtCurrency(entryMin, currency)} – ${fmtCurrency(entryMax, currency)}.`,
+    exitRule:
+      typeof c.exitRule === 'string' && c.exitRule.trim()
+        ? c.exitRule.trim().slice(0, 280)
+        : KAB_EXIT_RULE_EXACT,
+    rationale:
+      typeof c.rationale === 'string' && c.rationale.trim()
+        ? c.rationale.trim().slice(0, 400)
+        : 'Restored from locked ledger vault — verified against live NSE/BSE prices.',
+    parameters: Array.isArray(c.parameters) ? c.parameters.slice(0, 16) : [],
+    sources: Array.isArray(c.sources) ? c.sources.slice(0, 6) : [],
+    status,
+    isClosed: false,
+    t1HitAt: typeof c.t1HitAt === 'string' && c.t1HitAt.trim() ? c.t1HitAt.trim().slice(0, 40) : undefined,
+    t1HitDateLabel:
+      typeof c.t1HitDateLabel === 'string' && c.t1HitDateLabel.trim()
+        ? c.t1HitDateLabel.trim().slice(0, 24)
+        : undefined,
+    currentPrice,
+    dayChangePct: Number.isFinite(Number(c.dayChangePct)) ? round2(Number(c.dayChangePct)) : 0,
+    liveReturnPct:
+      entryPriceRef > 0 ? round2(((currentPrice - entryPriceRef) / entryPriceRef) * 100) : 0,
+    highestPriceSinceCall: Math.max(
+      entryPriceRef,
+      currentPrice,
+      Number.isFinite(Number(c.highestPriceSinceCall)) ? Number(c.highestPriceSinceCall) : entryPriceRef
+    ),
+    lowestPriceSinceCall: Math.min(
+      entryPriceRef,
+      currentPrice,
+      Number.isFinite(Number(c.lowestPriceSinceCall)) ? Number(c.lowestPriceSinceCall) : entryPriceRef
+    ),
+    daysHeld: Math.max(0, Math.floor((Date.now() - calledMs) / (24 * 60 * 60 * 1000))),
+    lastCheckedAt: nowIso,
+    retentionUntil:
+      typeof c.retentionUntil === 'string' && Number.isFinite(Date.parse(c.retentionUntil))
+        ? c.retentionUntil
+        : new Date(calledMs + retentionDays * 24 * 60 * 60 * 1000).toISOString(),
+    healthStatus:
+      c.healthStatus === 'CAUTION_WATCH' || c.healthStatus === 'DETERIORATED_WARN'
+        ? c.healthStatus
+        : 'INTACT',
+    healthWeakStreakDays:
+      typeof c.healthWeakStreakDays === 'number' && Number.isFinite(c.healthWeakStreakDays)
+        ? Math.max(0, Math.min(365, Math.round(c.healthWeakStreakDays)))
+        : 0,
+    healthWeakLastDate:
+      typeof c.healthWeakLastDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.healthWeakLastDate)
+        ? c.healthWeakLastDate
+        : undefined,
+    rawHealthStatus:
+      c.rawHealthStatus === 'CAUTION_WATCH' || c.rawHealthStatus === 'DETERIORATED_WARN'
+        ? c.rawHealthStatus
+        : 'INTACT',
+  };
+}
+
+/**
+ * Monotonically restores locked active calls lost after a stateless container restart
+ * without ever overwriting existing active calls or resurrecting already-closed calls.
+ */
+export function reconcileMissingCallsIntoStore(params: {
+  section: LockedCallSection;
+  incomingCalls: unknown[];
+  filePath?: string;
+}): { added: LockedSystemCall[]; skippedCount: number } {
+  const filePath = params.filePath || LOCKED_CALLS_FILE;
+  const store = readLockedStoreFromPath(filePath);
+  const sectionCalls = dedupeLockedCalls(store.calls.filter((c) => c.section === params.section));
+  const otherCalls = store.calls.filter((c) => c.section !== params.section);
+
+  const existingSectionSymbols = new Set<string>();
+  const existingSectionIds = new Set<string>();
+  for (const c of sectionCalls) {
+    existingSectionSymbols.add(normalizeLockedSymbol(c.symbol));
+    existingSectionIds.add(c.id);
+  }
+  const activeOtherSymbols = new Set<string>();
+  for (const c of otherCalls) {
+    if (!c.isClosed) {
+      activeOtherSymbols.add(normalizeLockedSymbol(c.symbol));
+    }
+  }
+
+  const stickyModeReconcile = isStickyLiveCallsEnabled();
+  const cfgReconcile = getLockedCallsConfig();
+  const maxLiveSlots = stickyModeReconcile
+    ? cfgReconcile.MAX_OPEN_CALLS
+    : params.section === 'long_term'
+      ? cfgReconcile.LEGACY_MAX_LIVE_SLOTS_LONG_TERM
+      : cfgReconcile.LEGACY_MAX_LIVE_SLOTS_SWING;
+  let currentActiveCount = sectionCalls.filter((c) => !c.isClosed).length;
+  const added: LockedSystemCall[] = [];
+  let skippedCount = 0;
+
+  for (const raw of params.incomingCalls.slice(0, cfgReconcile.RECONCILE_MAX_BATCH)) {
+    const valid = validateReconcileCandidateCall(raw, params.section);
+    if (!valid) {
+      skippedCount += 1;
+      continue;
+    }
+    const sym = normalizeLockedSymbol(valid.symbol);
+    if (
+      existingSectionSymbols.has(sym) ||
+      existingSectionIds.has(valid.id) ||
+      activeOtherSymbols.has(sym) ||
+      currentActiveCount >= maxLiveSlots
+    ) {
+      skippedCount += 1;
+      continue;
+    }
+    existingSectionSymbols.add(sym);
+    existingSectionIds.add(valid.id);
+    currentActiveCount += 1;
+    added.push(valid);
+  }
+
+  if (added.length > 0) {
+    const nowIso = new Date().toISOString();
+    const mergedSection = dedupeLockedCalls([...sectionCalls, ...added]);
+    writeLockedStoreToPath(
+      {
+        version: Math.max(2, store.version || 2),
+        updatedAt: nowIso,
+        lastAutoScanAtSwing: store.lastAutoScanAtSwing,
+        lastAutoScanAtLongTerm: store.lastAutoScanAtLongTerm,
+        calls: dedupeLockedCalls([...otherCalls, ...mergedSection]),
+      },
+      filePath
+    );
+  }
+
+  return { added, skippedCount };
+}
+
+export async function reconcileLockedCallsOnServer(params: {
+  section: LockedCallSection;
+  market: SwingMarket;
+  language: ResearchLanguage;
+  calls: unknown[];
+}): Promise<{ reconciledCount: number; desk: LockedDeskResponse }> {
+  const sectionKey = `${params.section}:INDIA`;
+  const prevTail = sectionSerialQueue.get(sectionKey) || Promise.resolve();
+
+  const job = prevTail
+    .catch(() => undefined)
+    .then(async () => {
+      const { added } = reconcileMissingCallsIntoStore({
+        section: params.section,
+        incomingCalls: params.calls,
+      });
+      const desk = await runLockedDeskCore({
+        section: params.section,
+        market: params.market,
+        language: params.language,
+        evaluateNew: false,
+        triggerSource: 'sync',
+      });
+      return { reconciledCount: added.length, desk };
+    });
+
+  sectionSerialQueue.set(sectionKey, job);
+  return job;
+}
+
+/**
+ * PART 6: Persists a user-initiated MANUAL_EXIT on an OPEN call without touching any other call
+ * or counting toward system accuracy win-rate.
+ */
+export function manualExitLockedCallInStore(params: {
+  section: LockedCallSection;
+  callId: string;
+  exitPrice?: number;
+  nowIso?: string;
+  filePath?: string;
+}): { updated: LockedSystemCall | null; alreadyClosed: boolean } {
+  const filePath = params.filePath || LOCKED_CALLS_FILE;
+  const store = readLockedStoreFromPath(filePath);
+  const idx = store.calls.findIndex(
+    (c) => c.section === params.section && c.id === params.callId
+  );
+  if (idx === -1) {
+    return { updated: null, alreadyClosed: false };
+  }
+  const existing = store.calls[idx];
+  if (existing.isClosed) {
+    return { updated: existing, alreadyClosed: true };
+  }
+  const nowIso = params.nowIso || new Date().toISOString();
+  const closed = applyManualExitToCallV2({
+    call: existing,
+    exitPrice: params.exitPrice,
+    nowIso,
+  });
+  const nextCalls = [...store.calls];
+  nextCalls[idx] = closed;
+  writeLockedStoreToPath(
+    {
+      ...store,
+      updatedAt: nowIso,
+      calls: nextCalls,
+    },
+    filePath
+  );
+  return { updated: closed, alreadyClosed: false };
+}
+
+export async function manualExitLockedCallOnServer(params: {
+  section: LockedCallSection;
+  market: SwingMarket;
+  language: ResearchLanguage;
+  callId: string;
+  exitPrice?: number;
+}): Promise<{ exitedCall: LockedSystemCall | null; desk: LockedDeskResponse }> {
+  const sectionKey = `${params.section}:INDIA`;
+  const prevTail = sectionSerialQueue.get(sectionKey) || Promise.resolve();
+
+  const job = prevTail
+    .catch(() => undefined)
+    .then(async () => {
+      const { updated } = manualExitLockedCallInStore({
+        section: params.section,
+        callId: params.callId,
+        exitPrice: params.exitPrice,
+      });
+      const desk = await runLockedDeskCore({
+        section: params.section,
+        market: params.market,
+        language: params.language,
+        evaluateNew: false,
+        triggerSource: 'sync',
+      });
+      return { exitedCall: updated, desk };
+    });
+
+  sectionSerialQueue.set(sectionKey, job);
+  return job;
 }
 
 export async function getLockedDeskCalls(params: {
@@ -899,23 +2600,40 @@ export async function getLockedDeskCalls(params: {
   market: SwingMarket;
   language: ResearchLanguage;
   evaluateNew?: boolean;
+  triggerSource?: LockedDeskTriggerSource;
 }): Promise<LockedDeskResponse> {
-  const key = `${params.section}:INDIA`;
-  const existing = activeMutex.get(key);
-  if (existing) {
-    return existing;
+  const evaluateNew = Boolean(params.evaluateNew);
+  const triggerSource: LockedDeskTriggerSource =
+    params.triggerSource || (evaluateNew ? 'manual' : 'sync');
+  const modeKey = `${params.section}:INDIA:${evaluateNew ? triggerSource : 'sync'}`;
+  const existingSameMode = activeMutex.get(modeKey);
+  if (existingSameMode) {
+    return existingSameMode;
   }
 
-  const job = runLockedDeskCore({
-    section: params.section,
-    market: params.market,
-    language: params.language,
-    evaluateNew: Boolean(params.evaluateNew),
-  }).finally(() => {
-    activeMutex.delete(key);
-  });
+  // Serialize sync vs evaluateNew jobs per section so two runs for the same section never race
+  const sectionKey = `${params.section}:INDIA`;
+  const prevTail = sectionSerialQueue.get(sectionKey) || Promise.resolve();
 
-  activeMutex.set(key, job);
+  const job = prevTail
+    .catch(() => undefined)
+    .then(() =>
+      runLockedDeskCore({
+        section: params.section,
+        market: params.market,
+        language: params.language,
+        evaluateNew,
+        triggerSource,
+      })
+    )
+    .finally(() => {
+      if (activeMutex.get(modeKey) === job) {
+        activeMutex.delete(modeKey);
+      }
+    });
+
+  activeMutex.set(modeKey, job);
+  sectionSerialQueue.set(sectionKey, job);
   return job;
 }
 
@@ -1127,7 +2845,7 @@ export async function analyzePortfolioHoldings(
       fetchCorporateActionsHistory(symbol, market),
     ]);
 
-    const currency: '₹' | '$' = '₹';
+    const currency: '₹' = '₹';
     const entryPrice = Number(h.entryPrice) > 0 ? Number(h.entryPrice) : m?.currentPrice || 0;
     const quantity = Number(h.quantity) > 0 ? Number(h.quantity) : 1;
 
