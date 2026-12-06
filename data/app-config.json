@@ -2,7 +2,7 @@
   "latestAppVersion": "1.1.0",
   "minRequiredVersion": "1.1.0",
   "forceUpdate": false,
-  "updateNotes": "24/7 automatic News Desk IST scheduler (no manual buttons); Live Tier-1 news with real Stock Price (CMP) & simple Hinglish summary; Clean 4-box Pending grid with single 09:12 IST lock note; Automatic background sync across News, Swing & Long Term desks.",
+  "updateNotes": "1-tap Share Direct APK link (WhatsApp/Anywhere) with instant download & install; Automatic update detection on every launch/resume with in-place APK upgrades; 24/7 automatic News Desk IST scheduler with live CMP & Hinglish summary.",
   "apiBaseUrl": "https://hd-deep-research.ai.studio",
   "announcement": "",
   "featuredTopics": [

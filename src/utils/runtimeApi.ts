@@ -1,4 +1,8 @@
-import { DEFAULT_SHARED_BACKEND_URL, RemoteAppConfig } from '../config/appConfig';
+import {
+  DEFAULT_SHARED_BACKEND_URL,
+  DIRECT_APK_DOWNLOAD_URL,
+  RemoteAppConfig,
+} from '../config/appConfig';
 import { authFetch } from './authSession';
 
 export function isBundledNativeApk(): boolean {
@@ -68,6 +72,25 @@ export async function fetchAppUpdateSync(
     return (await res.json()) as AppUpdateSyncResponse;
   }
 
+  // Prefer our own server-cached update metadata (avoids GitHub 60 req/hr rate limits on mobile networks)
+  try {
+    const serverBase = DEFAULT_SHARED_BACKEND_URL.replace(/\/+$/, '');
+    const serverRes = await fetch(`${serverBase}/api/app-update-info`, {
+      cache: 'no-store',
+    });
+    if (serverRes.ok) {
+      const serverData = (await serverRes.json()) as AppUpdateSyncResponse;
+      if (serverData && (serverData.latestReleaseTag || serverData.remoteConfig)) {
+        return {
+          ...serverData,
+          apkDownloadUrl: serverData.apkDownloadUrl || DIRECT_APK_DOWNLOAD_URL,
+        };
+      }
+    }
+  } catch {
+    // Fall through to GitHub public API fallback
+  }
+
   const base = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const [releaseRes, cfgRes] = await Promise.allSettled([
     fetch(`${base}/releases/latest`, { headers: GH_HEADERS, cache: 'no-store' }),
@@ -80,8 +103,8 @@ export async function fetchAppUpdateSync(
   let latestReleaseTag = '';
   let latestReleaseUrl = '';
   let releaseNotes = '';
-  let apkDownloadUrl = '';
-  let apkFileName = '';
+  let apkDownloadUrl = DIRECT_APK_DOWNLOAD_URL;
+  let apkFileName = 'HD-Deep-Research.apk';
   let apkSize = 0;
   if (releaseRes.status === 'fulfilled' && releaseRes.value.ok) {
     const rData = await releaseRes.value.json();

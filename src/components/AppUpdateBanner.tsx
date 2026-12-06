@@ -14,7 +14,7 @@ import {
 import { GitHubSyncStatus } from '../types';
 import {
   APP_VERSION,
-  DEFAULT_GITHUB_REPO_URL,
+  DIRECT_APK_DOWNLOAD_URL,
   formatVersionTag,
   isMandatoryApkUpdate,
   isNewerReleaseTag,
@@ -114,10 +114,7 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
     if (isSafeHttpsUrl(syncStatus?.apkDownloadUrl)) {
       return syncStatus!.apkDownloadUrl;
     }
-    if (isSafeHttpsUrl(syncStatus?.latestReleaseUrl)) {
-      return syncStatus!.latestReleaseUrl;
-    }
-    return `${DEFAULT_GITHUB_REPO_URL}/releases/latest`;
+    return DIRECT_APK_DOWNLOAD_URL;
   }, [syncStatus]);
 
   const isMandatoryLock =

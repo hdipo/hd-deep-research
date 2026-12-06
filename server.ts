@@ -186,6 +186,95 @@ async function startServer() {
     res.json({ ok: true, model: MODEL_FREE });
   });
 
+  // Permanent 1-tap direct APK download links (always serves latest GitHub Release APK, zero auth required)
+  const LATEST_APK_DIRECT_URL =
+    'https://github.com/hdipo/hd-deep-research/releases/latest/download/HD-Deep-Research.apk';
+  const sendDirectApkRedirect = (_req: express.Request, res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.redirect(302, LATEST_APK_DIRECT_URL);
+  };
+  app.get('/download', sendDirectApkRedirect);
+  app.get('/apk', sendDirectApkRedirect);
+
+  // Server-cached public update metadata for Android APKs (avoids GitHub 60 req/hr mobile IP rate limits)
+  let cachedAppUpdateInfo: { fetchedAt: number; payload: Record<string, unknown> } | null = null;
+  app.get('/api/app-update-info', async (_req, res) => {
+    const now = Date.now();
+    if (cachedAppUpdateInfo && now - cachedAppUpdateInfo.fetchedAt < 2 * 60 * 1000) {
+      res.setHeader('Cache-Control', 'public, max-age=60');
+      res.json(cachedAppUpdateInfo.payload);
+      return;
+    }
+
+    let remoteConfig: Record<string, unknown> | null = null;
+    try {
+      const cfgPath = path.resolve(__dirname, 'data', 'app-config.json');
+      if (fs.existsSync(cfgPath)) {
+        remoteConfig = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as Record<string, unknown>;
+      }
+    } catch {
+      remoteConfig = null;
+    }
+
+    let latestReleaseTag = '';
+    let latestReleaseUrl = 'https://github.com/hdipo/hd-deep-research/releases/latest';
+    let releaseNotes = '';
+    let apkFileName = 'HD-Deep-Research.apk';
+    let apkSize = 0;
+    try {
+      const rRes = await fetch('https://api.github.com/repos/hdipo/hd-deep-research/releases/latest', {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'HD-Deep-Research-Android-App',
+        },
+      });
+      if (rRes.ok) {
+        const rData = (await rRes.json()) as {
+          tag_name?: string;
+          html_url?: string;
+          body?: string;
+          assets?: Array<{ name?: string; size?: number }>;
+        };
+        latestReleaseTag = rData.tag_name || '';
+        latestReleaseUrl = rData.html_url || latestReleaseUrl;
+        releaseNotes = typeof rData.body === 'string' ? rData.body.trim() : '';
+        const apkAsset = (rData.assets || []).find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
+        if (apkAsset) {
+          apkFileName = apkAsset.name || 'HD-Deep-Research.apk';
+          apkSize = apkAsset.size || 0;
+        }
+      }
+    } catch {
+      // Keep fallback metadata
+    }
+
+    const basePublicUrl =
+      typeof remoteConfig?.apiBaseUrl === 'string' && remoteConfig.apiBaseUrl.startsWith('https://')
+        ? remoteConfig.apiBaseUrl.replace(/\/+$/, '')
+        : 'https://hd-deep-research.ai.studio';
+
+    const payload = {
+      latestCommitSha: '',
+      latestCommitMessage: '',
+      latestCommitDate: '',
+      hasWorkflow: true,
+      hasCapacitorConfig: true,
+      hasSharedData: false,
+      latestReleaseTag,
+      latestReleaseUrl,
+      releaseNotes,
+      apkDownloadUrl: `${basePublicUrl}/download`,
+      apkFileName,
+      apkSize,
+      remoteConfig,
+      syncedAt: new Date().toISOString(),
+    };
+
+    cachedAppUpdateInfo = { fetchedAt: now, payload };
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.json(payload);
+  });
+
   // Server-side password gate protecting all private /api/* routes (including /api/owner/*)
   mountAuthGate(app);
 

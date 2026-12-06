@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Copy,
   Download,
   Info,
   KeyRound,
   Lock,
+  MessageCircle,
   Moon,
   RefreshCw,
   Share2,
@@ -20,7 +22,7 @@ import {
 } from '../types';
 import {
   APP_VERSION,
-  DEFAULT_GITHUB_REPO_URL,
+  DIRECT_APK_DOWNLOAD_URL,
   RemoteAppConfig,
   formatVersionTag,
   isNewerReleaseTag,
@@ -87,20 +89,30 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
   const isNativeApk = isBundledNativeApk();
   const latestTag = pickHigherVersion(syncStatus?.latestReleaseTag, remoteConfig?.latestAppVersion);
   const hasUpdate = Boolean(latestTag && isNewerReleaseTag(latestTag, APP_VERSION));
-  const downloadUrl =
-    syncStatus?.apkDownloadUrl ||
-    syncStatus?.latestReleaseUrl ||
-    `${DEFAULT_GITHUB_REPO_URL}/releases/latest`;
+  const publicBaseUrl =
+    remoteConfig?.apiBaseUrl && remoteConfig.apiBaseUrl.startsWith('https://')
+      ? remoteConfig.apiBaseUrl.replace(/\/+$/, '')
+      : '';
+  const permanentDirectApkUrl = publicBaseUrl ? `${publicBaseUrl}/download` : DIRECT_APK_DOWNLOAD_URL;
+  const downloadUrl = syncStatus?.apkDownloadUrl || permanentDirectApkUrl;
+  const shareMessage = `HD Deep Research Android App Download & Install:\n${permanentDirectApkUrl}\n\nLink tap karte hi latest APK seedha download ho jayega. Install karke open karein (password owner se lein).`;
+  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(shareMessage)}`;
+
+  const handleCopyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(permanentDirectApkUrl);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 2400);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
 
   const handleShareApp = async () => {
-    const shareUrl =
-      typeof window !== 'undefined' && window.location.href.startsWith('http')
-        ? window.location.origin
-        : DEFAULT_GITHUB_REPO_URL;
     const shareData = {
-      title: 'HD Deep Research',
-      text: 'HD Deep Research (Private Access — password owner se lein)',
-      url: shareUrl,
+      title: 'HD Deep Research Android App',
+      text: 'HD Deep Research Android App — link tap karte hi latest APK seedha download aur install karein:',
+      url: permanentDirectApkUrl,
     };
 
     try {
@@ -113,9 +125,9 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
     }
 
     try {
-      await navigator.clipboard.writeText(`${shareData.text}\n${shareData.url}`);
+      await navigator.clipboard.writeText(shareMessage);
       setShareCopied(true);
-      setTimeout(() => setShareCopied(false), 2200);
+      setTimeout(() => setShareCopied(false), 2400);
     } catch {
       // Ignore clipboard permission errors
     }
@@ -364,30 +376,59 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
             </div>
           </section>
 
-          {/* 4. Share App */}
+          {/* 4. Share Direct APK Link */}
           <section className="space-y-2.5">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               <Share2 className="w-3.5 h-3.5" />
-              <span>Share App</span>
+              <span>Share App (Direct APK)</span>
             </div>
 
-            <button
-              type="button"
-              onClick={handleShareApp}
-              className="w-full inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors"
-            >
-              {shareCopied ? (
-                <>
-                  <Check className="w-4 h-4" />
-                  <span>App Link Copied!</span>
-                </>
-              ) : (
-                <>
-                  <Share2 className="w-4 h-4" />
-                  <span>Share HD Deep Research</span>
-                </>
-              )}
-            </button>
+            <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3 space-y-2.5">
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                Ye permanent link kisi ko bhi bhejein — tap karte hi hamesha latest APK seedha download hoga.
+              </p>
+
+              <button
+                type="button"
+                onClick={handleShareApp}
+                className="w-full inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>Share APK Anywhere</span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                {toSafeHttpUrl(whatsappShareUrl) && (
+                  <a
+                    href={toSafeHttpUrl(whatsappShareUrl) || undefined}
+                    target={isNativeApk ? undefined : '_blank'}
+                    rel={isNativeApk ? undefined : 'noopener noreferrer'}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>WhatsApp</span>
+                  </a>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleCopyShareLink}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors"
+                >
+                  {shareCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Link</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
           </section>
 
           {/* 5. About App */}

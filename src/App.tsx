@@ -30,7 +30,7 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { DEFAULT_GITHUB_REPO_URL, RemoteAppConfig } from './config/appConfig';
-import { fetchAppUpdateSync, resolveBackendApiBase } from './utils/runtimeApi';
+import { fetchAppUpdateSync, isBundledNativeApk, resolveBackendApiBase } from './utils/runtimeApi';
 import { clearAuthToken, setAuthToken, subscribeUnauthorized } from './utils/authSession';
 import { getIstDateIso, normalizeExchangeSymbol } from './utils/safeHelpers';
 import { isUiV2Enabled } from './utils/newsUiV2Config';
@@ -261,7 +261,7 @@ export default function App() {
 
   const checkForUpdates = useCallback(async (force = false) => {
     const now = Date.now();
-    if (!force && now - lastUpdateCheckRef.current < 10 * 60 * 1000) {
+    if (!force && now - lastUpdateCheckRef.current < 3 * 60 * 1000) {
       return;
     }
     const parsed = parseRepoOwnerAndName(DEFAULT_GITHUB_REPO_URL);
@@ -303,7 +303,13 @@ export default function App() {
     }
   }, []);
 
-  // Only check for updates once unlocked
+  // On native APK, also sync public GitHub remote config before login so apiBaseUrl stays fresh
+  useEffect(() => {
+    if (!isBundledNativeApk()) return;
+    checkForUpdates(true);
+  }, [checkForUpdates]);
+
+  // Check for updates once unlocked (and on tab focus / reconnect)
   useEffect(() => {
     if (authPhase !== 'unlocked') return;
     checkForUpdates(true);
@@ -469,17 +475,27 @@ export default function App() {
 
   if (authPhase === 'setup' || authPhase === 'locked' || ownerLoginPrompt) {
     return (
-      <PasswordGateScreen
-        mode={ownerLoginPrompt ? 'login' : authPhase === 'setup' ? 'setup' : 'login'}
-        ownerOnly={ownerLoginPrompt}
-        lockMessage={lockMessage}
-        darkMode={darkMode}
-        remoteConfig={remoteConfig}
-        onToggleDarkMode={() => setDarkMode((v) => !v)}
-        onCancelOwnerLogin={ownerLoginPrompt ? () => setOwnerLoginPrompt(false) : undefined}
-        onSwitchToLogin={() => setAuthPhase('locked')}
-        onAuthenticated={handleAuthenticated}
-      />
+      <>
+        {isBundledNativeApk() && (
+          <AppUpdateBanner
+            syncStatus={syncStatus}
+            remoteConfig={remoteConfig}
+            isCheckingUpdate={isCheckingUpdate}
+            onRecheckUpdate={() => checkForUpdates(true)}
+          />
+        )}
+        <PasswordGateScreen
+          mode={ownerLoginPrompt ? 'login' : authPhase === 'setup' ? 'setup' : 'login'}
+          ownerOnly={ownerLoginPrompt}
+          lockMessage={lockMessage}
+          darkMode={darkMode}
+          remoteConfig={remoteConfig}
+          onToggleDarkMode={() => setDarkMode((v) => !v)}
+          onCancelOwnerLogin={ownerLoginPrompt ? () => setOwnerLoginPrompt(false) : undefined}
+          onSwitchToLogin={() => setAuthPhase('locked')}
+          onAuthenticated={handleAuthenticated}
+        />
+      </>
     );
   }
 

@@ -7,6 +7,8 @@ export const DEFAULT_SHARED_BACKEND_URL = (
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL ||
   'https://hd-deep-research.ai.studio'
 ).trim();
+export const DIRECT_APK_DOWNLOAD_URL = `${DEFAULT_SHARED_BACKEND_URL.replace(/\/+$/, '')}/download`;
+export const GITHUB_LATEST_APK_URL = `${DEFAULT_GITHUB_REPO_URL}/releases/latest/download/HD-Deep-Research.apk`;
 
 export interface FeaturedTopic {
   category: string;
