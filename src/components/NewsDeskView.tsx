@@ -6,6 +6,7 @@ import {
   Briefcase,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Clock,
   Cloud,
@@ -462,6 +463,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
   const [selectedCall, setSelectedCall] = useState<NewsIntradayCall | null>(null);
   const [rulesModalOpen, setRulesModalOpen] = useState<boolean>(false);
   const [addedSymbol, setAddedSymbol] = useState<string | null>(null);
+  const [expandedEnglishIds, setExpandedEnglishIds] = useState<Record<string, boolean>>({});
 
   const [capitalInput, setCapitalInput] = useState<string>(() => {
     try {
@@ -784,6 +786,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
             : call.triggerPrice ?? call.entry ?? call.preOpenPrice ?? stockCmp;
     const isPositiveNetR = typeof call.netR === 'number' && call.netR >= 0;
     const simpleNewsPoint = buildSimpleNewsSummaryHinglish(call);
+    const isEnglishOpen = Boolean(expandedEnglishIds[call.id]);
 
     return (
       <article
@@ -897,15 +900,6 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
             </span>
           </div>
 
-          {/* Row 3: Crisp Hinglish Main Point + Original Headline & Source */}
-          <div className="space-y-0.5">
-            <p className="text-[12.5px] font-semibold text-slate-900 dark:text-white leading-snug">
-              {simpleNewsPoint}
-            </p>
-            <p className="text-[10.5px] text-slate-500 dark:text-slate-400 line-clamp-1 leading-snug">
-              {call.newsTitle} · <span className="font-medium">{call.newsSource}</span>
-            </p>
-          </div>
         </button>
 
         {/* Compact 4-Column Levels Strip (Single Row on Mobile & Desktop) */}
@@ -982,34 +976,46 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
         )}
 
         {/* Compact Single-Row Action Footer */}
-        <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setSelectedCall(call)}
-            className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-[11.5px] font-semibold transition-colors"
-          >
-            <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            <span>Details</span>
-            <ChevronRight className="w-3 h-3 opacity-70" />
-          </button>
+        <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSelectedCall(call)}
+              className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-[11.5px] font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span>Details</span>
+              <ChevronRight className="w-3 h-3 opacity-70" />
+            </button>
 
-          <div className="flex items-center gap-1.5">
-            {toSafeHttpUrl(call.newsUrl) && (
-              <a
-                href={toSafeHttpUrl(call.newsUrl) || undefined}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 min-h-[32px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[11.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-              >
-                <ExternalLink className="w-3 h-3" />
-                <span>News</span>
-              </a>
-            )}
+            <button
+              type="button"
+              aria-expanded={isEnglishOpen}
+              onClick={() =>
+                setExpandedEnglishIds((prev) => ({
+                  ...prev,
+                  [call.id]: !prev[call.id],
+                }))
+              }
+              className={`inline-flex items-center gap-1 min-h-[32px] px-2 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                isEnglishOpen
+                  ? 'border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <span>News</span>
+              <ChevronDown
+                className={`w-3 h-3 transition-transform ${isEnglishOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
             {!isTerminal && !isWatchlist && call.side === 'BUY' ? (
               <button
                 type="button"
                 onClick={() => handleAddToPortfolioClick(call)}
-                className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11.5px] font-semibold transition-colors shrink-0"
+                className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11.5px] font-semibold transition-colors shrink-0 whitespace-nowrap"
               >
                 {addedSymbol === call.symbol ? (
                   <>
@@ -1026,7 +1032,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
             ) : !isTerminal && !isWatchlist && call.side === 'SELL' ? (
               <span
                 title="Intraday F&O Short position — delivery Portfolio tracker me add nahi kiya jata"
-                className="inline-flex items-center gap-1 min-h-[30px] px-2 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/70 text-[10.5px] font-semibold text-red-700 dark:text-red-300 shrink-0"
+                className="inline-flex items-center gap-1 min-h-[30px] px-2 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/70 text-[10.5px] font-semibold text-red-700 dark:text-red-300 shrink-0 whitespace-nowrap"
               >
                 F&amp;O Short
               </span>
@@ -1034,14 +1040,39 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenDeepResearch(call.symbol)}
-                className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-blue-700 dark:text-blue-400 hover:underline min-h-[32px] px-1"
+                className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-blue-700 dark:text-blue-400 hover:underline min-h-[32px] px-1 whitespace-nowrap"
               >
                 <Search className="w-3 h-3" />
-                <span>Deep Check</span>
+                <span>Check</span>
               </button>
             )}
           </div>
         </div>
+
+        {/* Collapsible News Box (Opens on News Button Tap) */}
+        {isEnglishOpen && (
+          <div className="rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 px-2.5 py-2 space-y-1.5 text-[11.5px]">
+            <p className="font-semibold text-slate-900 dark:text-white leading-snug">
+              {simpleNewsPoint}
+            </p>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
+              {call.newsTitle}
+            </p>
+            {toSafeHttpUrl(call.newsUrl) && (
+              <div className="pt-0.5 flex items-center justify-end">
+                <a
+                  href={toSafeHttpUrl(call.newsUrl) || undefined}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+                >
+                  <span>Read full article</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            )}
+          </div>
+        )}
       </article>
     );
   };
