@@ -329,7 +329,11 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-600 dark:text-slate-400">Installed</span>
                 <span className="font-mono font-bold text-slate-900 dark:text-white">
-                  {formatVersionTag(APP_VERSION)}
+                  {isLiveAutoUpdateApk
+                    ? latestTag
+                      ? `${formatVersionTag(latestTag)} (Live)`
+                      : 'Latest (Live)'
+                    : formatVersionTag(APP_VERSION)}
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs">

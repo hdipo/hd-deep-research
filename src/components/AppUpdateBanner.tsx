@@ -21,7 +21,7 @@ import {
   pickHigherVersion,
   RemoteAppConfig,
 } from '../config/appConfig';
-import { isBundledNativeApk } from '../utils/runtimeApi';
+import { isBundledNativeApk, isNativeCapacitorApp } from '../utils/runtimeApi';
 import { toSafeHttpUrl } from '../utils/safeHelpers';
 
 interface AppUpdateBannerProps {
@@ -101,7 +101,8 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
     };
   }, []);
 
-  const isNativeApk = useMemo(() => isBundledNativeApk(), []);
+  const isBundledApk = useMemo(() => isBundledNativeApk(), []);
+  const isNativeApk = useMemo(() => isNativeCapacitorApp(), []);
 
   const latestVersion = useMemo(
     () => pickHigherVersion(syncStatus?.latestReleaseTag, remoteConfig?.latestAppVersion),
@@ -118,7 +119,7 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
   }, [syncStatus]);
 
   const isMandatoryLock =
-    isNativeApk && hasNewerApk && isMandatoryApkUpdate(latestVersion, APP_VERSION, remoteConfig);
+    isBundledApk && hasNewerApk && isMandatoryApkUpdate(latestVersion, APP_VERSION, remoteConfig);
 
   const highlights = useMemo(
     () => parseReleaseHighlights(remoteConfig?.updateNotes, syncStatus?.releaseNotes),
@@ -294,9 +295,11 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({
     );
   }
 
+  // Only prompt for APK download on legacy offline-bundled APKs that are behind latest release;
+  // live auto-updating APKs (v1.2.10+) and web sessions are always live-synced automatically.
   const showOptionalApkBanner =
+    isBundledApk &&
     hasNewerApk &&
-    Boolean(syncStatus?.apkDownloadUrl || isNativeApk) &&
     dismissedTag !== latestVersion;
 
   const announcement = (remoteConfig?.announcement || '').trim();
