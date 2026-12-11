@@ -3,17 +3,21 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
-import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
-  return {
-    plugins: [
-      react(),
-      tailwindcss(),
-      VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
-        manifest: {
+export default defineConfig(async ({command}) => {
+  const pwaPlugins =
+    command === 'build'
+      ? [
+          (await import('vite-plugin-pwa')).VitePWA({
+            registerType: 'autoUpdate',
+            includeAssets: [
+              'icon.svg',
+              'apple-touch-icon.png',
+              'pwa-192x192.png',
+              'pwa-512x512.png',
+              'pwa-maskable-512x512.png',
+            ],
+            manifest: {
           id: '/',
           name: 'HD Deep Research',
           short_name: 'HD Research',
@@ -88,7 +92,29 @@ export default defineConfig(() => {
           enabled: false,
           type: 'module',
         },
-      }),
+          }),
+        ]
+      : [
+          {
+            name: 'dev-pwa-register-stub',
+            resolveId(id: string) {
+              if (id === 'virtual:pwa-register') return '\0virtual:pwa-register';
+              return null;
+            },
+            load(id: string) {
+              if (id === '\0virtual:pwa-register') {
+                return 'export function registerSW() { return async () => {}; }';
+              }
+              return null;
+            },
+          },
+        ];
+
+  return {
+    plugins: [
+      react(),
+      tailwindcss(),
+      ...pwaPlugins,
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

@@ -11,13 +11,50 @@ declare global {
   }
 }
 
+const AUTO_HEAL_RELOAD_KEY = 'hd_auto_heal_reload_ts_v1';
+
+function triggerGuardedChunkAutoReload(): boolean {
+  try {
+    const now = Date.now();
+    const last = Number(sessionStorage.getItem(AUTO_HEAL_RELOAD_KEY) || '0');
+    if (Number.isFinite(last) && now - last < 30_000) {
+      return false;
+    }
+    sessionStorage.setItem(AUTO_HEAL_RELOAD_KEY, String(now));
+    window.location.reload();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isChunkLoadErrorMessage(msg: string): boolean {
+  const lower = (msg || '').toLowerCase();
+  return (
+    lower.includes('chunkloaderror') ||
+    lower.includes('loading chunk') ||
+    lower.includes('failed to fetch dynamically imported module') ||
+    lower.includes('importing a module script failed')
+  );
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    if (triggerGuardedChunkAutoReload()) {
+      event.preventDefault();
+    }
+  });
+}
+
 class RootErrorBoundary extends React.Component<
   { children: React.ReactNode },
-  { hasError: boolean; message: string }
+  { hasError: boolean; message: string; autoHealCount: number; recovering: boolean }
 > {
+  private retryTimer: number | null = null;
+
   constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { hasError: false, message: '' };
+    this.state = { hasError: false, message: '', autoHealCount: 0, recovering: false };
   }
 
   static getDerivedStateFromError(error: unknown) {
@@ -27,8 +64,44 @@ class RootErrorBoundary extends React.Component<
     };
   }
 
+  override componentDidCatch(error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error || '');
+    if (isChunkLoadErrorMessage(msg)) {
+      if (triggerGuardedChunkAutoReload()) {
+        return;
+      }
+    }
+    if (this.state.autoHealCount < 1) {
+      this.setState({ recovering: true });
+      this.retryTimer = window.setTimeout(() => {
+        this.setState((prev) => ({
+          hasError: false,
+          message: '',
+          recovering: false,
+          autoHealCount: prev.autoHealCount + 1,
+        }));
+      }, 350);
+    }
+  }
+
+  override componentWillUnmount() {
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
   override render() {
     if (this.state.hasError) {
+      if (this.state.recovering) {
+        return (
+          <div className="min-h-screen flex items-center justify-center bg-[#F6F7F9] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 p-6">
+            <div className="max-w-sm w-full rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-6 text-center">
+              <p className="text-sm font-semibold">Auto-healing screen...</p>
+            </div>
+          </div>
+        );
+      }
       return (
         <div className="min-h-screen flex items-center justify-center bg-[#F6F7F9] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 p-6">
           <div className="max-w-md w-full rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-6 space-y-3 text-center">

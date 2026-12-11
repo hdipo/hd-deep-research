@@ -7,7 +7,8 @@ export type NavTab =
   | 'swing'
   | 'long_term'
   | 'portfolio'
-  | 'news_desk';
+  | 'news_desk'
+  | 'events';
 
 export type ResearchLanguage = 'auto' | 'en' | 'hi' | 'hinglish';
 
@@ -875,6 +876,13 @@ export type NewsIntradayStatus =
   | 'SL_HIT'
   | 'NOT_TRIGGERED'
   | 'MISSED_MOVE'
+  | 'OUT_OF_RANGE'
+  | 'SL_TOUCHED_PRE_ENTRY'
+  | 'TARGET_TOUCHED_PRE_ENTRY'
+  | 'CIRCUIT_AT_ENTRY'
+  | 'SKIPPED_CAP'
+  | 'RR_FAILED_AT_ENTRY'
+  | 'DATA_MISSING_AT_ENTRY'
   | 'CLOSED_1515';
 
 export type NewsIntradaySide = 'BUY' | 'SELL';
@@ -907,6 +915,7 @@ export interface NewsIntradayCall {
   tradeDate: string; // YYYY-MM-DD (IST next trading day)
   symbol: string;
   companyName: string;
+  sector?: string; // Official Nifty 500 sector for v3.2 max-2-per-sector cap
   exchange: 'NSE' | 'BSE';
   side: NewsIntradaySide;
   category: NewsVerifiedCategory;
@@ -915,13 +924,23 @@ export interface NewsIntradayCall {
   newsUrl?: string;
   aiSummaryHinglish?: string;
   aiVerified?: boolean;
+  // Smart News Reaction Intelligence (multi-source + AI reaction + real Yahoo trend alignment)
+  sourceConfirmCount?: number;
+  confirmedSources?: string[];
+  aiReactionLabel?: 'STRONG_FOLLOW_THROUGH' | 'MODERATE_MOVE' | 'LIKELY_PRICED_IN' | 'FADE_RISK';
+  aiConvictionScore?: number; // 1-10 AI conviction that stock reacts strongly on NSE open
+  aiReactionNote?: string; // Crisp 1-line Hinglish why market should react
+  trendAligned?: boolean; // Real Yahoo EMA20/EMA50 daily trend aligns with BUY/SELL direction
+  ret5dPct?: number | null; // Real 5-day return % from Yahoo Finance daily candles
   newsTime: string; // ISO timestamp when source published news
   filterTime: string; // ISO timestamp when app processed news
   score: number; // 0-10
   scoreBreakdown: NewsScoreBreakdown;
   impactTag: NewsImpactTag;
-  // Levels: null while WATCHLIST/DRAFT ("Pending 09:12"), locked numbers once PENDING+
+  // Static levels locked at 09:12-09:14 IST (immutable for 90-day ledger; null while WATCHLIST/DRAFT)
   entry: number | null;
+  entryMin?: number | null; // Static entry range lower bound locked at 09:14
+  entryMax?: number | null; // Static entry range upper bound locked at 09:14
   sl: number | null;
   target: number | null;
   risk: number | null;
@@ -930,7 +949,7 @@ export interface NewsIntradayCall {
   qtyMultiplier: number; // 1.0 normal, 0.5 for PARTLY_PRICED or SELL on Nifty gap > +0.8%, 0.25 if both
   status: NewsIntradayStatus;
   statusReason?: string;
-  rank: number; // 999 for WATCHLIST/DRAFT, overwritten to 1..10 at Stage 2 lock
+  rank: number; // 999 for WATCHLIST/DRAFT, overwritten to 1..4 at 09:14 final lock
   rankScore: number;
   source: NewsIntradaySource; // MORNING | LIVE
   storyHash?: string;
@@ -973,8 +992,19 @@ export interface NewsRejectRecord {
   expiresAt: string; // createdAt + 90 days (Firestore TTL)
 }
 
+export interface NewsLedgerSkipCounts {
+  totalSkipped: number;
+  outOfRange: number;
+  skippedCap: number;
+  slTouchedPreEntry: number;
+  targetTouchedPreEntry: number;
+  circuitAtEntry: number;
+  rrFailedAtEntry: number;
+  dataMissingAtEntry: number;
+}
+
 export interface NewsLedgerMetrics {
-  decidedCount: number; // TARGET_HIT + SL_HIT + CLOSED_1515
+  decidedCount: number; // TARGET_HIT + SL_HIT + CLOSED_1515 ONLY
   winsCount: number;
   lossesCount: number;
   targetHitCount: number;
@@ -987,6 +1017,7 @@ export interface NewsLedgerMetrics {
   netR: number; // Sum of net R across decided calls
   breakEvenWinRate: number | null; // (1 + COST_R) / (1 + avgRR) * 100
   costR: number;
+  skipCounts?: NewsLedgerSkipCounts; // Separate v3.2 skip diagnostics (never counted in win rate)
   triggeredCount?: number; // Entry-only ledger triggered count (Part 2)
   rawAccuracyPct?: number | null; // TARGET_HIT / triggered * 100 (Part 2)
 }

@@ -739,16 +739,19 @@ export const OwnerControlModal: React.FC<OwnerControlModalProps> = ({
         ? window.location.origin
         : 'https://YOUR-CLOUD-RUN-URL';
     const guide = [
-      '# Cloud Scheduler Jobs (Asia/Kolkata IST) — Header: x-cron-secret: <CRON_SECRET>',
+      '# 0) ZERO-SLEEP 24/7 KEEP-ALIVE (Free UptimeRobot / cron-job.org / Cloud Scheduler — every 5 min, NO secret needed):',
+      `#    GET ${origin}/api/keepalive?sync=1`,
+      '',
+      '# Optional Cloud Scheduler Direct Tick Jobs (Asia/Kolkata IST) — Header: x-cron-secret: <CRON_SECRET>',
       `# 1) NIGHT_INGEST (every 15m 15:30-23:59 & 00:00-08:45): POST ${origin}/api/tick  {"mode":"NIGHT_INGEST"}`,
-      `# 2) PRE_OPEN (08:45, 09:12, 09:13, 09:16 Mon-Fri):       POST ${origin}/api/tick  {"mode":"PRE_OPEN"}`,
-      `# 3) MARKET (every 5m 09:20-15:30 Mon-Fri):               POST ${origin}/api/tick  {"mode":"MARKET"}`,
+      `# 2) PRE_OPEN (08:45, 09:12, 09:13, 09:14 Mon-Fri):       POST ${origin}/api/tick  {"mode":"PRE_OPEN"}`,
+      `# 3) MARKET (every 5m 09:15-15:30 Mon-Fri):               POST ${origin}/api/tick  {"mode":"MARKET"}`,
       `# 4) AUDIT (16:05 Mon-Fri):                               POST ${origin}/api/tick  {"mode":"AUDIT"}`,
     ].join('\n');
     try {
       await navigator.clipboard.writeText(guide);
       setCopiedCron(true);
-      showTempNotice('Cloud Scheduler /api/tick cron config clipboard me copy ho gayi.');
+      showTempNotice('24/7 Keep-Alive URL & Cloud Scheduler cron config clipboard me copy ho gayi.');
       setTimeout(() => setCopiedCron(false), 2500);
     } catch {
       setError('Clipboard copy block hua.');

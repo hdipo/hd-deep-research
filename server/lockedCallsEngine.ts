@@ -526,6 +526,258 @@ export function healLockedCallsStoreOnDisk(filePath = LOCKED_CALLS_FILE): {
   };
 }
 
+interface YahooDailyChartPayload {
+  meta?: {
+    regularMarketPrice?: number;
+    previousClose?: number;
+    regularMarketChangePercent?: number;
+    regularMarketDayHigh?: number;
+    regularMarketDayLow?: number;
+  };
+  timestamp?: number[];
+  indicators?: {
+    quote?: Array<{
+      high?: Array<number | null>;
+      low?: Array<number | null>;
+      close?: Array<number | null>;
+    }>;
+  };
+}
+
+/**
+ * Computes clean IST calendar days held between call creation and nowMs.
+ * Avoids 24h UTC clock-hour off-by-1 drift (e.g. 28 Nov 5:54 PM -> 08 Dec 9:40 AM = 10d, not 9d).
+ */
+export function computeIstCalendarDaysHeld(
+  calledAtIso: string,
+  nowMs: number = Date.now()
+): number {
+  const calledMs = Date.parse(calledAtIso);
+  if (Number.isNaN(calledMs)) return 0;
+  const calledKey = toIstDateKey(calledMs);
+  const nowKey = toIstDateKey(nowMs);
+  const [cy, cm, cd] = calledKey.split('-').map(Number);
+  const [ny, nm, nd] = nowKey.split('-').map(Number);
+  if (!cy || !cm || !cd || !ny || !nm || !nd) {
+    return Math.max(0, Math.floor((nowMs - calledMs) / (24 * 60 * 60 * 1000)));
+  }
+  const calledDayUtc = Date.UTC(cy, cm - 1, cd);
+  const nowDayUtc = Date.UTC(ny, nm - 1, nd);
+  return Math.max(0, Math.round((nowDayUtc - calledDayUtc) / (24 * 60 * 60 * 1000)));
+}
+
+/**
+ * Computes accurate previous trading session close and daily % change even when
+ * Yahoo Finance v8/finance/chart omits meta.previousClose during live NSE/BSE hours.
+ */
+export function computePrevCloseAndDayChangePct(params: {
+  currentPrice: number;
+  todayIst: string;
+  metaPreviousClose?: number;
+  metaRegularMarketChangePercent?: number;
+  validBars: Array<{ dateIso: string; close: number }>;
+}): { prevClose: number; dayChangePct: number } {
+  const {
+    currentPrice,
+    todayIst,
+    metaPreviousClose,
+    metaRegularMarketChangePercent,
+    validBars,
+  } = params;
+
+  let lastBeforeTodayClose = 0;
+  let lastBarClose = 0;
+  let prevBarClose = 0;
+
+  for (const bar of validBars) {
+    if (!Number.isFinite(bar.close) || bar.close <= 0) continue;
+    prevBarClose = lastBarClose || bar.close;
+    lastBarClose = bar.close;
+    if (bar.dateIso < todayIst) {
+      lastBeforeTodayClose = bar.close;
+    }
+  }
+
+  let prevClose = currentPrice;
+  if (typeof metaPreviousClose === 'number' && Number.isFinite(metaPreviousClose) && metaPreviousClose > 0) {
+    prevClose = round2(metaPreviousClose);
+  } else if (lastBeforeTodayClose > 0) {
+    prevClose = round2(lastBeforeTodayClose);
+  } else if (prevBarClose > 0) {
+    prevClose = round2(prevBarClose);
+  }
+
+  const dayChangePct =
+    typeof metaRegularMarketChangePercent === 'number' &&
+    Number.isFinite(metaRegularMarketChangePercent)
+      ? round2(metaRegularMarketChangePercent)
+      : prevClose > 0
+        ? round2(((currentPrice - prevClose) / prevClose) * 100)
+        : 0;
+
+  return { prevClose, dayChangePct };
+}
+
+/**
+ * Merges primary + optional alternate-exchange (.NS <-> .BO) Yahoo daily candles so
+ * Yahoo null-OHLC trading-day glitches (e.g. missing single-day bars) never drop SL/Target/High/Low checks,
+ * and incorporates live intraday regularMarketDayHigh/Low for today's candle.
+ */
+export function mergeYahooChartDailyCandles(params: {
+  primary: YahooDailyChartPayload | null;
+  alternate?: YahooDailyChartPayload | null;
+  sinceDateStr: string;
+  todayIst: string;
+}): {
+  candles: DailyCandle[];
+  currentPrice: number;
+  prevClose: number;
+  dayChangePct: number;
+  hadMissingPrimaryBars: boolean;
+} | null {
+  const active = params.primary || params.alternate;
+  if (!active) return null;
+
+  const extractBars = (payload: YahooDailyChartPayload | null | undefined) => {
+    const validAll: DailyCandle[] = [];
+    const nullDatesAfterSince = new Set<string>();
+    const timestamps = payload?.timestamp || [];
+    const quote = payload?.indicators?.quote?.[0];
+    if (!quote?.close || timestamps.length === 0) {
+      return { validAll, nullDatesAfterSince };
+    }
+    for (let i = 0; i < timestamps.length; i++) {
+      const tsMs = timestamps[i] * 1000;
+      const dateIso = toIstDateKey(tsMs);
+      const c = quote.close[i];
+      if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) {
+        if (dateIso > params.sinceDateStr) {
+          nullDatesAfterSince.add(dateIso);
+        }
+        continue;
+      }
+      const rawH = quote.high?.[i];
+      const rawL = quote.low?.[i];
+      const h = typeof rawH === 'number' && Number.isFinite(rawH) && rawH > 0 ? rawH : c;
+      const l = typeof rawL === 'number' && Number.isFinite(rawL) && rawL > 0 ? rawL : c;
+      validAll.push({
+        dateIso,
+        tsMs,
+        high: round2(Math.max(h, c)),
+        low: round2(Math.min(l, c)),
+        close: round2(c),
+      });
+    }
+    return { validAll, nullDatesAfterSince };
+  };
+
+  const prim = extractBars(params.primary);
+  const alt = extractBars(params.alternate);
+
+  const byDateAll = new Map<string, DailyCandle>();
+  for (const bar of prim.validAll) {
+    byDateAll.set(bar.dateIso, bar);
+  }
+  for (const bar of alt.validAll) {
+    if (!byDateAll.has(bar.dateIso)) {
+      byDateAll.set(bar.dateIso, bar);
+    }
+  }
+
+  const allSorted = Array.from(byDateAll.values()).sort((a, b) =>
+    a.dateIso.localeCompare(b.dateIso)
+  );
+  const lastValidClose = allSorted.length > 0 ? allSorted[allSorted.length - 1].close : 0;
+
+  const meta = params.primary?.meta || params.alternate?.meta || {};
+  const currentPrice = round2(
+    typeof meta.regularMarketPrice === 'number' &&
+      Number.isFinite(meta.regularMarketPrice) &&
+      meta.regularMarketPrice > 0
+      ? meta.regularMarketPrice
+      : lastValidClose
+  );
+  if (currentPrice <= 0) return null;
+
+  // Include live intraday high/low for today when today is strictly after the call date
+  if (params.todayIst > params.sinceDateStr) {
+    const dayH =
+      typeof meta.regularMarketDayHigh === 'number' &&
+      Number.isFinite(meta.regularMarketDayHigh) &&
+      meta.regularMarketDayHigh > 0
+        ? meta.regularMarketDayHigh
+        : currentPrice;
+    const dayL =
+      typeof meta.regularMarketDayLow === 'number' &&
+      Number.isFinite(meta.regularMarketDayLow) &&
+      meta.regularMarketDayLow > 0
+        ? meta.regularMarketDayLow
+        : currentPrice;
+
+    const existingToday = byDateAll.get(params.todayIst);
+    if (existingToday) {
+      byDateAll.set(params.todayIst, {
+        ...existingToday,
+        high: round2(Math.max(existingToday.high, dayH, currentPrice)),
+        low: round2(Math.min(existingToday.low, dayL, currentPrice)),
+        close: currentPrice,
+      });
+    } else if (dayH > 0 && dayL > 0 && params.primary?.meta?.regularMarketDayHigh) {
+      byDateAll.set(params.todayIst, {
+        dateIso: params.todayIst,
+        tsMs: Date.now(),
+        high: round2(Math.max(dayH, currentPrice)),
+        low: round2(Math.min(dayL, currentPrice)),
+        close: currentPrice,
+      });
+    }
+  }
+
+  const mergedSorted = Array.from(byDateAll.values()).sort((a, b) =>
+    a.dateIso.localeCompare(b.dateIso)
+  );
+  // Only inspect candles strictly AFTER the IST call issuance date to check first-hit SL/Target cleanly
+  const candles = mergedSorted.filter((b) => b.dateIso > params.sinceDateStr);
+
+  const { prevClose, dayChangePct } = computePrevCloseAndDayChangePct({
+    currentPrice,
+    todayIst: params.todayIst,
+    metaPreviousClose: meta.previousClose,
+    metaRegularMarketChangePercent: meta.regularMarketChangePercent,
+    validBars: mergedSorted,
+  });
+
+  return {
+    candles,
+    currentPrice,
+    prevClose,
+    dayChangePct,
+    hadMissingPrimaryBars: prim.nullDatesAfterSince.size > 0,
+  };
+}
+
+async function fetchYahooDailyChartRaw(
+  yahooSymbol: string,
+  range: string
+): Promise<YahooDailyChartPayload | null> {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+    yahooSymbol
+  )}?range=${range}&interval=1d`;
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/1.0)' },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      chart?: { result?: YahooDailyChartPayload[] };
+    };
+    return json.chart?.result?.[0] || null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchDailyCandlesSince(
   symbol: string,
   market: SwingMarket,
@@ -537,93 +789,50 @@ async function fetchDailyCandlesSince(
   dayChangePct: number;
 } | null> {
   const cleanSym = symbol.trim().toUpperCase().replace(/\.(NS|BO)$/i, '');
-  const yahooSymbol = market === 'BSE' ? `${cleanSym}.BO` : `${cleanSym}.NS`;
+  const primaryYahoo = market === 'BSE' ? `${cleanSym}.BO` : `${cleanSym}.NS`;
+  const altYahoo = market === 'BSE' ? `${cleanSym}.NS` : `${cleanSym}.BO`;
   const sinceMs = Date.parse(sinceIso);
   const daysBack = Number.isNaN(sinceMs)
     ? 90
     : Math.max(5, Math.ceil((Date.now() - sinceMs) / (24 * 60 * 60 * 1000)) + 5);
   const range = daysBack <= 30 ? '1mo' : daysBack <= 90 ? '3mo' : daysBack <= 180 ? '6mo' : '2y';
 
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-    yahooSymbol
-  )}?range=${range}&interval=1d`;
+  const sinceDateStr = Number.isNaN(sinceMs) ? '1970-01-01' : toIstDateKey(sinceMs);
+  const todayIst = toIstDateKey(Date.now());
 
   try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/1.0)' },
-      signal: AbortSignal.timeout(7000),
+    const primary = await fetchYahooDailyChartRaw(primaryYahoo, range);
+    const initialMerge = mergeYahooChartDailyCandles({
+      primary,
+      alternate: null,
+      sinceDateStr,
+      todayIst,
     });
-    if (!res.ok) return null;
 
-    const json = (await res.json()) as {
-      chart?: {
-        result?: Array<{
-          meta?: {
-            regularMarketPrice?: number;
-            previousClose?: number;
-            regularMarketChangePercent?: number;
-          };
-          timestamp?: number[];
-          indicators?: {
-            quote?: Array<{
-              high?: Array<number | null>;
-              low?: Array<number | null>;
-              close?: Array<number | null>;
-            }>;
-          };
-        }>;
+    // If primary failed OR had Yahoo null-OHLC trading-day bars, backfill cleanly from alternate exchange (.NS <-> .BO)
+    if (!initialMerge || initialMerge.hadMissingPrimaryBars) {
+      const alternate = await fetchYahooDailyChartRaw(altYahoo, range);
+      const merged = mergeYahooChartDailyCandles({
+        primary,
+        alternate,
+        sinceDateStr,
+        todayIst,
+      });
+      if (!merged) return null;
+      return {
+        candles: merged.candles,
+        currentPrice: merged.currentPrice,
+        prevClose: merged.prevClose,
+        dayChangePct: merged.dayChangePct,
       };
-    };
-
-    const result = json.chart?.result?.[0];
-    const meta = result?.meta;
-    const timestamps = result?.timestamp || [];
-    const quote = result?.indicators?.quote?.[0];
-    if (!meta || !quote?.close || timestamps.length === 0) return null;
-
-    const sinceDateStr = Number.isNaN(sinceMs)
-      ? '1970-01-01'
-      : toIstDateKey(sinceMs);
-
-    const candles: DailyCandle[] = [];
-    let lastValidClose = 0;
-    let prevValidClose = 0;
-
-    for (let i = 0; i < timestamps.length; i++) {
-      const c = quote.close[i];
-      if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
-      prevValidClose = lastValidClose || c;
-      lastValidClose = c;
-
-      const tsMs = timestamps[i] * 1000;
-      const dateIso = toIstDateKey(tsMs);
-      // Only inspect candles strictly AFTER the IST call issuance date to check first-hit SL/Target cleanly
-      if (dateIso > sinceDateStr) {
-        const h = typeof quote.high?.[i] === 'number' && Number.isFinite(quote.high[i] as number) ? (quote.high[i] as number) : c;
-        const l = typeof quote.low?.[i] === 'number' && Number.isFinite(quote.low[i] as number) ? (quote.low[i] as number) : c;
-        candles.push({
-          dateIso,
-          tsMs,
-          high: round2(Math.max(h, c)),
-          low: round2(Math.min(l, c)),
-          close: round2(c),
-        });
-      }
     }
 
-    const currentPrice = round2(meta.regularMarketPrice || lastValidClose);
-    const prevClose = round2(
-      meta.previousClose ||
-        (Math.abs(currentPrice - lastValidClose) > 0.01 ? lastValidClose : prevValidClose || currentPrice)
-    );
-    const dayChangePct =
-      typeof meta.regularMarketChangePercent === 'number'
-        ? round2(meta.regularMarketChangePercent)
-        : prevClose > 0
-          ? round2(((currentPrice - prevClose) / prevClose) * 100)
-          : 0;
-
-    return { candles, currentPrice, prevClose, dayChangePct };
+    return {
+      candles: initialMerge.candles,
+      currentPrice: initialMerge.currentPrice,
+      prevClose: initialMerge.prevClose,
+      dayChangePct: initialMerge.dayChangePct,
+    };
   } catch {
     return null;
   }
@@ -639,7 +848,7 @@ async function refreshActiveCallStatus(
   const nowMs = Date.now();
   const calledMs = Date.parse(call.calledAt) || nowMs;
   const expiryMs = Date.parse(call.expiryAt) || calledMs + call.expiryDays * 24 * 60 * 60 * 1000;
-  const daysHeld = Math.max(0, Math.floor((nowMs - calledMs) / (24 * 60 * 60 * 1000)));
+  const daysHeld = computeIstCalendarDaysHeld(call.calledAt, nowMs);
 
   const [feed, liveMetrics] = await Promise.all([
     fetchDailyCandlesSince(call.symbol, call.market, call.calledAt),
@@ -763,8 +972,16 @@ async function refreshActiveCallStatus(
   let closedDateLabel: string | undefined;
   let closedPrice: number | undefined;
   let closedReason: string | undefined;
-  let highest = Math.max(call.highestPriceSinceCall || call.entryPriceRef, feed.currentPrice);
-  let lowest = Math.min(call.lowestPriceSinceCall || call.entryPriceRef, feed.currentPrice);
+  let highest = Math.max(
+    call.entryPriceRef,
+    call.highestPriceSinceCall > 0 ? call.highestPriceSinceCall : call.entryPriceRef,
+    feed.currentPrice
+  );
+  let lowest = Math.min(
+    call.entryPriceRef,
+    call.lowestPriceSinceCall > 0 ? call.lowestPriceSinceCall : call.entryPriceRef,
+    feed.currentPrice
+  );
 
   // Walk chronological daily candles AFTER call date to verify honestly what hit FIRST (SL vs T1 vs T2)
   for (const bar of feed.candles) {
@@ -1290,6 +1507,12 @@ async function discoverStrictPicksCallsV2(params: {
       volumeRatio: m.volumeRatio,
     });
 
+    // Lock entryPriceRef to actual call-time market CMP (fallback to entryMid only if outside SL..T1)
+    const lockedEntryRef =
+      m.currentPrice > risk.stopLoss && m.currentPrice < risk.target1
+        ? round2(m.currentPrice)
+        : entryMid;
+
     return {
       id: `lock_${section}_${stock.stockMarket}_${stock.symbol}_${now.getTime()}`,
       section,
@@ -1305,7 +1528,7 @@ async function discoverStrictPicksCallsV2(params: {
       callExpiryLabel: section === 'long_term' ? '' : formatShortDate(expiryDate, true),
       expiryDays: section === 'long_term' ? 0 : risk.expiryDays,
       holdingWindow: section === 'long_term' ? 'Long Term (1Y+)' : risk.holdingWindow,
-      entryPriceRef: entryMid,
+      entryPriceRef: lockedEntryRef,
       entryMin: risk.entryMin,
       entryMax: risk.entryMax,
       stopLoss: risk.stopLoss,
@@ -1340,9 +1563,9 @@ async function discoverStrictPicksCallsV2(params: {
       currentPrice: m.currentPrice,
       dayChangePct: m.dayChangePct,
       liveReturnPct:
-        entryMid > 0 ? round2(((m.currentPrice - entryMid) / entryMid) * 100) : 0,
-      highestPriceSinceCall: m.currentPrice,
-      lowestPriceSinceCall: m.currentPrice,
+        lockedEntryRef > 0 ? round2(((m.currentPrice - lockedEntryRef) / lockedEntryRef) * 100) : 0,
+      highestPriceSinceCall: Math.max(lockedEntryRef, m.currentPrice),
+      lowestPriceSinceCall: Math.min(lockedEntryRef, m.currentPrice),
       daysHeld: 0,
       lastCheckedAt: nowIso,
       retentionUntil: new Date(
@@ -1625,6 +1848,12 @@ async function discoverNewHighConvictionCalls(params: {
       volumeRatio: m.volumeRatio,
     });
 
+    // Lock entryPriceRef to actual call-time market CMP (fallback to entryMid only if outside SL..T1)
+    const lockedEntryRef =
+      m.currentPrice > risk.stopLoss && m.currentPrice < risk.target1
+        ? round2(m.currentPrice)
+        : entryMid;
+
     return {
       id: `lock_${section}_${stock.stockMarket}_${stock.symbol}_${now.getTime()}`,
       section,
@@ -1640,7 +1869,7 @@ async function discoverNewHighConvictionCalls(params: {
       callExpiryLabel: section === 'long_term' ? '' : formatShortDate(expiryDate, true),
       expiryDays: section === 'long_term' ? 0 : risk.expiryDays,
       holdingWindow: section === 'long_term' ? 'Long Term (1Y+)' : risk.holdingWindow,
-      entryPriceRef: entryMid,
+      entryPriceRef: lockedEntryRef,
       entryMin: risk.entryMin,
       entryMax: risk.entryMax,
       stopLoss: risk.stopLoss,
@@ -1675,9 +1904,9 @@ async function discoverNewHighConvictionCalls(params: {
       currentPrice: m.currentPrice,
       dayChangePct: m.dayChangePct,
       liveReturnPct:
-        entryMid > 0 ? round2(((m.currentPrice - entryMid) / entryMid) * 100) : 0,
-      highestPriceSinceCall: m.currentPrice,
-      lowestPriceSinceCall: m.currentPrice,
+        lockedEntryRef > 0 ? round2(((m.currentPrice - lockedEntryRef) / lockedEntryRef) * 100) : 0,
+      highestPriceSinceCall: Math.max(lockedEntryRef, m.currentPrice),
+      lowestPriceSinceCall: Math.min(lockedEntryRef, m.currentPrice),
       daysHeld: 0,
       lastCheckedAt: nowIso,
       retentionUntil: new Date(
@@ -2125,6 +2354,20 @@ async function runLockedDeskCore(params: {
 
 let lockedAutoSchedulerStarted = false;
 let lockedAutoScanRunning = false;
+let lockedAutoScanStartedAtMs: number | null = null;
+const LOCKED_SCAN_STALE_LOCK_MS = 180_000;
+
+function releaseStaleLockedAutoScanLockIfNeeded(nowMs = Date.now()): void {
+  if (
+    lockedAutoScanRunning &&
+    lockedAutoScanStartedAtMs !== null &&
+    nowMs - lockedAutoScanStartedAtMs >= LOCKED_SCAN_STALE_LOCK_MS
+  ) {
+    console.warn('[LockedDeskAutoScanner] Auto-healing stale lockedAutoScanRunning lock (>180s).');
+    lockedAutoScanRunning = false;
+    lockedAutoScanStartedAtMs = null;
+  }
+}
 
 export function getLockedAutoScanScheduleSnapshot(): {
   lastAutoScanAtSwing?: string;
@@ -2155,8 +2398,11 @@ export function startLockedDeskAutoScheduler(): void {
   }
 
   const runTick = async (allowNewDiscovery: boolean) => {
+    releaseStaleLockedAutoScanLockIfNeeded();
     if (lockedAutoScanRunning) return;
+    const runStart = Date.now();
     lockedAutoScanRunning = true;
+    lockedAutoScanStartedAtMs = runStart;
     try {
       maybeRefreshOfficialNifty500InBackground().catch(() => undefined);
       const marketSession = getIndianMarketSessionState();
@@ -2191,7 +2437,10 @@ export function startLockedDeskAutoScheduler(): void {
     } catch (err) {
       console.error('[LockedDeskAutoScanner] Background scan error:', err);
     } finally {
-      lockedAutoScanRunning = false;
+      if (lockedAutoScanStartedAtMs === runStart) {
+        lockedAutoScanRunning = false;
+        lockedAutoScanStartedAtMs = null;
+      }
     }
   };
 
@@ -2205,6 +2454,109 @@ export function startLockedDeskAutoScheduler(): void {
     void runTick(true);
   }, LOCKED_AUTO_SCAN_INTERVAL_MINUTES * 60 * 1000);
   timer.unref();
+
+  // Independent 10-minute self-healing & live-price sync watchdog so Swing & Long-Term open calls
+  // stay updated automatically during market hours and after EOD close even without client pings.
+  const priceSyncWatchdog = setInterval(() => {
+    try {
+      healLockedCallsStoreOnDisk();
+    } catch {
+      // non-fatal store self-heal
+    }
+    try {
+      triggerWakeUpLockedDeskRefreshIfDue();
+    } catch {
+      // non-fatal background sync
+    }
+  }, LOCKED_WAKEUP_PRICE_SYNC_MS);
+  priceSyncWatchdog.unref();
+}
+
+const LOCKED_WAKEUP_PRICE_SYNC_MS = 10 * 60 * 1000;
+
+/**
+ * Wake-up helper invoked by /api/keepalive and the 10m background watchdog.
+ * - Runs Swing & Long Term new-call discovery at most once per 6h during live market hours.
+ * - ALSO keeps existing OPEN calls' live prices, high/low, SL, and Target fresh every ~10 min
+ *   during market hours (and captures post-close EOD prices once after 15:30 IST).
+ * Non-blocking so /api/keepalive always responds immediately.
+ */
+export function triggerWakeUpLockedDeskRefreshIfDue(): boolean {
+  const nowMs = Date.now();
+  releaseStaleLockedAutoScanLockIfNeeded(nowMs);
+  if (lockedAutoScanRunning) return false;
+  const marketSession = getIndianMarketSessionState(nowMs);
+  const store = readLockedStore();
+  const hasOpenCalls = store.calls.some((c) => !c.isClosed);
+
+  const evalSwing = shouldAutoScanIssueNewCalls({
+    isMarketOpen: marketSession.isOpen,
+    lastAutoScanAt: store.lastAutoScanAtSwing,
+  });
+  const evalLongTerm = shouldAutoScanIssueNewCalls({
+    isMarketOpen: marketSession.isOpen,
+    lastAutoScanAt: store.lastAutoScanAtLongTerm,
+  });
+
+  const lastUpdatedMs = store.updatedAt ? Date.parse(store.updatedAt) : NaN;
+  const isPriceSyncStale =
+    Number.isNaN(lastUpdatedMs) || nowMs - lastUpdatedMs >= LOCKED_WAKEUP_PRICE_SYNC_MS;
+
+  // Also capture one EOD sync after market close if store wasn't updated after last trading day close
+  const lastUpdatedIstDate = !Number.isNaN(lastUpdatedMs) ? toIstDateKey(lastUpdatedMs) : '';
+  const needsEodCloseSync =
+    !marketSession.isOpen &&
+    hasOpenCalls &&
+    isPriceSyncStale &&
+    Boolean(marketSession.lastTradingDate) &&
+    (lastUpdatedIstDate < marketSession.lastTradingDate ||
+      (lastUpdatedIstDate === marketSession.lastTradingDate &&
+        !Number.isNaN(lastUpdatedMs) &&
+        ((new Date(lastUpdatedMs + 5.5 * 60 * 60 * 1000).getUTCHours() * 60 +
+          new Date(lastUpdatedMs + 5.5 * 60 * 60 * 1000).getUTCMinutes()) <
+          15 * 60 + 30)));
+
+  const needsLivePriceSync = marketSession.isOpen && hasOpenCalls && isPriceSyncStale;
+
+  if (!evalSwing && !evalLongTerm && !needsLivePriceSync && !needsEodCloseSync) {
+    return false;
+  }
+
+  const runStart = nowMs;
+  lockedAutoScanRunning = true;
+  lockedAutoScanStartedAtMs = runStart;
+  void (async () => {
+    try {
+      maybeRefreshOfficialNifty500InBackground().catch(() => undefined);
+      if (evalSwing || needsLivePriceSync || needsEodCloseSync) {
+        await getLockedDeskCalls({
+          section: 'swing',
+          market: 'NSE',
+          language: 'hinglish',
+          evaluateNew: evalSwing,
+          triggerSource: evalSwing ? 'auto' : 'sync',
+        });
+      }
+      if (evalLongTerm || needsLivePriceSync || needsEodCloseSync) {
+        await getLockedDeskCalls({
+          section: 'long_term',
+          market: 'NSE',
+          language: 'hinglish',
+          evaluateNew: evalLongTerm,
+          triggerSource: evalLongTerm ? 'auto' : 'sync',
+        });
+      }
+    } catch (err) {
+      console.error('[LockedDeskAutoScanner] Keepalive wake-up scan error:', err);
+    } finally {
+      if (lockedAutoScanStartedAtMs === runStart) {
+        lockedAutoScanRunning = false;
+        lockedAutoScanStartedAtMs = null;
+      }
+    }
+  })();
+
+  return true;
 }
 
 export function validateReconcileCandidateCall(

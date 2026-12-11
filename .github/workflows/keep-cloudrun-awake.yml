@@ -2,29 +2,62 @@ name: Keep Cloud Run Awake & Sync News Desk
 
 on:
   schedule:
-    # Mon-Fri Indian market & pre-open hours (08:30-16:25 IST = 03:00-10:55 UTC): every 5 minutes
-    - cron: '*/5 3-10 * * 1-5'
-    # Off-hours daily (16:30-08:20 IST = 11:00-02:50 UTC): every 10 minutes
-    - cron: '*/10 0-2,11-23 * * *'
-    # Saturday & Sunday daytime (08:30-16:20 IST = 03:00-10:50 UTC): every 10 minutes
-    - cron: '*/10 3-10 * * 0,6'
+    # 24/7 anti-sleep heartbeat every 5 minutes (prevents Cloud Run scale-to-zero day & night)
+    - cron: '*/5 * * * *'
+    # Dedicated Mon-Fri pre-open lock warm-up at 09:11 IST (03:41 UTC) -> locks 09:12/09:14 Final Top-4 & opens 09:15 IST tracking
+    - cron: '41 3 * * 1-5'
   workflow_dispatch:
 
 concurrency:
   group: cloudrun-keepalive
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   ping-cloud-run:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 6
     steps:
-      - name: Ping HD Deep Research keep-alive endpoint
+      - name: Ping HD Deep Research keep-alive endpoint (24/7 anti-sleep + 09:12-09:15 IST precision lock)
+        env:
+          EXTRA_KEEPALIVE_URL: ${{ vars.APP_KEEPALIVE_URL }}
         run: |
-          HTTP_CODE=$(curl -sS -o /tmp/keepalive.json -w "%{http_code}" --max-time 25 "https://hd-deep-research.ai.studio/api/keepalive" || echo "000")
-          echo "HTTP_CODE=${HTTP_CODE}"
-          cat /tmp/keepalive.json 2>/dev/null || true
-          echo ""
-          if [ "$HTTP_CODE" = "404" ]; then
-            curl -sS --max-time 10 "https://hd-deep-research.ai.studio/api/health" || true
+          ping_url() {
+            local BASE_URL="${1%/}"
+            local TARGET="${BASE_URL}/api/keepalive?sync=1"
+            HTTP_CODE=$(curl -sS -o /tmp/keepalive.json -w "%{http_code}" --max-time 35 "$TARGET" || echo "000")
+            echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] ${TARGET} -> HTTP_CODE=${HTTP_CODE}"
+            cat /tmp/keepalive.json 2>/dev/null || true
+            echo ""
+            # If container just cold-booted, retry once after 6s so initial scan finishes cleanly
+            if grep -q '"warmingUp":true' /tmp/keepalive.json 2>/dev/null || [ "$HTTP_CODE" = "503" ] || [ "$HTTP_CODE" = "000" ]; then
+              sleep 6
+              HTTP_CODE=$(curl -sS -o /tmp/keepalive.json -w "%{http_code}" --max-time 35 "$TARGET" || echo "000")
+              echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] RETRY ${TARGET} -> HTTP_CODE=${HTTP_CODE}"
+              cat /tmp/keepalive.json 2>/dev/null || true
+              echo ""
+            fi
+          }
+
+          ping_all() {
+            ping_url "https://hd-deep-research.ai.studio"
+            if [ -n "$EXTRA_KEEPALIVE_URL" ]; then
+              ping_url "$EXTRA_KEEPALIVE_URL"
+            fi
+          }
+
+          ping_all
+
+          # Precision Mon-Fri 09:11-09:15 IST (03:41-03:45 UTC) hold-warm loop so 09:12-09:14 Final Top-4 Lock & 09:15 Market Open never miss
+          UTC_HM=$(date -u '+%H%M')
+          if [ "$UTC_HM" -ge "0340" ] && [ "$UTC_HM" -le "0344" ]; then
+            for TARGET_UTC in "03:42:05" "03:44:05" "03:45:03"; do
+              TARGET_EPOCH=$(date -u -d "$(date -u '+%Y-%m-%d') ${TARGET_UTC}" +%s)
+              NOW_EPOCH=$(date -u +%s)
+              WAIT_SEC=$((TARGET_EPOCH - NOW_EPOCH))
+              if [ "$WAIT_SEC" -gt 0 ] && [ "$WAIT_SEC" -le 180 ]; then
+                echo "Holding warm for ${TARGET_UTC} UTC (${WAIT_SEC}s)..."
+                sleep "$WAIT_SEC"
+                ping_all
+              fi
+            done
           fi

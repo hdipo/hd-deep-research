@@ -443,9 +443,9 @@ const PRO_MASTER_FORMULAS: PdfRuleItem[] = [
       'Target 1 = Entry_Mid + 1.5 x Risk (Book 30% profit & trail Stoploss up by 50% towards Entry). Target 2 = max(52W High, Entry_Mid + 3 x Risk) for remaining 70%.',
   },
   {
-    category: 'News Desk v3.1.1',
-    name: `Strict 1-Session Intraday News Desk (2-Stage Lock & Live ${formatIstMinutes24h(NEWS_DESK_CONFIG.LIVE_ENTRY_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.LIVE_ENTRY_END_MIN)})`,
-    target: `Morning window: previous trading day ${formatIstMinutes24h(NEWS_DESK_CONFIG.NIGHT_INGEST_START_MIN)} IST to ${formatIstMinutes24h(NEWS_DESK_CONFIG.MORNING_NEWS_CUTOFF_MIN)} IST (NSE holiday calendar). Night WATCHLIST cards show Pending ${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)}; Stage 1 (${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE1_DRAFT_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE1_DRAFT_END_MIN)}) shortlists hidden DRAFTs; Stage 2 (${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN)}) locks top ${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} with equilibrium pre-open price (1 Exact Entry + 1 SL + 1 Target, R:R >= ${NEWS_DESK_CONFIG.MIN_REAL_RR.toFixed(1)}); ${formatIstMinutes24h(NEWS_DESK_CONFIG.FALLBACK_LOCK_MIN)} fallback locks remaining drafts or moves unlocked cards to news_rejects. Separate Live News tab ingests from ${formatIstMinutes24h(NEWS_DESK_CONFIG.LIVE_INGEST_START_MIN)} with entries ${formatIstMinutes24h(NEWS_DESK_CONFIG.LIVE_ENTRY_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.LIVE_ENTRY_END_MIN)} (max ${NEWS_DESK_CONFIG.LIVE_MAX_DAILY_CALLS}/day, cross-tab guard). Mandatory ${formatIstMinutes24h(NEWS_DESK_CONFIG.HARD_EXIT_MIN)} hard exit and ${NEWS_DESK_CONFIG.RETENTION_DAYS}-day ledger.`,
+    category: `News Desk v${NEWS_DESK_CONFIG.SPEC_VERSION}`,
+    name: `Strict 1-Session Intraday News Desk (09:14 Final Top-4 Lock & ${formatIstMinutes24h(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN)} Open Static Range)`,
+    target: `Morning window: previous trading day ${formatIstMinutes24h(NEWS_DESK_CONFIG.NIGHT_INGEST_START_MIN)} IST to ${formatIstMinutes24h(NEWS_DESK_CONFIG.MORNING_NEWS_CUTOFF_MIN)} IST (NSE holiday calendar). Stage 2 (${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN)}) locks Final Rank 1-${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} with equilibrium pre-open price (Static Entry Range + Static SL + Static Target, R:R >= ${NEWS_DESK_CONFIG.MIN_REAL_RR.toFixed(1)}). Active immediately at ${formatIstMinutes24h(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN)}:00 IST market open (no 09:20 wait), day caps max ${NEWS_DESK_CONFIG.DAY_MAX_OPEN_TRADES} trades / <= ${NEWS_DESK_CONFIG.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% open risk / max ${NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR} per sector, ${NEWS_DESK_CONFIG.COST_R}R cost, mandatory ${formatIstMinutes24h(NEWS_DESK_CONFIG.HARD_EXIT_MIN)} hard exit, and ${NEWS_DESK_CONFIG.RETENTION_DAYS}-day ledger.`,
   },
   {
     category: 'Swing Expiry',
@@ -601,50 +601,50 @@ export function downloadNewsDeskRulesV3Pdf(maybeCfg?: NewsDeskQuantConfig | unkn
         `Agar poora market gir raha ho (Nifty ${niftyMinGapStr} se neeche ya VIX = market darr > ${cfg.MARKET_FILTER_MAX_INDIA_VIX}) to BUY nahi lete. News ke baad price pehle hi zyada bhaag chuka ho (> ${cfg.POST_NEWS_MOVE_MAX_ATR}x ATR ya gap >= ${cfg.PRICED_IN_GAP_ATR_MULT}x ATR%), ya khabar ke ulta chale (BUY me ${buyIgnoredPctStr} / SELL me ${sellIgnoredPctStr}), ya SELL se pehle hi ${sellDroppedAtrStr}x ATR gir chuka ho to us stock ko chhod do. Pichle ${cfg.TEN_DAY_LOOKBACK_DAYS} din me stock news ki direction me pehle hi ${tenDayMaxAtrShortStr}x ATR se zyada chal chuka ho to use chhod do; ${tenDayLeftAtrShortStr}x se ${tenDayMaxAtrShortStr}x ATR ho to sirf score ${partlyPricedScoreShortStr} ya zyada par lo.`,
     },
     {
-      category: '5. Levels & Execution',
-      name: `1 Exact Entry + 1 SL + 1 Target (R:R >= ${minRrStr}) | ${entryStart24}-${entryEnd24} Trigger | ${hardExit24} Exit`,
+      category: '5. Levels & 09:15 Entry',
+      name: `Static Entry Range + SL + Target (R:R >= ${minRrStr}) | Open ${entryStart24}:00 (+${cfg.ENTRY_CHECK_GRACE_SEC}s) | ${hardExit24} Exit`,
       target:
-        `Entry offset ${entryAtrOffsetStr}x ATR, Risk clamped ${riskMinAtrStr}-${riskMaxAtrStr}x ATR (base ${riskBaseAtrStr}x ATR), Target ${targetRiskMultStr}x Risk, tick-rounded (Rs. ${tickSizeStr}) with Prev-Day High/Low path-clear check and minimum Real R:R >= ${minRrStr}. The ${marketOpen24}-${entryStart24} opening candle is ignored for triggers (spike >= ${cfg.PRE_0920_SPIKE_MAX_TARGET_PCT}% to target = MISSED_MOVE). Trigger requires live price within ${cfg.TRIGGER_CHASE_MAX_ATR_MULT}x ATR of Entry between ${entryStart24} and ${entryEnd24}. If SL and Target hit in the same ${cfg.MARKET_BAR_INTERVAL_MIN}-min bar, SL_HIT takes priority. Unfilled morning calls expire as NOT_TRIGGERED; all active positions force-close at ${hardExit24} IST.`,
+        `09:12-09:14 Static Lock: Entry = PreOpen +/- ${entryAtrOffsetStr}x ATR (with Static Entry Range), Risk = ${riskBaseAtrStr}x ATR (clamped ${riskMinAtrStr}-${riskMaxAtrStr}x ATR), Target = ${targetRiskMultStr}x Risk, tick-rounded (Rs. ${tickSizeStr}) after Prev-Day High/Low path-clear check (R:R >= ${minRrStr}). Active immediately at ${entryStart24}:00 IST market open (no 09:20 wait; ${cfg.ENTRY_CHECK_GRACE_SEC}s delay). Triggers as soon as live price / 5m bar trades inside locked Static Entry Range (|LTP - Entry| <= ${cfg.TRIGGER_CHASE_MAX_ATR_MULT}x ATR AND BUY: LTP >= PreOpen; SELL: LTP <= PreOpen). Skip statuses: OUT_OF_RANGE (untouched till ${hardExit24}), SL_TOUCHED_PRE_ENTRY / TARGET_TOUCHED_PRE_ENTRY (gap-away touch without range fill), CIRCUIT_AT_ENTRY. On valid fill, 09:14 locked Entry Range, SL & Target stay 100% STATIC in the 90-day ledger. Same ${cfg.MARKET_BAR_INTERVAL_MIN}-min bar hitting SL & Target = SL_HIT; open trades close at ${hardExit24} IST (CLOSED_1515).`,
       simpleNote:
-        `Har call me sirf 1 Entry, 1 SL (Stoploss = maximum nuksaan ki seema) aur 1 Target (${targetRiskMultStr}x risk) hota hai, jisme R:R (Risk-Reward) kam se kam 1:${minRrStr} hota hai. Shuru ke ${openingIgnoreMins} minute (${marketOpen12} se ${entryStart12}) entry nahi lete, aur ${hardExit12} par har open trade band kar dete hain.`,
+        `09:14 par har call ki Static Entry Range, SL aur Target (${targetRiskMultStr}x risk, kam se kam R:R 1:${minRrStr}) lock ho jate hain aur static rehte hain. ${entryStart12} market open par turant Static Entry Range active ho jati hai (${cfg.ENTRY_CHECK_GRACE_SEC} sec delay, koi 09:20 wait nahi), aur ${hardExit12} par sab open trades band kar diye jate hain.`,
     },
     {
-      category: '6. Live News & Day Risk',
-      name: `Live News (${liveIngest24} Ingest, ${liveStart24}-${liveEnd24} Entry, Max ${cfg.LIVE_MAX_DAILY_CALLS}/Day) | ${cfg.RETENTION_DAYS}d Ledger`,
+      category: '6. Day Caps & 90d Ledger',
+      name: `Max ${cfg.DAY_MAX_OPEN_TRADES} Trades | <= ${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% Risk | Max ${cfg.DAY_MAX_TRADES_PER_SECTOR}/Sector | ${costRStr}R Cost`,
       target:
-        `Live news ingest ${liveIngest24} se chalu hota hai, par entry sirf ${liveStart24} se ${liveEnd24} ke beech (max ${cfg.LIVE_MAX_DAILY_CALLS} calls/day, cross-tab guard blocks any stock already in Morning list). Risk % defaults to ${defaultRiskPctStr}% (max ${maxRiskPctStr}%). STOP FOR TODAY triggers at ${cfg.DAY_MAX_SL_HITS} SL hits, <= ${maxLossRStr}R net loss, or <= ${maxLossCapPctStr} capital (${costRStr}R cost per trade). Win Rate shows Insufficient data until >= ${cfg.MIN_WINRATE_SAMPLE_SIZE} decided trades (TARGET_HIT, SL_HIT, CLOSED_1515) in the ${cfg.RETENTION_DAYS}-day ledger.`,
+        `From ${entryStart24}:00 IST in strict rank order: max ${cfg.DAY_MAX_OPEN_TRADES} filled trades/day, total open risk <= ${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital, and max ${cfg.DAY_MAX_TRADES_PER_SECTOR} trades from any single sector (excess valid calls marked SKIPPED_CAP). Live Breaking News is ${cfg.LIVE_NEWS_ENABLED ? `ENABLED (${liveStart24}-${liveEnd24}, max ${cfg.LIVE_MAX_DAILY_CALLS}/day)` : 'DISABLED (LIVE_NEWS_ENABLED=false)'}. Risk % defaults to ${defaultRiskPctStr}% (max ${maxRiskPctStr}%). STOP FOR TODAY triggers at ${cfg.DAY_MAX_SL_HITS} SL hits, <= ${maxLossRStr}R net loss, or <= ${maxLossCapPctStr} capital (${costRStr}R cost per trade). Win Rate uses ONLY TARGET_HIT, SL_HIT, CLOSED_1515 (min ${cfg.MIN_WINRATE_SAMPLE_SIZE} decided trades); skip statuses (OUT_OF_RANGE, SKIPPED_CAP, etc.) are counted separately in the ${cfg.RETENTION_DAYS}-day ledger.`,
       simpleNote:
-        `Chalte market ki khabar ${liveIngest12} se track hoti hai, par entry ${liveStart12} ke baad aur ${liveEnd12} se pehle din me sirf ${cfg.LIVE_MAX_DAILY_CALLS} baar milti hai. Ek din me ${cfg.DAY_MAX_SL_HITS} SL hit, ${maxLossRAbsStr}R nuksaan, ya ${maxLossCapPctAbsStr} capital nuksaan (har trade par ${costRStr}R cost) ho to STOP FOR TODAY. ${cfg.RETENTION_DAYS} din ka record (TTL = ${cfg.RETENTION_DAYS} din tak save) rakhte hain aur ${cfg.MIN_WINRATE_SAMPLE_SIZE} poore trades se pehle Win Rate nahi dikhate.`,
+        `${entryStart12} open se rank order me max ${cfg.DAY_MAX_OPEN_TRADES} trades fill honge (total risk <= ${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital, ek sector se max ${cfg.DAY_MAX_TRADES_PER_SECTOR} trades); baaki valid calls SKIPPED_CAP hongi. Ek din me ${cfg.DAY_MAX_SL_HITS} SL hit, ${maxLossRAbsStr}R nuksaan, ya ${maxLossCapPctAbsStr} capital nuksaan (har trade par ${costRStr}R cost) par STOP FOR TODAY. Win Rate sirf poore trades (Target, SL, ${hardExit24}) se gina jata hai; skip calls alag count hoti hain.`,
     },
   ];
 
   const pdf = new PdfBuilder();
   const nowLabel = fmtPdfDateTime(new Date().toISOString());
   pdf.addBanner(
-    'Intraday News Desk - Master Spec v3.1.1 Rules',
-    'NSE / BSE (INR) | Asia/Kolkata IST | Strict 1-Session Intraday (1 Entry + 1 SL + 1 Target)',
+    `Intraday News Desk - Master Spec v${cfg.SPEC_VERSION} Rules`,
+    'NSE / BSE (INR) | Asia/Kolkata IST | 09:14 Static Top-4 & 09:15 Open Entry Range',
     `Generated: ${nowLabel}`
   );
   pdf.addHighlights([
     { label: 'MORNING CUTOFF', value: `${nightStart24} -> ${cutoff24}` },
     { label: 'LOCK WINDOW', value: `${stage2Start24}-${stage2End24}`, subValue: `fallback ${fallback24}` },
     {
-      label: 'LIVE NEWS CAP',
-      value: `${liveStart24}-${liveEnd24}`,
-      subValue: `max ${cfg.LIVE_MAX_DAILY_CALLS} per day`,
+      label: '09:15 ENTRY & CAPS',
+      value: `${entryStart24}:00 (+${cfg.ENTRY_CHECK_GRACE_SEC}s)`,
+      subValue: `max ${cfg.DAY_MAX_OPEN_TRADES} | <=${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% | ${cfg.DAY_MAX_TRADES_PER_SECTOR}/sec`,
     },
     {
-      label: 'HARD EXIT & LEDGER',
+      label: 'HARD EXIT & COST',
       value: hardExit24,
-      subValue: `${cfg.RETENTION_DAYS}-day TTL`,
+      subValue: `${cfg.RETENTION_DAYS}d TTL | ${costRStr}R cost`,
     },
   ]);
-  pdf.addSectionTitle('Master Spec v3.1.1 Rules (Zero Defaults | Immutable Locked Levels)');
+  pdf.addSectionTitle(`Master Spec v${cfg.SPEC_VERSION} Rules (Zero Defaults | 09:14 Static Lock -> 09:15 Entry)`);
   pdf.addRulesList(rules);
 
   const datePart = getIstDateIso();
   pdf.finalizeAndSave(
-    `HD-Intraday-News-v3.1.1-Rules-${datePart}.pdf`,
+    `HD-Intraday-News-v${cfg.SPEC_VERSION}-Rules-${datePart}.pdf`,
     'Educational research only, SEBI registered advisory nahi.'
   );
 }

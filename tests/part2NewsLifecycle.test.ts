@@ -193,14 +193,18 @@ async function run(): Promise<void> {
     assert.equal(active[0].symbol, 'RELIANCE');
     assert.equal(active[0].status, 'PENDING');
 
-    // Card copy at 09:15 (09:12-09:20) and 09:25 (09:20-11:00)
+    // Card copy at 09:14 (locked, waiting for 09:15 open), 09:15 & 09:25 (Static Entry Range live), and 15:15 (hard exit -> null)
     assert.equal(
-      getLifecycleCardGuidanceTextV2({ call: active[0], serverMinutesIst: 9 * 60 + 15 }),
-      'Entry 09:20 se check hogi (window 09:20-11:00)'
+      getLifecycleCardGuidanceTextV2({ call: active[0], serverMinutesIst: 9 * 60 + 14 }),
+      '09:14 Final Locked — 09:15 market open par Static Entry Range active hogi.'
     );
     assert.equal(
-      getLifecycleCardGuidanceTextV2({ call: active[0], serverMinutesIst: 9 * 60 + 25 }),
-      'Strong entry ka wait, 11:00 tak'
+      getLifecycleCardGuidanceTextV2({ call: active[0], serverMinutesIst: 9 * 60 + 15 }),
+      'Static Entry Range (09:15–15:15) live chal rahi hai.'
+    );
+    assert.equal(
+      getLifecycleCardGuidanceTextV2({ call: active[0], serverMinutesIst: 15 * 60 + 15 }),
+      null
     );
 
     // INFY failed guard -> removed from active list -> present in news_wait_1d with doc ID {tradeDate}_{SYMBOL}

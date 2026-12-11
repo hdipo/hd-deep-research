@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -63,6 +63,25 @@ const SECTION_LABELS: Record<TradingSection | 'avoid', string> = {
 };
 
 const QUICK_SYMBOLS = ['TATASTEEL', 'TRENT', 'BEL', 'HAL', 'HDFCBANK'];
+
+interface StockSearchSuggestionItem {
+  symbol: string;
+  bseCode?: string;
+  name: string;
+  sector: string;
+  exchange: 'NSE' | 'BSE';
+  mktCapCr: number;
+  matchType: 'exact' | 'prefix' | 'alias' | 'contains' | 'spelling';
+  matchedVia?: string;
+  score: number;
+}
+
+interface StockSearchApiResponse {
+  query: string;
+  totalUniverseCount: number;
+  didYouMean: StockSearchSuggestionItem | null;
+  suggestions: StockSearchSuggestionItem[];
+}
 
 function formatPrice(val: number, _currency: '₹' = '₹'): string {
   if (!Number.isFinite(val) || val <= 0) return '—';
@@ -231,6 +250,14 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [recentOpen, setRecentOpen] = useState(false);
   const [addedFeedback, setAddedFeedback] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<StockSearchSuggestionItem[]>([]);
+  const [didYouMean, setDidYouMean] = useState<StockSearchSuggestionItem | null>(null);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [searchingList, setSearchingList] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const [autoCorrectedNote, setAutoCorrectedNote] = useState<string | null>(null);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const suppressNextSearchRef = useRef(false);
 
   useEffect(() => {
     if (userSettings?.language) setLanguage(userSettings.language);
@@ -245,16 +272,73 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [detailOpen]);
 
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+        setHighlightedIndex(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (suppressNextSearchRef.current) {
+      suppressNextSearchRef.current = false;
+      return;
+    }
+    if (trimmed.length < 2) {
+      setSuggestions([]);
+      setDidYouMean(null);
+      setSearchingList(false);
+      setHighlightedIndex(-1);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setSearchingList(true);
+      try {
+        const apiBase = resolveBackendApiBase(remoteConfig?.apiBaseUrl);
+        const res = await authFetch(
+          `${apiBase}/api/stocks/search?q=${encodeURIComponent(trimmed)}&limit=8`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as StockSearchApiResponse;
+        if (controller.signal.aborted) return;
+        setSuggestions(Array.isArray(data.suggestions) ? data.suggestions : []);
+        setDidYouMean(data.didYouMean || null);
+        setHighlightedIndex(-1);
+        setDropdownOpen(true);
+      } catch {
+        // Ignore aborted or transient search errors
+      } finally {
+        if (!controller.signal.aborted) setSearchingList(false);
+      }
+    }, 150);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, remoteConfig?.apiBaseUrl]);
+
   const activeReport =
     reports.find((r) => r.id === activeReportId) || reports[0] || null;
 
-  const runDeepResearch = async (targetQuery: string) => {
+  const runDeepResearch = async (targetQuery: string, originalTyped?: string) => {
     const clean = targetQuery.trim();
     if (!clean || isLoading) return;
 
+    setDropdownOpen(false);
+    setHighlightedIndex(-1);
     setIsLoading(true);
     setError(null);
     setAddedFeedback(null);
+    setAutoCorrectedNote(null);
     setDetailOpen(false);
 
     try {
@@ -277,7 +361,19 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
       const report = data as StockDeepReport;
       onSaveReport(report);
       setActiveReportId(report.id);
+      suppressNextSearchRef.current = true;
       setQuery(report.symbol);
+
+      const typedNorm = (originalTyped || clean).trim().toUpperCase();
+      const resolvedNorm = report.symbol.trim().toUpperCase();
+      if (
+        typedNorm &&
+        resolvedNorm &&
+        typedNorm !== resolvedNorm &&
+        !report.companyName.toUpperCase().startsWith(typedNorm)
+      ) {
+        setAutoCorrectedNote(`Spelling corrected: "${originalTyped || clean}" → ${report.symbol} (${report.companyName})`);
+      }
     } catch (err) {
       setError(
         err instanceof Error
@@ -310,8 +406,42 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
     }
   }, [pendingSymbol]);
 
+  const handleSelectSuggestion = (item: StockSearchSuggestionItem) => {
+    const typedBefore = query.trim();
+    const chosen =
+      item.exchange === 'BSE' && item.bseCode && !/^[A-Z0-9&-]{2,}$/.test(item.symbol)
+        ? item.bseCode
+        : item.symbol;
+    suppressNextSearchRef.current = true;
+    setQuery(chosen);
+    setDropdownOpen(false);
+    setHighlightedIndex(-1);
+    void runDeepResearch(chosen, typedBefore);
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!dropdownOpen || suggestions.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => (prev + 1) % suggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => (prev <= 0 ? suggestions.length - 1 : prev - 1));
+    } else if (e.key === 'Escape') {
+      setDropdownOpen(false);
+      setHighlightedIndex(-1);
+    } else if (e.key === 'Enter' && highlightedIndex >= 0 && suggestions[highlightedIndex]) {
+      e.preventDefault();
+      handleSelectSuggestion(suggestions[highlightedIndex]);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (highlightedIndex >= 0 && dropdownOpen && suggestions[highlightedIndex]) {
+      handleSelectSuggestion(suggestions[highlightedIndex]);
+      return;
+    }
     void runDeepResearch(query);
   };
 
@@ -383,15 +513,138 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-2.5">
           <div className="flex flex-col sm:flex-row gap-2">
-            <div className="relative flex-1">
+            <div ref={searchBoxRef} className="relative flex-1">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setAutoCorrectedNote(null);
+                  if (e.target.value.trim().length >= 2) setDropdownOpen(true);
+                }}
+                onFocus={() => {
+                  if (suggestions.length > 0 && query.trim().length >= 2) {
+                    setDropdownOpen(true);
+                  }
+                }}
+                onKeyDown={handleSearchKeyDown}
+                autoComplete="off"
+                spellCheck={false}
                 placeholder="Search NSE/BSE stock or 6-digit code (e.g. HDFCBANK, TCS, 500180)"
-                className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                className="w-full min-h-[44px] pl-10 pr-9 rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
               />
+              {query.length > 0 && !isLoading && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setSuggestions([]);
+                    setDidYouMean(null);
+                    setDropdownOpen(false);
+                    setAutoCorrectedNote(null);
+                  }}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {dropdownOpen && (suggestions.length > 0 || searchingList) && (
+                <div
+                  role="listbox"
+                  aria-label="Stock suggestions"
+                  className="absolute left-0 right-0 top-[calc(100%+6px)] z-40 rounded-xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-700 shadow-lg overflow-hidden"
+                >
+                  {didYouMean && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleSelectSuggestion(didYouMean);
+                      }}
+                      className="w-full px-3.5 py-2 text-left bg-amber-50/90 dark:bg-amber-950/40 hover:bg-amber-100/80 dark:hover:bg-amber-950/60 border-b border-amber-200/70 dark:border-amber-900/50 flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <span className="text-xs text-amber-900 dark:text-amber-200 truncate">
+                        Did you mean{' '}
+                        <strong className="font-bold text-amber-950 dark:text-white">
+                          {didYouMean.symbol}
+                        </strong>{' '}
+                        ({didYouMean.name})?
+                      </span>
+                      <span className="text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300 shrink-0">
+                        Use
+                      </span>
+                    </button>
+                  )}
+
+                  {searchingList && suggestions.length === 0 ? (
+                    <div className="px-3.5 py-3 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Searching NSE & BSE stocks...</span>
+                    </div>
+                  ) : (
+                    <ul className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70">
+                      {suggestions.map((item, idx) => {
+                        const isActive = idx === highlightedIndex;
+                        return (
+                          <li key={`${item.exchange}-${item.symbol}-${item.bseCode || idx}`}>
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={isActive}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                handleSelectSuggestion(item);
+                              }}
+                              onMouseEnter={() => setHighlightedIndex(idx)}
+                              className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 transition-colors ${
+                                isActive
+                                  ? 'bg-blue-50 dark:bg-blue-950/50'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-sm font-bold text-slate-900 dark:text-white">
+                                    {item.symbol}
+                                  </span>
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                    {item.exchange}
+                                  </span>
+                                  {item.bseCode && (
+                                    <span className="text-[10px] tabular-nums text-slate-400 dark:text-slate-500">
+                                      {item.bseCode}
+                                    </span>
+                                  )}
+                                  {item.matchType === 'spelling' && (
+                                    <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                                      Spelling match
+                                    </span>
+                                  )}
+                                  {item.matchType === 'alias' && item.matchedVia && (
+                                    <span className="text-[10px] font-medium text-blue-700 dark:text-blue-400">
+                                      {item.matchedVia}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                  {item.name}
+                                  {item.sector && item.sector !== 'Equities'
+                                    ? ` · ${item.sector}`
+                                    : ''}
+                                </div>
+                              </div>
+                              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
             </div>
 
             <button
@@ -413,6 +666,12 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
             </button>
           </div>
 
+          {autoCorrectedNote && (
+            <div className="text-[11.5px] font-medium text-emerald-700 dark:text-emerald-400">
+              {autoCorrectedNote}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
             <span className="text-[11px] font-medium">Quick:</span>
             {QUICK_SYMBOLS.map((sym) => (
@@ -421,6 +680,7 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
                 type="button"
                 disabled={isLoading}
                 onClick={() => {
+                  suppressNextSearchRef.current = true;
                   setQuery(sym);
                   void runDeepResearch(sym);
                 }}

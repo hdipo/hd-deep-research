@@ -1784,8 +1784,43 @@ let nsePreOpenCache: {
   map: Map<string, { iep: number; changePct: number | null; prevClose: number | null }>;
 } | null = null;
 
+let nseSessionCookieCache: { cookie: string; expiresAtMs: number } | null = null;
+
+async function getNseSessionCookie(timeoutMs = 3000): Promise<string> {
+  if (nseSessionCookieCache && nseSessionCookieCache.expiresAtMs > Date.now()) {
+    return nseSessionCookieCache.cookie;
+  }
+  try {
+    const home = await fetch('https://www.nseindia.com', {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-IN,en;q=0.9',
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (home.ok) {
+      const rawCookies =
+        typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : [];
+      const cookie = rawCookies
+        .map((c) => c.split(';')[0])
+        .filter(Boolean)
+        .join('; ');
+      if (cookie) {
+        nseSessionCookieCache = { cookie, expiresAtMs: Date.now() + 4 * 60_000 };
+        return cookie;
+      }
+    }
+  } catch {
+    // Non-fatal NSE cookie warm-up failure
+  }
+  return '';
+}
+
 async function fetchNseJsonWithHeaders<T>(url: string, timeoutMs = 4500): Promise<T | null> {
   try {
+    const cookie = await getNseSessionCookie(Math.min(3000, timeoutMs));
     const res = await fetch(url, {
       headers: {
         'User-Agent':
@@ -1793,10 +1828,16 @@ async function fetchNseJsonWithHeaders<T>(url: string, timeoutMs = 4500): Promis
         Accept: 'application/json,text/plain,*/*',
         'Accept-Language': 'en-IN,en;q=0.9',
         Referer: 'https://www.nseindia.com/',
+        ...(cookie ? { Cookie: cookie } : {}),
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        nseSessionCookieCache = null;
+      }
+      return null;
+    }
     return (await res.json()) as T;
   } catch {
     return null;

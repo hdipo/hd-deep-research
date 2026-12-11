@@ -78,9 +78,9 @@ export function buildRejectReasonHinglishMap(
     LEVELS_OR_RR_FAILED: `Path-clear ya minimum R:R 1:${cfg.MIN_REAL_RR} pura nahi hua, isliye call lock nahi hui.`,
     DATA_MISSING: 'Zaroori price, ATR ya pre-open data nahi mila, bina data ke call nahi banayi.',
     FALLBACK_NOT_LOCKED: `${fallbackTime} IST tak call lock nahi ho payi, isliye active list se hata di gayi.`,
-    MISSED_MOVE: `Price Entry se ${cfg.TRIGGER_CHASE_MAX_ATR_MULT}x ATR se zyada nikal gaya (ya 09:15–09:20 spike), chase nahi kiya.`,
-    NOT_TRIGGERED: `${entryEnd} IST tak Entry price trigger nahi hua, isliye aaj call hata di gayi.`,
-    CROSS_TAB_DUPLICATE: 'Stock aaj ki Morning list me pehle se tha, Live tab me duplicate nahi banaya.',
+    MISSED_MOVE: `Price locked Static Entry Range (±${cfg.TRIGGER_CHASE_MAX_ATR_MULT}x ATR) me aaye bina aage nikal gaya, chase nahi kiya.`,
+    NOT_TRIGGERED: `Poore session (09:15–15:15) Static Entry Range touch nahi hui (OUT_OF_RANGE / SKIPPED_CAP).`,
+    CROSS_TAB_DUPLICATE: 'Stock aaj ki Morning list me pehle se tha, duplicate nahi banaya.',
     OTHER: 'Filter shart poori nahi hui, isliye aaj entry nahi.',
   };
 }
@@ -291,13 +291,13 @@ export function getLifecycleCardGuidanceTextV2(params: {
       serverMinutesIst >= cfg.STAGE2_LOCK_START_MIN &&
       serverMinutesIst < cfg.ENTRY_WINDOW_START_MIN
     ) {
-      return `Entry ${formatIstMinutes24h(cfg.ENTRY_WINDOW_START_MIN)} se check hogi (window ${formatIstMinutes24h(cfg.ENTRY_WINDOW_START_MIN)}-${formatIstMinutes24h(cfg.ENTRY_WINDOW_END_MIN)})`;
+      return `09:14 Final Locked — ${formatIstMinutes24h(cfg.ENTRY_WINDOW_START_MIN)} market open par Static Entry Range active hogi.`;
     }
     if (
       serverMinutesIst >= cfg.ENTRY_WINDOW_START_MIN &&
-      serverMinutesIst <= cfg.ENTRY_WINDOW_END_MIN
+      serverMinutesIst < cfg.HARD_EXIT_MIN
     ) {
-      return `Strong entry ka wait, ${formatIstMinutes24h(cfg.ENTRY_WINDOW_END_MIN)} tak`;
+      return `Static Entry Range (${formatIstMinutes24h(cfg.ENTRY_WINDOW_START_MIN)}–${formatIstMinutes24h(cfg.HARD_EXIT_MIN)}) live chal rahi hai.`;
     }
   }
 
@@ -382,6 +382,25 @@ export function computeEntryOnlyLedgerMetricsV2(
     ? `Accuracy ${Math.round(winRate as number)}% (${targetHitCount}/${triggeredCount})`
     : 'Insufficient data';
 
+  const skipCounts = {
+    outOfRange: calls.filter((c) => c.status === 'OUT_OF_RANGE').length,
+    skippedCap: calls.filter((c) => c.status === 'SKIPPED_CAP').length,
+    slTouchedPreEntry: calls.filter((c) => c.status === 'SL_TOUCHED_PRE_ENTRY').length,
+    targetTouchedPreEntry: calls.filter((c) => c.status === 'TARGET_TOUCHED_PRE_ENTRY').length,
+    circuitAtEntry: calls.filter((c) => c.status === 'CIRCUIT_AT_ENTRY').length,
+    rrFailedAtEntry: calls.filter((c) => c.status === 'RR_FAILED_AT_ENTRY').length,
+    dataMissingAtEntry: calls.filter((c) => c.status === 'DATA_MISSING_AT_ENTRY').length,
+    totalSkipped: 0,
+  };
+  skipCounts.totalSkipped =
+    skipCounts.outOfRange +
+    skipCounts.skippedCap +
+    skipCounts.slTouchedPreEntry +
+    skipCounts.targetTouchedPreEntry +
+    skipCounts.circuitAtEntry +
+    skipCounts.rrFailedAtEntry +
+    skipCounts.dataMissingAtEntry;
+
   return {
     decidedCount: triggeredCount,
     triggeredCount,
@@ -398,6 +417,7 @@ export function computeEntryOnlyLedgerMetricsV2(
     netR,
     breakEvenWinRate,
     costR: cfg.COST_R,
+    skipCounts,
   };
 }
 

@@ -173,7 +173,19 @@ export function evaluateStickyCloseOnCandlesV2(params: {
     typeof params.nowMs === 'number' && Number.isFinite(params.nowMs) ? params.nowMs : Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const calledMs = Date.parse(call.calledAt) || nowMs;
-  const daysHeld = Math.max(0, Math.floor((nowMs - calledMs) / (24 * 60 * 60 * 1000)));
+  const calledIst = new Date(calledMs + 5.5 * 60 * 60 * 1000);
+  const nowIst = new Date(nowMs + 5.5 * 60 * 60 * 1000);
+  const calledDayUtc = Date.UTC(
+    calledIst.getUTCFullYear(),
+    calledIst.getUTCMonth(),
+    calledIst.getUTCDate()
+  );
+  const nowDayUtc = Date.UTC(
+    nowIst.getUTCFullYear(),
+    nowIst.getUTCMonth(),
+    nowIst.getUTCDate()
+  );
+  const daysHeld = Math.max(0, Math.round((nowDayUtc - calledDayUtc) / (24 * 60 * 60 * 1000)));
   const minRetentionDays =
     call.section === 'long_term' ? cfg.RETENTION_DAYS_LONG_TERM : cfg.RETENTION_DAYS_SWING;
   const retentionUntil =
@@ -227,8 +239,16 @@ export function evaluateStickyCloseOnCandlesV2(params: {
   let closedDateLabel: string | undefined;
   let closedPrice: number | undefined;
   let closedReason: string | undefined;
-  let highest = Math.max(call.highestPriceSinceCall || call.entryPriceRef, feed.currentPrice);
-  let lowest = Math.min(call.lowestPriceSinceCall || call.entryPriceRef, feed.currentPrice);
+  let highest = Math.max(
+    call.entryPriceRef,
+    call.highestPriceSinceCall > 0 ? call.highestPriceSinceCall : call.entryPriceRef,
+    feed.currentPrice
+  );
+  let lowest = Math.min(
+    call.entryPriceRef,
+    call.lowestPriceSinceCall > 0 ? call.lowestPriceSinceCall : call.entryPriceRef,
+    feed.currentPrice
+  );
 
   for (const bar of feed.candles || []) {
     if (!bar || !Number.isFinite(bar.high) || !Number.isFinite(bar.low)) continue;

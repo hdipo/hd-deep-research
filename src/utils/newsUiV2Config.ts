@@ -82,10 +82,59 @@ export function getNewsUiV2StatusStyle(status: NewsIntradayStatus): UiV2StatusSt
       };
     case 'PENDING':
       return {
-        label: 'WATCH · ENTRY',
+        label: 'READY · 09:15',
         semanticColor: 'yellow',
         badgeClasses:
           'bg-amber-100 text-amber-950 border border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800',
+      };
+    case 'OUT_OF_RANGE':
+      return {
+        label: 'OUT OF RANGE',
+        semanticColor: 'yellow',
+        badgeClasses:
+          'bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900',
+      };
+    case 'SL_TOUCHED_PRE_ENTRY':
+      return {
+        label: 'PRE-ENTRY SL',
+        semanticColor: 'yellow',
+        badgeClasses:
+          'bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900',
+      };
+    case 'TARGET_TOUCHED_PRE_ENTRY':
+      return {
+        label: 'PRE-ENTRY TGT',
+        semanticColor: 'yellow',
+        badgeClasses:
+          'bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900',
+      };
+    case 'CIRCUIT_AT_ENTRY':
+      return {
+        label: 'CIRCUIT SKIP',
+        semanticColor: 'yellow',
+        badgeClasses:
+          'bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900',
+      };
+    case 'SKIPPED_CAP':
+      return {
+        label: 'SKIPPED CAP',
+        semanticColor: 'yellow',
+        badgeClasses:
+          'bg-slate-100 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
+      };
+    case 'RR_FAILED_AT_ENTRY':
+      return {
+        label: 'R:R < 1.5 SKIP',
+        semanticColor: 'yellow',
+        badgeClasses:
+          'bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900',
+      };
+    case 'DATA_MISSING_AT_ENTRY':
+      return {
+        label: 'DATA MISSING',
+        semanticColor: 'yellow',
+        badgeClasses:
+          'bg-slate-100 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
       };
     case 'MISSED_MOVE':
       return {
@@ -96,7 +145,7 @@ export function getNewsUiV2StatusStyle(status: NewsIntradayStatus): UiV2StatusSt
       };
     case 'NOT_TRIGGERED':
       return {
-        label: 'NOT TRIGGERED',
+        label: 'NO ENTRY',
         semanticColor: 'yellow',
         badgeClasses:
           'bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900',

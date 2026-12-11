@@ -5,6 +5,7 @@ import {
   limit,
   query,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import {
@@ -21,6 +22,7 @@ const LOCKED_COLLECTION = 'locked_system_calls';
 const lastSyncedFingerprint = new Map<string, string>();
 const knownClosedDocs = new Set<string>();
 const knownCreatedAt = new Map<string, string>();
+const knownCloudDocIds = new Set<string>();
 
 function clampStr(val: string | undefined | null, maxLen: number): string | null {
   if (val === undefined || val === null) return null;
@@ -47,9 +49,46 @@ function buildLockedCallFingerprint(call: LockedSystemCall): string {
     call.closedAt ?? '',
     call.closedPrice ?? '',
     Math.round((call.currentPrice || 0) * 100),
+    Math.round((call.dayChangePct || 0) * 100),
+    Math.round((call.liveReturnPct || 0) * 100),
+    Math.round((call.highestPriceSinceCall || 0) * 100),
+    Math.round((call.lowestPriceSinceCall || 0) * 100),
+    call.daysHeld ?? 0,
     call.healthStatus ?? '',
     call.healthWeakStreakDays ?? 0,
   ].join('|');
+}
+
+/**
+ * Returns ONLY the mutable live-tracking fields explicitly permitted by firestore.rules
+ * `locked_system_calls` update rule (`affectedKeys().hasOnly([...])`).
+ * Prevents PERMISSION_DENIED rejections when immutable creation fields differ slightly.
+ */
+function buildMutableLockedCallPatch(call: LockedSystemCall): Record<string, unknown> {
+  const nowIso = new Date().toISOString();
+  return {
+    status: call.status === 'MANUAL_EXIT' ? 'EXPIRED' : call.status,
+    isClosed: Boolean(call.isClosed),
+    outcome: clampStr(call.status === 'MANUAL_EXIT' ? 'NEUTRAL' : call.outcome, 16),
+    t1HitAt: clampStr(call.t1HitAt, 40),
+    t1HitDateLabel: clampStr(call.t1HitDateLabel, 24),
+    closedAt: clampStr(call.closedAt, 40),
+    closedDateLabel: clampStr(call.closedDateLabel, 24),
+    closedPrice: cleanNum(call.closedPrice),
+    closedReason: clampStr(call.closedReason, 280),
+    currentPrice: cleanNum(call.currentPrice),
+    dayChangePct: cleanNum(call.dayChangePct),
+    liveReturnPct: cleanNum(call.liveReturnPct),
+    highestPriceSinceCall: cleanNum(call.highestPriceSinceCall),
+    lowestPriceSinceCall: cleanNum(call.lowestPriceSinceCall),
+    daysHeld: cleanNum(call.daysHeld),
+    lastCheckedAt: clampStr(call.lastCheckedAt, 40),
+    healthStatus: clampStr(call.healthStatus, 24),
+    healthWeakStreakDays: cleanNum(call.healthWeakStreakDays),
+    healthWeakLastDate: clampStr(call.healthWeakLastDate, 10),
+    rawHealthStatus: clampStr(call.rawHealthStatus, 24),
+    updatedAt: nowIso.slice(0, 40),
+  };
 }
 
 function sanitizeLockedCallForFirestore(
@@ -149,6 +188,7 @@ export function clearLockedFirestoreCaches(): void {
   lastSyncedFingerprint.clear();
   knownClosedDocs.clear();
   knownCreatedAt.clear();
+  knownCloudDocIds.clear();
 }
 
 export async function loadLockedCallsFromFirestore(
@@ -171,6 +211,7 @@ export async function loadLockedCallsFromFirestore(
         raw.section === 'long_term' ? 'long_term' : 'swing';
       const id = String(raw.id || d.id);
       const cacheKey = `${user.uid}:${id}`;
+      knownCloudDocIds.add(cacheKey);
       if (typeof raw.createdAt === 'string' && raw.createdAt) {
         knownCreatedAt.set(cacheKey, raw.createdAt);
       }
@@ -273,17 +314,53 @@ export async function syncLockedCallsToFirestore(calls: LockedSystemCall[]): Pro
       continue;
     }
 
-    const payload = sanitizeLockedCallForFirestore(
-      call,
-      user.uid,
-      knownCreatedAt.get(cacheKey)
-    );
+    const docRef = doc(db, LOCKED_COLLECTION, id);
+    const mutablePatch = buildMutableLockedCallPatch(call);
+
     try {
-      await setDoc(doc(db, LOCKED_COLLECTION, id), payload, { merge: false });
-      lastSyncedFingerprint.set(cacheKey, fingerprint);
-      if (typeof payload.createdAt === 'string') {
-        knownCreatedAt.set(cacheKey, payload.createdAt);
+      if (knownCloudDocIds.has(cacheKey)) {
+        try {
+          await updateDoc(docRef, mutablePatch);
+        } catch (updateErr) {
+          const code = (updateErr as { code?: string })?.code || '';
+          if (code === 'not-found') {
+            const fullPayload = sanitizeLockedCallForFirestore(
+              call,
+              user.uid,
+              knownCreatedAt.get(cacheKey)
+            );
+            await setDoc(docRef, fullPayload, { merge: false });
+            if (typeof fullPayload.createdAt === 'string') {
+              knownCreatedAt.set(cacheKey, fullPayload.createdAt);
+            }
+          } else {
+            throw updateErr;
+          }
+        }
+      } else {
+        // Try creating first; if doc already exists in cloud (from another device), patch only mutable live fields
+        try {
+          const fullPayload = sanitizeLockedCallForFirestore(
+            call,
+            user.uid,
+            knownCreatedAt.get(cacheKey)
+          );
+          await setDoc(docRef, fullPayload, { merge: false });
+          if (typeof fullPayload.createdAt === 'string') {
+            knownCreatedAt.set(cacheKey, fullPayload.createdAt);
+          }
+        } catch (createErr) {
+          const code = (createErr as { code?: string })?.code || '';
+          if (code === 'permission-denied') {
+            await updateDoc(docRef, mutablePatch);
+          } else {
+            throw createErr;
+          }
+        }
+        knownCloudDocIds.add(cacheKey);
       }
+
+      lastSyncedFingerprint.set(cacheKey, fingerprint);
       if (call.isClosed) {
         knownClosedDocs.add(cacheKey);
       }

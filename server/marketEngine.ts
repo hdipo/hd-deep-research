@@ -24,6 +24,7 @@ import type {
 } from '../src/types.ts';
 import { NEWS_DESK_CONFIG } from './newsDeskConfig.ts';
 import { getOfficialNifty500Stocks } from './nifty500Universe.ts';
+import { findBestStockSpellingMatch } from './stockSearchEngine.ts';
 import {
   classifyNewsEventV2,
   classifyNewsTradeHorizon,
@@ -1181,10 +1182,39 @@ export async function resolveSymbolQuery(
     }
   }
 
+  // Total All-India NSE + BSE Directory Spelling Correction (~5,100+ active equities)
+  let spellMatch: Awaited<ReturnType<typeof findBestStockSpellingMatch>> = null;
+  try {
+    spellMatch = await findBestStockSpellingMatch(clean);
+  } catch {
+    spellMatch = null;
+  }
+
+  if (spellMatch) {
+    if (explicitExchange === 'BSE' || isSixDigitBseCode) {
+      return {
+        symbol: spellMatch.bseCode || spellMatch.symbol,
+        companyName: spellMatch.name,
+        sector: spellMatch.sector || 'Equities',
+        market: 'BSE',
+      };
+    }
+    if (spellMatch.exchange === 'NSE') {
+      return {
+        symbol: spellMatch.symbol,
+        companyName: spellMatch.name,
+        sector: spellMatch.sector || 'Equities',
+        market: 'NSE',
+      };
+    }
+  }
+
   // Yahoo Finance Search API — respect explicit exchange; otherwise unify NSE (.NS primary) + BSE-only (.BO fallback)
+  // If spelling correction found a BSE-listed stock outside Nifty 750, search Yahoo with the corrected symbol/name
+  const yahooSearchTerm = spellMatch ? spellMatch.symbol : clean;
   try {
     const searchUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
-      clean
+      yahooSearchTerm
     )}&quotesCount=10&newsCount=0`;
     const res = await fetch(searchUrl, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
@@ -1217,14 +1247,23 @@ export async function resolveSymbolQuery(
           symbol: isSixDigitBseCode
             ? upper
             : preferred.symbol.replace(/\.(NS|BO)$/i, '').toUpperCase(),
-          companyName: preferred.longname || preferred.shortname || preferred.symbol,
-          sector: preferred.sectorDisp || 'Equities',
+          companyName: preferred.longname || preferred.shortname || spellMatch?.name || preferred.symbol,
+          sector: preferred.sectorDisp || spellMatch?.sector || 'Equities',
           market: resolvedMkt,
         };
       }
     }
   } catch {
-    // ignore search error and fall back to raw upper symbol on preferred exchange
+    // ignore search error and fall back to spellMatch or raw upper symbol on preferred exchange
+  }
+
+  if (spellMatch) {
+    return {
+      symbol: spellMatch.bseCode || spellMatch.symbol,
+      companyName: spellMatch.name,
+      sector: spellMatch.sector || 'Equities',
+      market: spellMatch.exchange,
+    };
   }
 
   return {

@@ -34,6 +34,13 @@ const TERMINAL_STATUSES = new Set([
   'NOT_TRIGGERED',
   'MISSED_MOVE',
   'CLOSED_1515',
+  'OUT_OF_RANGE',
+  'SL_TOUCHED_PRE_ENTRY',
+  'TARGET_TOUCHED_PRE_ENTRY',
+  'CIRCUIT_AT_ENTRY',
+  'SKIPPED_CAP',
+  'RR_FAILED_AT_ENTRY',
+  'DATA_MISSING_AT_ENTRY',
 ]);
 
 // Quota-smart in-memory caches so polling loops never rewrite unchanged Firestore docs
@@ -196,6 +203,7 @@ function sanitizeCallForFirestore(
     symbol: sanitizedSymbol,
     companyName: clampStr(call.companyName, 120),
     exchange: clampStr(call.exchange, 10),
+    sector: clampStr(call.sector, 60),
     side: call.side === 'SELL' ? 'SELL' : 'BUY',
     category: clampStr(call.category, 40),
     newsTitle: (call.newsTitle || 'Verified Exchange Filing').trim().slice(0, 300),

@@ -67,6 +67,7 @@ import type {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const NEWS_V3_STORE_PATH = path.resolve(__dirname, '..', 'data', 'news-v3-ledger.json');
+const NEWS_V3_STORE_BACKUP_PATH = path.resolve(__dirname, '..', 'data', 'news-v3-ledger.json.bak');
 
 let diskPersistenceEnabled = process.env.NODE_ENV !== 'test';
 let storeHydrated = false;
@@ -76,6 +77,13 @@ const TERMINAL_STATUSES = new Set<NewsIntradayStatus>([
   'SL_HIT',
   'NOT_TRIGGERED',
   'MISSED_MOVE',
+  'OUT_OF_RANGE',
+  'SL_TOUCHED_PRE_ENTRY',
+  'TARGET_TOUCHED_PRE_ENTRY',
+  'CIRCUIT_AT_ENTRY',
+  'SKIPPED_CAP',
+  'RR_FAILED_AT_ENTRY',
+  'DATA_MISSING_AT_ENTRY',
   'CLOSED_1515',
 ]);
 
@@ -86,6 +94,13 @@ const LOCKED_OR_TERMINAL_STATUSES = new Set<NewsIntradayStatus>([
   'SL_HIT',
   'NOT_TRIGGERED',
   'MISSED_MOVE',
+  'OUT_OF_RANGE',
+  'SL_TOUCHED_PRE_ENTRY',
+  'TARGET_TOUCHED_PRE_ENTRY',
+  'CIRCUIT_AT_ENTRY',
+  'SKIPPED_CAP',
+  'RR_FAILED_AT_ENTRY',
+  'DATA_MISSING_AT_ENTRY',
   'CLOSED_1515',
 ]);
 
@@ -129,58 +144,88 @@ function hydrateNewsStoreFromDiskOnce(): void {
   storeHydrated = true;
   if (!diskPersistenceEnabled) return;
   try {
-    if (!fs.existsSync(NEWS_V3_STORE_PATH)) return;
-    const raw = fs.readFileSync(NEWS_V3_STORE_PATH, 'utf-8');
-    const parsed = JSON.parse(raw) as {
-      calls?: NewsIntradayCall[];
-      rejects?: NewsRejectRecord[];
-      waitItems?: NewsWaitItem[];
-      debugCounters?: NewsDebugCounterRecord[];
-      lastTickAtIso?: string | null;
-      lastTickStage?: string;
-      marketRegimeSnapshot?: NewsMarketRegimeSnapshot;
-      pipelineTelemetry?: Partial<NewsPipelineTelemetryState>;
-    };
-    if (Array.isArray(parsed.calls)) {
-      for (const c of parsed.calls) {
-        if (c && typeof c.id === 'string' && c.id) {
-          callsById.set(c.id, c);
+    if (fs.existsSync(NEWS_V3_STORE_PATH)) {
+      const raw = fs.readFileSync(NEWS_V3_STORE_PATH, 'utf-8');
+      const parsed = JSON.parse(raw) as {
+        calls?: NewsIntradayCall[];
+        rejects?: NewsRejectRecord[];
+        waitItems?: NewsWaitItem[];
+        debugCounters?: NewsDebugCounterRecord[];
+        lastTickAtIso?: string | null;
+        lastTickStage?: string;
+        marketRegimeSnapshot?: NewsMarketRegimeSnapshot;
+        pipelineTelemetry?: Partial<NewsPipelineTelemetryState>;
+      };
+      if (Array.isArray(parsed.calls)) {
+        for (const c of parsed.calls) {
+          if (c && typeof c.id === 'string' && c.id) {
+            callsById.set(c.id, c);
+          }
         }
       }
-    }
-    if (Array.isArray(parsed.rejects)) {
-      for (const r of parsed.rejects) {
-        if (r && typeof r.id === 'string' && r.id) {
-          rejectsById.set(r.id, r);
+      if (Array.isArray(parsed.rejects)) {
+        for (const r of parsed.rejects) {
+          if (r && typeof r.id === 'string' && r.id) {
+            rejectsById.set(r.id, r);
+          }
         }
       }
-    }
-    if (Array.isArray(parsed.waitItems)) {
-      for (const w of parsed.waitItems) {
-        if (w && typeof w.id === 'string' && w.id) {
-          waitItemsById.set(w.id, w);
+      if (Array.isArray(parsed.waitItems)) {
+        for (const w of parsed.waitItems) {
+          if (w && typeof w.id === 'string' && w.id) {
+            waitItemsById.set(w.id, w);
+          }
         }
       }
-    }
-    if (Array.isArray(parsed.debugCounters)) {
-      for (const d of parsed.debugCounters) {
-        if (d && typeof d.tradeDate === 'string' && d.tradeDate) {
-          debugCountersByDate.set(d.tradeDate, d);
+      if (Array.isArray(parsed.debugCounters)) {
+        for (const d of parsed.debugCounters) {
+          if (d && typeof d.tradeDate === 'string' && d.tradeDate) {
+            debugCountersByDate.set(d.tradeDate, d);
+          }
         }
       }
-    }
-    if (typeof parsed.lastTickAtIso === 'string') lastTickAtIso = parsed.lastTickAtIso;
-    if (typeof parsed.lastTickStage === 'string' && parsed.lastTickStage) {
-      lastTickStage = parsed.lastTickStage;
-    }
-    if (parsed.marketRegimeSnapshot && typeof parsed.marketRegimeSnapshot === 'object') {
-      marketRegimeSnapshot = { ...marketRegimeSnapshot, ...parsed.marketRegimeSnapshot };
-    }
-    if (parsed.pipelineTelemetry && typeof parsed.pipelineTelemetry === 'object') {
-      pipelineTelemetry = { ...createEmptyPipelineTelemetry(), ...parsed.pipelineTelemetry };
+      if (typeof parsed.lastTickAtIso === 'string') lastTickAtIso = parsed.lastTickAtIso;
+      if (typeof parsed.lastTickStage === 'string' && parsed.lastTickStage) {
+        lastTickStage = parsed.lastTickStage;
+      }
+      if (parsed.marketRegimeSnapshot && typeof parsed.marketRegimeSnapshot === 'object') {
+        marketRegimeSnapshot = { ...marketRegimeSnapshot, ...parsed.marketRegimeSnapshot };
+      }
+      if (parsed.pipelineTelemetry && typeof parsed.pipelineTelemetry === 'object') {
+        pipelineTelemetry = { ...createEmptyPipelineTelemetry(), ...parsed.pipelineTelemetry };
+      }
     }
   } catch {
-    // Ignore corrupted or unreadable local cache and start clean
+    // Ignore corrupted or unreadable primary cache; fall through to backup recovery
+  }
+
+  // Self-heal: recover any locked/terminal calls from .bak if primary ledger lost them on restart
+  try {
+    if (fs.existsSync(NEWS_V3_STORE_BACKUP_PATH)) {
+      const bakRaw = fs.readFileSync(NEWS_V3_STORE_BACKUP_PATH, 'utf-8');
+      const bakParsed = JSON.parse(bakRaw) as { calls?: NewsIntradayCall[] };
+      if (Array.isArray(bakParsed.calls)) {
+        for (const c of bakParsed.calls) {
+          if (
+            !c ||
+            typeof c.id !== 'string' ||
+            !c.id ||
+            !LOCKED_OR_TERMINAL_STATUSES.has(c.status) ||
+            typeof c.entry !== 'number' ||
+            typeof c.sl !== 'number' ||
+            typeof c.target !== 'number'
+          ) {
+            continue;
+          }
+          const existing = callsById.get(c.id);
+          if (!existing || existing.status === 'WATCHLIST' || existing.status === 'DRAFT') {
+            callsById.set(c.id, c);
+          }
+        }
+      }
+    }
+  } catch {
+    // Best-effort backup recovery
   }
 }
 
@@ -228,7 +273,7 @@ export function flushNewsStoreToDisk(force = false): void {
     trimMapToLimit(rejectsById, MAX_STORED_REJECTS);
     trimMapToLimit(waitItemsById, MAX_STORED_WAIT_ITEMS);
     const payload = JSON.stringify({
-      version: '3.1.1',
+      version: NEWS_DESK_CONFIG.SPEC_VERSION,
       updatedAt: new Date().toISOString(),
       lastTickAtIso,
       lastTickStage,
@@ -242,6 +287,16 @@ export function flushNewsStoreToDisk(force = false): void {
     const tmpPath = `${NEWS_V3_STORE_PATH}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmpPath, payload, 'utf-8');
     fs.renameSync(tmpPath, NEWS_V3_STORE_PATH);
+
+    // Keep a secondary .bak whenever locked/terminal calls exist so restarts never wipe locked history
+    const hasLockedOrTerminal = Array.from(callsById.values()).some((c) =>
+      LOCKED_OR_TERMINAL_STATUSES.has(c.status)
+    );
+    if (hasLockedOrTerminal || !fs.existsSync(NEWS_V3_STORE_BACKUP_PATH)) {
+      const bakTmpPath = `${NEWS_V3_STORE_BACKUP_PATH}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      fs.writeFileSync(bakTmpPath, payload, 'utf-8');
+      fs.renameSync(bakTmpPath, NEWS_V3_STORE_BACKUP_PATH);
+    }
   } catch {
     // Best-effort atomic disk snapshot
   }
@@ -491,7 +546,8 @@ export function upsertNewsCallV3(next: NewsIntradayCall): NewsIntradayCall {
     return { ...existing };
   }
 
-  // Enforce locked-level immutability once status is PENDING+
+  // Enforce STRICT locked-level immutability once status is PENDING+:
+  // Entry, Entry Range (entryMin/entryMax), SL, Target, Risk, and R:R NEVER change once locked!
   if (LOCKED_OR_TERMINAL_STATUSES.has(existing.status)) {
     const merged: NewsIntradayCall = {
       ...existing,
@@ -529,6 +585,87 @@ export function upsertNewsCallV3(next: NewsIntradayCall): NewsIntradayCall {
   }
   persistNewsStoreToDisk();
   return { ...merged };
+}
+
+/**
+ * Monotonic re-hydration after stateless container wake-up:
+ * Restores already-locked (PENDING / TRIGGERED / terminal) calls from client/cloud vault
+ * ONLY when server has no locked/terminal call for that ID yet (missing or WATCHLIST/DRAFT),
+ * or advances PENDING -> TRIGGERED -> terminal while ALWAYS preserving original Entry/SL/Target.
+ */
+export function rehydrateLockedNewsCallsV3(calls: NewsIntradayCall[]): number {
+  hydrateNewsStoreFromDiskOnce();
+  if (!Array.isArray(calls) || calls.length === 0) return 0;
+
+  let restored = 0;
+  for (const incoming of calls) {
+    if (
+      !incoming ||
+      typeof incoming.id !== 'string' ||
+      !incoming.id ||
+      typeof incoming.symbol !== 'string' ||
+      !incoming.symbol ||
+      typeof incoming.tradeDate !== 'string' ||
+      !incoming.tradeDate ||
+      !LOCKED_OR_TERMINAL_STATUSES.has(incoming.status) ||
+      typeof incoming.entry !== 'number' ||
+      typeof incoming.sl !== 'number' ||
+      typeof incoming.target !== 'number'
+    ) {
+      continue;
+    }
+
+    const existing = callsById.get(incoming.id);
+    // Never overwrite an already-terminal server record (only backfill missing exitTime if absent)
+    if (existing && TERMINAL_STATUSES.has(existing.status)) {
+      if (!existing.exitTime && incoming.exitTime) {
+        callsById.set(incoming.id, { ...existing, exitTime: incoming.exitTime });
+        restored += 1;
+      }
+      continue;
+    }
+
+    if (!existing || existing.status === 'WATCHLIST' || existing.status === 'DRAFT') {
+      callsById.set(incoming.id, { ...incoming });
+      waitItemsById.delete(makeNewsWaitDocId(incoming.tradeDate, incoming.symbol));
+      restored += 1;
+      continue;
+    }
+
+    // Both existing & incoming are locked: keep the EARLIER-locked levels (by createdAt/updatedAt) if different,
+    // and never regress TRIGGERED -> PENDING or terminal -> non-terminal.
+    const existingRank = TERMINAL_STATUSES.has(existing.status)
+      ? 3
+      : existing.status === 'TRIGGERED'
+        ? 2
+        : 1;
+    const incomingRank = TERMINAL_STATUSES.has(incoming.status)
+      ? 3
+      : incoming.status === 'TRIGGERED'
+        ? 2
+        : 1;
+    if (incomingRank > existingRank) {
+      callsById.set(incoming.id, {
+        ...existing,
+        status: incoming.status,
+        statusReason: incoming.statusReason ?? existing.statusReason,
+        triggeredAt: incoming.triggeredAt ?? existing.triggeredAt,
+        triggerPrice: incoming.triggerPrice ?? existing.triggerPrice,
+        exitTime: incoming.exitTime ?? existing.exitTime,
+        exitPrice: incoming.exitPrice ?? existing.exitPrice,
+        grossR: incoming.grossR ?? existing.grossR,
+        netR: incoming.netR ?? existing.netR,
+        outcome: incoming.outcome ?? existing.outcome,
+        updatedAt: incoming.updatedAt || existing.updatedAt,
+      });
+      restored += 1;
+    }
+  }
+
+  if (restored > 0) {
+    persistNewsStoreToDisk();
+  }
+  return restored;
 }
 
 export function deleteUnlockedCallV3(id: string): boolean {
@@ -774,28 +911,47 @@ export function getNewsDeskResponseV3(params?: {
   const allCalls = listAllCallsV3();
 
   // Today's Morning calls: NEVER show DRAFT in UI!
-  const todayMorning = sortActiveCalls(
-    allCalls.filter(
-      (c) =>
-        c.source === 'MORNING' &&
-        c.tradeDate === activeTradeDate &&
-        c.status !== 'DRAFT'
-    )
+  // Post-15:30 IST safeguard: activeTradeDate rolls over to the next trading day at 15:30 IST,
+  // so keep any still-open (PENDING/TRIGGERED) call from today's IST date visible AND keep
+  // today's locked/finalized Morning calls visible until next trading day's watchlist forms.
+  const activeDateMorning = allCalls.filter(
+    (c) =>
+      c.source === 'MORNING' &&
+      c.tradeDate === activeTradeDate &&
+      c.status !== 'DRAFT'
   );
+  const postMarketSameDayMorning =
+    ist.dateIso < activeTradeDate
+      ? allCalls.filter((c) => {
+          if (c.source !== 'MORNING' || c.tradeDate !== ist.dateIso) return false;
+          if (c.status === 'PENDING' || c.status === 'TRIGGERED') return true;
+          return activeDateMorning.length === 0 && LOCKED_OR_TERMINAL_STATUSES.has(c.status);
+        })
+      : [];
+  const todayMorning = sortActiveCalls([...activeDateMorning, ...postMarketSameDayMorning]);
 
-  // Today's Live News calls (09:30–14:30, max 2/day)
-  const todayLive = sortActiveCalls(
-    allCalls.filter(
-      (c) =>
-        c.source === 'LIVE' &&
-        c.tradeDate === activeTradeDate &&
-        c.status !== 'DRAFT'
-    )
-  );
+  // Today's Live News calls (disabled when LIVE_NEWS_ENABLED=false in v3.2)
+  const activeDateLive = NEWS_DESK_CONFIG.LIVE_NEWS_ENABLED
+    ? allCalls.filter(
+        (c) =>
+          c.source === 'LIVE' &&
+          c.tradeDate === activeTradeDate &&
+          c.status !== 'DRAFT'
+      )
+    : [];
+  const postMarketSameDayLive =
+    NEWS_DESK_CONFIG.LIVE_NEWS_ENABLED && ist.dateIso < activeTradeDate
+      ? allCalls.filter((c) => {
+          if (c.source !== 'LIVE' || c.tradeDate !== ist.dateIso) return false;
+          if (c.status === 'PENDING' || c.status === 'TRIGGERED') return true;
+          return activeDateLive.length === 0 && LOCKED_OR_TERMINAL_STATUSES.has(c.status);
+        })
+      : [];
+  const todayLive = sortActiveCalls([...activeDateLive, ...postMarketSameDayLive]);
 
   // Closed 90-day ledger:
   // - Flag ENTRY_ONLY_LEDGER_ENABLED ON => ONLY triggered calls with final status (TARGET_HIT, SL_HIT, CLOSED_1515)
-  // - Flag OFF => exact legacy behavior
+  // - Flag OFF => all terminal records (win rate strictly from TARGET_HIT, SL_HIT, CLOSED_1515; skips counted separately)
   const entryOnlyLedgerOn = isEntryOnlyLedgerEnabled();
   const closed = entryOnlyLedgerOn
     ? filterEntryOnlyClosedLedgerV2(allCalls)
@@ -807,7 +963,7 @@ export function getNewsDeskResponseV3(params?: {
         });
 
   const metrics = entryOnlyLedgerOn
-    ? computeEntryOnlyLedgerMetricsV2(closed)
+    ? computeEntryOnlyLedgerMetricsV2(allCalls)
     : computeLedgerMetricsV3(closed);
 
   // Day Risk Guard applies to today's decided calls (Morning + Live for activeTradeDate)

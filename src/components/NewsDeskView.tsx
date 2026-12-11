@@ -1,4 +1,4 @@
-import React, { Component, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -109,7 +109,45 @@ const DEFAULT_RISK_PCT = NEWS_DESK_CONFIG.DEFAULT_RISK_PCT;
 const MAX_RISK_PCT = NEWS_DESK_CONFIG.MAX_RISK_PCT;
 
 const EXECUTION_NOTE =
-  'Trigger entry at Entry. Fill hote hi SL-M aur Target limit dono saath lagao.';
+  '09:14 par Static Entry Range, SL aur Target lock hote hain. 09:15 IST market open par range me entry milte hi static SL-M aur Target (1.6R) dono saath lagao.';
+
+const IS_LIVE_NEWS_ENABLED = NEWS_DESK_CONFIG.LIVE_NEWS_ENABLED;
+
+function isTerminalNewsStatus(status: NewsIntradayStatus): boolean {
+  return (
+    status === 'TARGET_HIT' ||
+    status === 'SL_HIT' ||
+    status === 'CLOSED_1515' ||
+    status === 'OUT_OF_RANGE' ||
+    status === 'SL_TOUCHED_PRE_ENTRY' ||
+    status === 'TARGET_TOUCHED_PRE_ENTRY' ||
+    status === 'CIRCUIT_AT_ENTRY' ||
+    status === 'SKIPPED_CAP' ||
+    status === 'RR_FAILED_AT_ENTRY' ||
+    status === 'DATA_MISSING_AT_ENTRY' ||
+    status === 'NOT_TRIGGERED' ||
+    status === 'MISSED_MOVE'
+  );
+}
+
+function getEntry0920CountdownLabel(nowUtcMs: number): string {
+  const istMs = nowUtcMs + 330 * 60_000;
+  const d = new Date(istMs);
+  const secOfDay = d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds();
+  const marketOpenSec = NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN * 60; // 09:15:00
+  const hardExitSec = NEWS_DESK_CONFIG.HARD_EXIT_MIN * 60; // 15:15:00
+
+  if (secOfDay >= marketOpenSec && secOfDay < hardExitSec) {
+    return 'Static Entry Range Live (09:15–15:15 IST)';
+  }
+  if (secOfDay < marketOpenSec && marketOpenSec - secOfDay <= 3600) {
+    const rem = marketOpenSec - secOfDay;
+    const mins = Math.floor(rem / 60);
+    const secs = rem % 60;
+    return `09:15 Market Open · ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s bache`;
+  }
+  return '09:14 Final Locked · 09:15 Open par Static Range active';
+}
 
 function formatIstDateTime(iso?: string | null): string {
   if (!iso) return '—';
@@ -151,6 +189,25 @@ function formatInr(value: number | null | undefined): string {
     minimumFractionDigits: value >= 1000 ? 0 : 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+function formatEntryRange(call: NewsIntradayCall): string {
+  const hasRange =
+    typeof call.entryMin === 'number' &&
+    typeof call.entryMax === 'number' &&
+    Number.isFinite(call.entryMin) &&
+    Number.isFinite(call.entryMax) &&
+    call.entryMin > 0 &&
+    call.entryMax > 0;
+  if (hasRange && Math.abs(call.entryMax! - call.entryMin!) >= 0.05) {
+    const fmt = (v: number) =>
+      v.toLocaleString('en-IN', {
+        minimumFractionDigits: v >= 1000 ? 0 : 1,
+        maximumFractionDigits: 2,
+      });
+    return `₹${fmt(call.entryMin!)}–${fmt(call.entryMax!)}`;
+  }
+  return formatInr(call.entry);
 }
 
 function formatPctDiff(base: number | null | undefined, target: number | null | undefined): string {
@@ -234,7 +291,7 @@ function mapStatusDisplay(status: NewsIntradayStatus): {
       };
     case 'PENDING':
       return {
-        label: 'WAIT ENTRY',
+        label: 'READY 09:15',
         className:
           'bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300',
         kind: 'waiting',
@@ -259,6 +316,55 @@ function mapStatusDisplay(status: NewsIntradayStatus): {
         className:
           'bg-red-100 dark:bg-red-950/70 text-red-800 dark:text-red-300',
         kind: 'loss',
+      };
+    case 'OUT_OF_RANGE':
+      return {
+        label: 'OUT OF RANGE',
+        className:
+          'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300',
+        kind: 'neutral',
+      };
+    case 'SL_TOUCHED_PRE_ENTRY':
+      return {
+        label: 'PRE-ENTRY SL',
+        className:
+          'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300',
+        kind: 'neutral',
+      };
+    case 'TARGET_TOUCHED_PRE_ENTRY':
+      return {
+        label: 'PRE-ENTRY TGT',
+        className:
+          'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300',
+        kind: 'neutral',
+      };
+    case 'CIRCUIT_AT_ENTRY':
+      return {
+        label: 'CIRCUIT SKIP',
+        className:
+          'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300',
+        kind: 'neutral',
+      };
+    case 'SKIPPED_CAP':
+      return {
+        label: 'SKIPPED CAP',
+        className:
+          'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300',
+        kind: 'neutral',
+      };
+    case 'RR_FAILED_AT_ENTRY':
+      return {
+        label: 'R:R < 1.5 SKIP',
+        className:
+          'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300',
+        kind: 'neutral',
+      };
+    case 'DATA_MISSING_AT_ENTRY':
+      return {
+        label: 'DATA MISSING',
+        className:
+          'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300',
+        kind: 'neutral',
       };
     case 'NOT_TRIGGERED':
     case 'MISSED_MOVE':
@@ -311,7 +417,7 @@ function formatStageLabel(stage?: NewsIntradayDeskResponse['stage']): string {
     case 'FALLBACK_0916':
       return '09:16 Fallback & Cleanup';
     case 'MARKET_LIVE':
-      return 'Market Live (09:20–15:15)';
+      return 'Market Live (09:15–15:15)';
     case 'POST_CLOSE':
       return 'Post-Close Audit (15:15+)';
     default:
@@ -379,7 +485,7 @@ function buildPortfolioSetupFromCall(call: NewsIntradayCall): NewsCatalystSetup 
       call.status === 'PENDING' || call.status === 'TRIGGERED'
         ? 'STRONG_BUY_ACTIVE'
         : 'NO_ENTRY_EFFECT_OVER',
-    impactWindowLabel: 'Intraday (09:20–15:15 IST)',
+    impactWindowLabel: 'Intraday (09:15–15:15 IST)',
     noEntryReason: '',
     hdRating: call.score,
     passCount: 1,
@@ -464,6 +570,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
   const [rulesModalOpen, setRulesModalOpen] = useState<boolean>(false);
   const [addedSymbol, setAddedSymbol] = useState<string | null>(null);
   const [expandedEnglishIds, setExpandedEnglishIds] = useState<Record<string, boolean>>({});
+  const [countdownNowMs, setCountdownNowMs] = useState<number>(() => Date.now());
 
   const [capitalInput, setCapitalInput] = useState<string>(() => {
     try {
@@ -533,6 +640,228 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
     return unsub;
   }, []);
 
+  const NEWS_LOCKED_VAULT_KEY = 'hd_news_locked_vault_v32';
+  const firestoreRehydratedIdsRef = useRef<Set<string>>(new Set());
+
+  const isValidLockedVaultCall = (c: unknown): c is NewsIntradayCall => {
+    if (!c || typeof c !== 'object') return false;
+    const item = c as NewsIntradayCall;
+    return (
+      typeof item.id === 'string' &&
+      item.id.length > 0 &&
+      typeof item.tradeDate === 'string' &&
+      item.tradeDate.length >= 10 &&
+      item.status !== 'WATCHLIST' &&
+      item.status !== 'DRAFT' &&
+      typeof item.entry === 'number' &&
+      typeof item.sl === 'number' &&
+      typeof item.target === 'number'
+    );
+  };
+
+  const getVaultStatusRank = (status: NewsIntradayCall['status']): number => {
+    if (isTerminalNewsStatus(status)) return 3;
+    if (status === 'TRIGGERED') return 2;
+    if (status === 'PENDING') return 1;
+    return 0;
+  };
+
+  const mergeLockedCallMonotonic = (
+    existing: NewsIntradayCall,
+    incoming: NewsIntradayCall
+  ): NewsIntradayCall => {
+    const existingRank = getVaultStatusRank(existing.status);
+    const incomingRank = getVaultStatusRank(incoming.status);
+    const useIncomingState = incomingRank > existingRank;
+    const base = useIncomingState ? incoming : existing;
+    const other = useIncomingState ? existing : incoming;
+    return {
+      ...other,
+      ...base,
+      // Always keep first-locked levels strictly immutable
+      entry: existing.entry,
+      entryMin: existing.entryMin ?? incoming.entryMin,
+      entryMax: existing.entryMax ?? incoming.entryMax,
+      sl: existing.sl,
+      target: existing.target,
+      risk: existing.risk ?? incoming.risk,
+      rr: existing.rr ?? incoming.rr,
+      triggeredAt: base.triggeredAt ?? other.triggeredAt,
+      triggerPrice: base.triggerPrice ?? other.triggerPrice,
+      exitTime: base.exitTime ?? other.exitTime,
+      exitPrice: base.exitPrice ?? other.exitPrice,
+      grossR: base.grossR ?? other.grossR,
+      netR: base.netR ?? other.netR,
+      outcome: base.outcome ?? other.outcome,
+    };
+  };
+
+  const readAllNewsLockedVaultCalls = useCallback((): NewsIntradayCall[] => {
+    try {
+      const raw = localStorage.getItem(NEWS_LOCKED_VAULT_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as {
+        tradeDate?: string;
+        calls?: NewsIntradayCall[];
+        history?: NewsIntradayCall[];
+      };
+      if (!parsed || typeof parsed !== 'object') return [];
+      const rawList: NewsIntradayCall[] = [];
+      if (Array.isArray(parsed.history)) rawList.push(...parsed.history);
+      if (Array.isArray(parsed.calls)) rawList.push(...parsed.calls);
+      const cutoffMs = Date.now() - 95 * 24 * 60 * 60 * 1000;
+      const byId = new Map<string, NewsIntradayCall>();
+      for (const item of rawList) {
+        if (!isValidLockedVaultCall(item)) continue;
+        const tdMs = Date.parse(`${item.tradeDate.slice(0, 10)}T00:00:00Z`);
+        if (Number.isFinite(tdMs) && tdMs < cutoffMs) continue;
+        const prev = byId.get(item.id);
+        byId.set(item.id, prev ? mergeLockedCallMonotonic(prev, item) : item);
+      }
+      return Array.from(byId.values());
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const writeNewsLockedVault = useCallback(
+    (tradeDate: string, calls: NewsIntradayCall[]) => {
+      try {
+        const existingAll = readAllNewsLockedVaultCalls();
+        const byId = new Map<string, NewsIntradayCall>();
+        for (const item of existingAll) {
+          byId.set(item.id, item);
+        }
+        for (const item of calls) {
+          if (!isValidLockedVaultCall(item)) continue;
+          const prev = byId.get(item.id);
+          byId.set(item.id, prev ? mergeLockedCallMonotonic(prev, item) : item);
+        }
+        const mergedAll = Array.from(byId.values())
+          .sort((a, b) => {
+            if (a.tradeDate !== b.tradeDate) return b.tradeDate.localeCompare(a.tradeDate);
+            return Date.parse(b.updatedAt || b.newsTime) - Date.parse(a.updatedAt || a.newsTime);
+          })
+          .slice(0, 120);
+        if (mergedAll.length === 0) return;
+        const activeDayCalls = tradeDate
+          ? mergedAll.filter((c) => c.tradeDate === tradeDate)
+          : [];
+        localStorage.setItem(
+          NEWS_LOCKED_VAULT_KEY,
+          JSON.stringify({
+            tradeDate: tradeDate || mergedAll[0].tradeDate,
+            calls: activeDayCalls.length > 0 ? activeDayCalls : mergedAll.slice(0, 20),
+            history: mergedAll,
+          })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+    [readAllNewsLockedVaultCalls]
+  );
+
+  const pinImmutableLockedLevels = useCallback(
+    (data: NewsIntradayDeskResponse): {
+      pinned: NewsIntradayDeskResponse;
+      needsServerRehydrate: NewsIntradayCall[];
+    } => {
+      const tradeDate = data.tradeDate;
+      if (!tradeDate) return { pinned: data, needsServerRehydrate: [] };
+
+      const serverIstDate =
+        typeof data.serverTimeIst === 'string' && /^\d{4}-\d{2}-\d{2}/.test(data.serverTimeIst)
+          ? data.serverTimeIst.slice(0, 10)
+          : tradeDate;
+
+      const vaultedAll = readAllNewsLockedVaultCalls();
+      const vaultById = new Map(vaultedAll.map((c) => [c.id, c]));
+      const needsServerRehydrate: NewsIntradayCall[] = [];
+      const rehydrateSeen = new Set<string>();
+
+      const queueRehydrate = (c: NewsIntradayCall) => {
+        if (!rehydrateSeen.has(c.id)) {
+          rehydrateSeen.add(c.id);
+          needsServerRehydrate.push(c);
+        }
+      };
+
+      const pinRow = (c: NewsIntradayCall): NewsIntradayCall => {
+        const v = vaultById.get(c.id);
+        if (!v) return c;
+        // If server woke up cold with WATCHLIST/DRAFT while vault already locked this call -> restore vault
+        if (c.status === 'WATCHLIST' || c.status === 'DRAFT') {
+          queueRehydrate(v);
+          return v;
+        }
+        // If vault has a strictly more advanced status (e.g. TARGET_HIT vs PENDING after cold boot) -> rehydrate
+        if (getVaultStatusRank(v.status) > getVaultStatusRank(c.status)) {
+          queueRehydrate(v);
+        }
+        return mergeLockedCallMonotonic(v, c);
+      };
+
+      const pinnedToday = data.today.map(pinRow);
+      const pinnedLive = data.live.map(pinRow);
+      const pinnedClosed = data.closed.map(pinRow);
+
+      const serverTodayIds = new Set(pinnedToday.map((c) => c.id));
+      const serverLiveIds = new Set(pinnedLive.map((c) => c.id));
+      const serverClosedIds = new Set(pinnedClosed.map((c) => c.id));
+
+      // Recover ANY locked/closed call from local 90-day vault that disappeared after a server restart
+      // or 15:30 IST tradeDate rollover!
+      for (const v of vaultedAll) {
+        const presentOnServer =
+          serverTodayIds.has(v.id) || serverLiveIds.has(v.id) || serverClosedIds.has(v.id);
+        if (!presentOnServer) {
+          queueRehydrate(v);
+        }
+
+        if (isTerminalNewsStatus(v.status)) {
+          const allowInClosed = IS_ENTRY_ONLY_LEDGER_ENABLED
+            ? v.status === 'TARGET_HIT' || v.status === 'SL_HIT' || v.status === 'CLOSED_1515'
+            : true;
+          if (allowInClosed && !serverClosedIds.has(v.id)) {
+            pinnedClosed.push(v);
+            serverClosedIds.add(v.id);
+          }
+          // After 15:30 IST rollover, if tomorrow's Morning list is still empty, keep today's finalized Morning call visible
+          if (
+            v.source === 'MORNING' &&
+            v.tradeDate === serverIstDate &&
+            data.today.length === 0 &&
+            !serverTodayIds.has(v.id)
+          ) {
+            pinnedToday.push(v);
+            serverTodayIds.add(v.id);
+          }
+        } else if (v.tradeDate === tradeDate || v.tradeDate === serverIstDate) {
+          if (v.source === 'LIVE' && IS_LIVE_NEWS_ENABLED) {
+            if (!serverLiveIds.has(v.id)) {
+              pinnedLive.push(v);
+              serverLiveIds.add(v.id);
+            }
+          } else if (v.source === 'MORNING' && !serverTodayIds.has(v.id)) {
+            pinnedToday.push(v);
+            serverTodayIds.add(v.id);
+          }
+        }
+      }
+
+      const pinned: NewsIntradayDeskResponse = {
+        ...data,
+        today: pinnedToday,
+        live: pinnedLive,
+        closed: pinnedClosed,
+      };
+      writeNewsLockedVault(tradeDate, [...pinnedToday, ...pinnedLive, ...pinnedClosed]);
+      return { pinned, needsServerRehydrate };
+    },
+    [readAllNewsLockedVaultCalls, writeNewsLockedVault]
+  );
+
   const fetchDesk = useCallback(async () => {
     try {
       const url = `${apiBase}/api/news/calls?capital=${encodeURIComponent(
@@ -544,14 +873,41 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
         throw new Error(errJson.error || `Failed to load News Desk (${res.status})`);
       }
       const data = (await res.json()) as NewsIntradayDeskResponse;
-      setDeskData(data);
+      const { pinned, needsServerRehydrate } = pinImmutableLockedLevels(data);
+      setDeskData(pinned);
       setErrorMsg(null);
+
+      // Push any cold-boot missing/unlocked locked calls back to server monotonically
+      if (needsServerRehydrate.length > 0) {
+        void authFetch(`${apiBase}/api/news/rehydrate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            calls: needsServerRehydrate.slice(0, 120),
+            capital: debouncedCapital,
+            riskPct: debouncedRiskPct,
+          }),
+        })
+          .then(async (r) => {
+            if (!r.ok) return;
+            const json = (await r.json().catch(() => null)) as {
+              ok?: boolean;
+              restored?: number;
+              desk?: NewsIntradayDeskResponse;
+            } | null;
+            if (json?.ok && json.restored && json.restored > 0 && json.desk) {
+              const repinned = pinImmutableLockedLevels(json.desk);
+              setDeskData(repinned.pinned);
+            }
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to load News Desk.');
     } finally {
       setLoading(false);
     }
-  }, [apiBase, debouncedCapital, debouncedRiskPct]);
+  }, [apiBase, debouncedCapital, debouncedRiskPct, pinImmutableLockedLevels]);
 
   useEffect(() => {
     void fetchDesk();
@@ -573,6 +929,25 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
       window.removeEventListener('online', handleResumeSync);
     };
   }, [fetchDesk]);
+
+  // Fast cold-start follow-up refresh when waking from server sleep with an empty watchlist
+  const [coldRetryCount, setColdRetryCount] = useState(0);
+  useEffect(() => {
+    if (!deskData) return;
+    const hasActive = deskData.today.length > 0 || deskData.live.length > 0;
+    if (hasActive) {
+      if (coldRetryCount !== 0) setColdRetryCount(0);
+      return;
+    }
+    if (loading || coldRetryCount >= 2) return;
+    const retryTimer = window.setTimeout(() => {
+      if (document.visibilityState === 'visible') {
+        setColdRetryCount((prev) => prev + 1);
+        void fetchDesk();
+      }
+    }, 12_000);
+    return () => window.clearTimeout(retryTimer);
+  }, [deskData, loading, coldRetryCount, fetchDesk]);
 
   // Automatic 90-day Firestore mirror when signed into Google
   useEffect(() => {
@@ -606,14 +981,50 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
         }
 
         if (!cancelled) {
+          const storedLocked = stored.filter(isValidLockedVaultCall);
+          if (storedLocked.length > 0) {
+            writeNewsLockedVault(deskData.tradeDate, storedLocked);
+          }
+
+          // Rehydrate any Firestore-stored locked/closed calls missing from the server ledger
+          const serverCallMap = new Map(allServerCalls.map((c) => [c.id, c]));
+          const missingOnServer = storedLocked.filter((c) => {
+            if (firestoreRehydratedIdsRef.current.has(c.id)) return false;
+            const srv = serverCallMap.get(c.id);
+            if (!srv) return true;
+            if (srv.status === 'WATCHLIST' || srv.status === 'DRAFT') return true;
+            return getVaultStatusRank(c.status) > getVaultStatusRank(srv.status);
+          });
+
+          if (missingOnServer.length > 0) {
+            for (const c of missingOnServer) {
+              firestoreRehydratedIdsRef.current.add(c.id);
+            }
+            const rehydrateRes = await authFetch(`${apiBase}/api/news/rehydrate`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                calls: missingOnServer.slice(0, 120),
+                capital: debouncedCapital,
+                riskPct: debouncedRiskPct,
+              }),
+            }).catch(() => null);
+            if (rehydrateRes?.ok && !cancelled) {
+              const json = (await rehydrateRes.json().catch(() => null)) as {
+                ok?: boolean;
+                restored?: number;
+                desk?: NewsIntradayDeskResponse;
+              } | null;
+              if (json?.ok && json.restored && json.restored > 0 && json.desk) {
+                setDeskData(pinImmutableLockedLevels(json.desk).pinned);
+              }
+            }
+          }
+
           const terminal = stored.filter((c) =>
             IS_ENTRY_ONLY_LEDGER_ENABLED
               ? c.status === 'TARGET_HIT' || c.status === 'SL_HIT' || c.status === 'CLOSED_1515'
-              : c.status === 'TARGET_HIT' ||
-                c.status === 'SL_HIT' ||
-                c.status === 'NOT_TRIGGERED' ||
-                c.status === 'MISSED_MOVE' ||
-                c.status === 'CLOSED_1515'
+              : isTerminalNewsStatus(c.status)
           );
           setFirestoreClosedFallback(terminal);
           setSyncState('synced');
@@ -630,7 +1041,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [firebaseUser, deskData]);
+  }, [firebaseUser, deskData, apiBase, debouncedCapital, debouncedRiskPct, pinImmutableLockedLevels, writeNewsLockedVault]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -708,8 +1119,33 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
 
   const waitRows = useMemo(() => deskData?.waitList ?? [], [deskData?.waitList]);
 
+  // Keep 1-second live IST countdown running whenever any PENDING card is on screen
+  const hasPendingCalls = useMemo(
+    () => morningRows.some((c) => c.status === 'PENDING'),
+    [morningRows]
+  );
+
+  useEffect(() => {
+    if (!hasPendingCalls) return;
+    setCountdownNowMs(Date.now());
+    const t = window.setInterval(() => {
+      setCountdownNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [hasPendingCalls]);
+
+  useEffect(() => {
+    if (!IS_LIVE_NEWS_ENABLED && activeTab === 'live') {
+      setActiveTab('morning');
+    }
+  }, [activeTab]);
+
   const activeRows =
-    activeTab === 'morning' ? morningRows : activeTab === 'live' ? liveRows : closedRows;
+    activeTab === 'morning'
+      ? morningRows
+      : activeTab === 'live' && IS_LIVE_NEWS_ENABLED
+        ? liveRows
+        : closedRows;
 
   const metrics = useMemo(() => {
     const serverClosedCount = deskData?.closed?.length ?? 0;
@@ -745,9 +1181,29 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
       decidedTrades >= NEWS_DESK_CONFIG.MIN_WINRATE_SAMPLE_SIZE
         ? (wins / decidedTrades) * 100
         : null;
+    const skipCounts = {
+      outOfRange: closedRows.filter((c) => c.status === 'OUT_OF_RANGE').length,
+      slTouchedPreEntry: closedRows.filter((c) => c.status === 'SL_TOUCHED_PRE_ENTRY').length,
+      targetTouchedPreEntry: closedRows.filter((c) => c.status === 'TARGET_TOUCHED_PRE_ENTRY').length,
+      circuitAtEntry: closedRows.filter((c) => c.status === 'CIRCUIT_AT_ENTRY').length,
+      skippedCap: closedRows.filter((c) => c.status === 'SKIPPED_CAP').length,
+      rrFailedAtEntry: closedRows.filter((c) => c.status === 'RR_FAILED_AT_ENTRY').length,
+      dataMissingAtEntry: closedRows.filter((c) => c.status === 'DATA_MISSING_AT_ENTRY').length,
+      legacyNoEntry: closedRows.filter(
+        (c) => c.status === 'NOT_TRIGGERED' || c.status === 'MISSED_MOVE'
+      ).length,
+      totalSkipped: closedRows.filter(
+        (c) =>
+          c.status !== 'TARGET_HIT' &&
+          c.status !== 'SL_HIT' &&
+          c.status !== 'CLOSED_1515' &&
+          isTerminalNewsStatus(c.status)
+      ).length,
+    };
     return {
       ...deskData.metrics,
       totalClosed: closedRows.length,
+      decidedCount: decidedTrades,
       decidedTrades,
       wins,
       losses,
@@ -756,6 +1212,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
       avgR,
       avgRR,
       breakEvenWinRate,
+      skipCounts,
     };
   }, [deskData?.metrics, deskData?.closed?.length, closedRows]);
 
@@ -764,12 +1221,8 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
 
   const renderCallCard = (call: NewsIntradayCall) => {
     const isWatchlist = call.status === 'WATCHLIST';
-    const isTerminal =
-      call.status === 'TARGET_HIT' ||
-      call.status === 'SL_HIT' ||
-      call.status === 'NOT_TRIGGERED' ||
-      call.status === 'MISSED_MOVE' ||
-      call.status === 'CLOSED_1515';
+    const isPending = call.status === 'PENDING';
+    const isTerminal = isTerminalNewsStatus(call.status);
     const impact = formatImpactTag(call.impactTag);
     const qty = computeClientQtyGuide(call, parsedCapital, parsedRiskPct);
     const hasLiveLtp = !isTerminal && typeof call.liveLtp === 'number' && call.liveLtp > 0;
@@ -847,6 +1300,30 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                 <span className="font-semibold text-slate-700 dark:text-slate-300">
                   {impact.label}
                 </span>
+                {call.aiReactionLabel === 'STRONG_FOLLOW_THROUGH' && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                      Strong Move{typeof call.aiConvictionScore === 'number' ? ` ${call.aiConvictionScore}/10` : ''}
+                    </span>
+                  </>
+                )}
+                {typeof call.sourceConfirmCount === 'number' && call.sourceConfirmCount > 1 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                      {call.sourceConfirmCount} Sources
+                    </span>
+                  </>
+                )}
+                {call.trendAligned === true && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                      Trend ✓
+                    </span>
+                  </>
+                )}
                 {call.tag === 'LOW LIQUIDITY' && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -902,14 +1379,16 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
 
         </button>
 
-        {/* Compact 4-Column Levels Strip (Single Row on Mobile & Desktop) */}
+        {/* Compact 4-Column Levels Strip (Static 09:14 Entry Range · SL · Target · Qty) */}
         <div className="rounded-lg bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-4 divide-x divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
           <div className="px-1.5 sm:px-2 py-1.5 min-w-0">
             <div className="text-[9.5px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
-              Entry
+              {typeof call.entryMin === 'number' && typeof call.entryMax === 'number'
+                ? 'Entry Range'
+                : 'Entry'}
             </div>
-            <div className="mt-0.5 text-[11.5px] font-bold text-blue-700 dark:text-blue-400 tabular-nums truncate">
-              {isWatchlist ? 'Pending' : formatInr(call.entry)}
+            <div className="mt-0.5 text-[11px] sm:text-[11.5px] font-bold text-blue-700 dark:text-blue-400 tabular-nums truncate">
+              {isWatchlist ? 'Pending' : formatEntryRange(call)}
             </div>
           </div>
 
@@ -945,27 +1424,60 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
           </div>
         </div>
 
-        {/* Quiet Single-Line Execution / Outcome Note */}
-        {isTerminal ? (
-          <div
-            className={`rounded-lg px-2 py-1 text-[11px] font-medium leading-snug border ${
-              call.status === 'TARGET_HIT'
-                ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
-                : call.status === 'SL_HIT'
-                  ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900/60 text-red-900 dark:text-red-200'
-                  : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            <strong>{mapStatusDisplay(call.status).label}:</strong>{' '}
-            {call.statusReason ||
-              (typeof call.netR === 'number'
-                ? `Net ${formatSignedR(call.netR)} (after 0.1R cost)`
-                : 'Session completed.')}
+        {/* Quiet Single-Line Execution / Countdown / Outcome Note */}
+        {isTerminal ? (() => {
+          const hitIso = call.exitTime || call.updatedAt;
+          const hitTimeText = formatIstDateTime(hitIso);
+          const hitLabel =
+            call.status === 'TARGET_HIT'
+              ? 'Target Hit Time'
+              : call.status === 'SL_HIT'
+                ? 'SL Hit Time'
+                : call.status === 'CLOSED_1515'
+                  ? 'Exit Time'
+                  : 'Time';
+          return (
+            <div
+              className={`rounded-lg px-2 py-1.5 text-[11px] font-medium leading-snug border space-y-1 ${
+                call.status === 'TARGET_HIT'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
+                  : call.status === 'SL_HIT'
+                    ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900/60 text-red-900 dark:text-red-200'
+                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              {hitTimeText !== '—' && (
+                <div className="flex items-center justify-between gap-2 font-bold tabular-nums">
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="w-3 h-3 shrink-0" />
+                    <span>{hitLabel}:</span>
+                  </span>
+                  <span>{hitTimeText} IST</span>
+                </div>
+              )}
+              <div>
+                <strong>{mapStatusDisplay(call.status).label}:</strong>{' '}
+                {call.statusReason ||
+                  (typeof call.netR === 'number'
+                    ? `Net ${formatSignedR(call.netR)} (after ${NEWS_DESK_CONFIG.COST_R}R cost)`
+                    : 'Session completed.')}
+              </div>
+            </div>
+          );
+        })() : isPending ? (
+          <div className="rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/50 px-2 py-1 flex items-center justify-between gap-2 text-[10.5px] font-semibold text-blue-900 dark:text-blue-200 tabular-nums">
+            <span className="inline-flex items-center gap-1 min-w-0 truncate">
+              <Clock className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span className="truncate">{getEntry0920CountdownLabel(countdownNowMs)}</span>
+            </span>
+            <span className="text-[10px] font-bold text-blue-700 dark:text-blue-300 shrink-0">
+              Static · 15:15
+            </span>
           </div>
         ) : (
           <div className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug px-0.5">
             {isWatchlist
-              ? 'Pre-open price ke baad 09:12 IST par Entry / SL / Target lock honge.'
+              ? `Watchlist me added — 09:14 IST par Final Top ${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} Static List (Entry Range, SL, Target) lock hogi.`
               : IS_WATCHLIST_VISIBLE_ENABLED
                 ? getLifecycleCardGuidanceTextV2({
                     call,
@@ -1055,6 +1567,11 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
             <p className="font-semibold text-slate-900 dark:text-white leading-snug">
               {simpleNewsPoint}
             </p>
+            {call.aiReactionNote && (
+              <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 leading-snug">
+                Market Reaction: {call.aiReactionNote}
+              </p>
+            )}
             <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
               {call.newsTitle}
             </p>
@@ -1128,7 +1645,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
             className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
             role="dialog"
             aria-modal="true"
-            aria-label="Intraday News Desk Master Spec v3.1.1 Rules"
+            aria-label={`Intraday News Desk Master Spec v${NEWS_DESK_CONFIG.SPEC_VERSION} Rules`}
           >
             <button
               type="button"
@@ -1139,7 +1656,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
             <div className="relative z-10 w-full max-w-xl max-h-[88vh] rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
               <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-[#0E1420]">
                 <h3 className="text-[16px] font-bold text-slate-900 dark:text-white font-display">
-                  Intraday News Desk Rules
+                  Intraday News Desk Rules (v{NEWS_DESK_CONFIG.SPEC_VERSION})
                 </h3>
                 <button
                   type="button"
@@ -1157,17 +1674,16 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                   return (
                     <>
                       <p>
-                        Morning lock window: {fmtMin(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)}–
-                        {fmtMin(NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN)} (fallback{' '}
-                        {fmtMin(NEWS_DESK_CONFIG.FALLBACK_LOCK_MIN)}). Entry window{' '}
-                        {fmtMin(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN)}–
-                        {fmtMin(NEWS_DESK_CONFIG.ENTRY_WINDOW_END_MIN)}, hard exit{' '}
+                        09:14 Final Lock: {fmtMin(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)}–
+                        {fmtMin(NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN)} (Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} static list). Static Entry Range active immediately from{' '}
+                        {fmtMin(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN)} IST (market open) till hard exit{' '}
                         {fmtMin(NEWS_DESK_CONFIG.HARD_EXIT_MIN)} IST.
                       </p>
                       <p>
-                        Live News window: {fmtMin(NEWS_DESK_CONFIG.LIVE_ENTRY_START_MIN)}–
-                        {fmtMin(NEWS_DESK_CONFIG.LIVE_ENTRY_END_MIN)} (max{' '}
-                        {NEWS_DESK_CONFIG.LIVE_MAX_DAILY_CALLS} per day). Stop For Today at{' '}
+                        Day Caps (rank order): Max {NEWS_DESK_CONFIG.DAY_MAX_OPEN_TRADES} trades,
+                        open risk ≤ {NEWS_DESK_CONFIG.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital,
+                        max {NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR} per sector (excess =
+                        SKIPPED_CAP). Cost {NEWS_DESK_CONFIG.COST_R}R/trade. STOP FOR TODAY at{' '}
                         {NEWS_DESK_CONFIG.DAY_MAX_SL_HITS} SL hits, ≤{' '}
                         {NEWS_DESK_CONFIG.DAY_MAX_LOSS_R}R, or ≤{' '}
                         {NEWS_DESK_CONFIG.DAY_MAX_LOSS_CAPITAL_PCT}% capital.
@@ -1213,7 +1729,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
               type="button"
               onClick={() => setRulesModalOpen(true)}
               aria-label="Intraday News Desk Rules"
-              title="Master Spec v3.1.1 Rules & Windows"
+              title={`Master Spec v${NEWS_DESK_CONFIG.SPEC_VERSION} Rules & Windows`}
               className="w-6 h-6 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] hover:bg-blue-50 dark:hover:bg-blue-950/60 text-slate-500 dark:text-slate-400 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors shrink-0"
             >
               <Info className="w-3.5 h-3.5" />
@@ -1225,25 +1741,31 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
           </span>
         </div>
 
-        {/* Single-Row 4-Column Compact KPI Strip */}
-        <div className="rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 grid grid-cols-4 divide-x divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+        {/* Single-Row Compact KPI Strip (Live tile hidden when LIVE_NEWS_ENABLED=false) */}
+        <div
+          className={`rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 grid ${
+            IS_LIVE_NEWS_ENABLED ? 'grid-cols-4' : 'grid-cols-3'
+          } divide-x divide-slate-200/80 dark:divide-slate-800 overflow-hidden`}
+        >
           <div className="px-2 py-1.5 text-center sm:text-left">
             <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
-              Morning
+              Final 09:14
             </div>
             <div className="mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums text-blue-700 dark:text-blue-400 leading-tight">
-              {morningRows.length}/10
+              {morningRows.length}/{NEWS_DESK_CONFIG.MORNING_MAX_LOCKED}
             </div>
           </div>
 
-          <div className="px-2 py-1.5 text-center sm:text-left">
-            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
-              Live
+          {IS_LIVE_NEWS_ENABLED && (
+            <div className="px-2 py-1.5 text-center sm:text-left">
+              <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+                Live
+              </div>
+              <div className="mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums text-slate-900 dark:text-white leading-tight">
+                {liveRows.length}/{NEWS_DESK_CONFIG.LIVE_MAX_DAILY_CALLS}
+              </div>
             </div>
-            <div className="mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums text-slate-900 dark:text-white leading-tight">
-              {liveRows.length}/2
-            </div>
-          </div>
+          )}
 
           <div className="px-2 py-1.5 text-center sm:text-left">
             <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
@@ -1438,7 +1960,9 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
             {(
               [
                 { id: 'morning', short: `Morning (${morningRows.length})`, full: `Morning Intraday (${morningRows.length})` },
-                { id: 'live', short: `Live (${liveRows.length})`, full: `Live News (${liveRows.length})` },
+                ...(IS_LIVE_NEWS_ENABLED
+                  ? [{ id: 'live' as DeskTab, short: `Live (${liveRows.length})`, full: `Live News (${liveRows.length})` }]
+                  : []),
                 { id: 'closed', short: `Closed (${closedRows.length})`, full: `Closed 90d (${closedRows.length})` },
                 ...(IS_WAIT_LIST_1DAY_ENABLED
                   ? [
@@ -1515,57 +2039,92 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
         </div>
       </section>
 
-      {/* Closed 90-Day Ledger 4-Metric Bar (Exact Section 11 Metrics) */}
+      {/* Closed 90-Day Ledger 4-Metric Bar + Separate Skip Filter Counts (v3.2) */}
       {activeTab === 'closed' && (
-        <section className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 px-3.5 py-3">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Net R (after 0.1R cost)
+        <div className="space-y-2">
+          <section className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 px-3.5 py-3">
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Net R (after {NEWS_DESK_CONFIG.COST_R}R cost)
+              </div>
+              <div
+                className={`mt-1 text-lg font-extrabold font-display tabular-nums ${
+                  (metrics?.netR ?? 0) >= 0
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-red-600 dark:text-red-400'
+                }`}
+              >
+                {formatSignedR(metrics?.netR ?? 0)}
+              </div>
             </div>
-            <div
-              className={`mt-1 text-lg font-extrabold font-display tabular-nums ${
-                (metrics?.netR ?? 0) >= 0
-                  ? 'text-emerald-700 dark:text-emerald-400'
-                  : 'text-red-600 dark:text-red-400'
-              }`}
-            >
-              {formatSignedR(metrics?.netR ?? 0)}
-            </div>
-          </div>
 
-          <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 px-3.5 py-3">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Avg R / Trade
+            <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 px-3.5 py-3">
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Avg R / Trade
+              </div>
+              <div className="mt-1 text-lg font-extrabold font-display tabular-nums text-slate-900 dark:text-white">
+                {metrics?.avgR !== null && metrics?.avgR !== undefined
+                  ? formatSignedR(metrics.avgR)
+                  : '—'}
+              </div>
             </div>
-            <div className="mt-1 text-lg font-extrabold font-display tabular-nums text-slate-900 dark:text-white">
-              {metrics?.avgR !== null && metrics?.avgR !== undefined
-                ? formatSignedR(metrics.avgR)
-                : '—'}
-            </div>
-          </div>
 
-          <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 px-3.5 py-3">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Win Rate ({metrics?.decidedCount ?? 0} decided)
+            <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 px-3.5 py-3">
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Win Rate ({metrics?.decidedCount ?? 0} decided)
+              </div>
+              <div className="mt-1 text-base sm:text-lg font-extrabold font-display tabular-nums text-slate-900 dark:text-white">
+                {metrics?.winRate !== null && metrics?.winRate !== undefined
+                  ? `${metrics.winRate.toFixed(1)}%`
+                  : 'Insufficient data'}
+              </div>
             </div>
-            <div className="mt-1 text-base sm:text-lg font-extrabold font-display tabular-nums text-slate-900 dark:text-white">
-              {metrics?.winRate !== null && metrics?.winRate !== undefined
-                ? `${metrics.winRate.toFixed(1)}%`
-                : 'Insufficient data'}
-            </div>
-          </div>
 
-          <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 px-3.5 py-3">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Break-even Win Rate
+            <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 px-3.5 py-3">
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Break-even Win Rate
+              </div>
+              <div className="mt-1 text-lg font-extrabold font-display tabular-nums text-blue-700 dark:text-blue-400">
+                {metrics?.breakEvenWinRate !== null && metrics?.breakEvenWinRate !== undefined
+                  ? `${metrics.breakEvenWinRate.toFixed(1)}%`
+                  : '—'}
+              </div>
             </div>
-            <div className="mt-1 text-lg font-extrabold font-display tabular-nums text-blue-700 dark:text-blue-400">
-              {metrics?.breakEvenWinRate !== null && metrics?.breakEvenWinRate !== undefined
-                ? `${metrics.breakEvenWinRate.toFixed(1)}%`
-                : '—'}
-            </div>
-          </div>
-        </section>
+          </section>
+
+          {metrics?.skipCounts && (
+            <section className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+              <span className="font-semibold text-slate-800 dark:text-slate-100">
+                Entry Filter Skips (Win Rate se alag):
+              </span>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>
+                  OUT_OF_RANGE: <strong className="text-slate-900 dark:text-white">{metrics.skipCounts.outOfRange}</strong>
+                </span>
+                <span>
+                  SKIPPED_CAP: <strong className="text-slate-900 dark:text-white">{metrics.skipCounts.skippedCap}</strong>
+                </span>
+                <span>
+                  Pre-Entry SL/Tgt:{' '}
+                  <strong className="text-slate-900 dark:text-white">
+                    {metrics.skipCounts.slTouchedPreEntry + metrics.skipCounts.targetTouchedPreEntry}
+                  </strong>
+                </span>
+                <span>
+                  Circuit / R:R / Data:{' '}
+                  <strong className="text-slate-900 dark:text-white">
+                    {metrics.skipCounts.circuitAtEntry +
+                      metrics.skipCounts.rrFailedAtEntry +
+                      metrics.skipCounts.dataMissingAtEntry}
+                  </strong>
+                </span>
+                <span>
+                  Total Skips: <strong className="text-amber-700 dark:text-amber-300">{metrics.skipCounts.totalSkipped}</strong>
+                </span>
+              </div>
+            </section>
+          )}
+        </div>
       )}
 
       {/* Main Content Area — Long Term 2-Column Cards (default) or Optional Desk Table */}
@@ -1583,16 +2142,12 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
           <div className="text-base font-semibold text-slate-900 dark:text-white">
             {activeTab === 'morning'
               ? 'Abhi koi Morning Intraday call nahi hai'
-              : activeTab === 'live'
-                ? 'Abhi koi Live News (09:30–14:30) call nahi hai'
-                : 'Abhi 90-Day Ledger me koi Closed call nahi hai'}
+              : 'Abhi 90-Day Ledger me koi Closed call nahi hai'}
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             {activeTab === 'morning'
-              ? 'Night ingest (15:30–08:45 IST) par verified NSE/BSE filings WATCHLIST me aati hain aur 09:12–09:14 par equilibrium pre-open price se lock hoti hain.'
-              : activeTab === 'live'
-                ? 'Sirf 09:30–14:30 IST ke beech verified breaking news (max 2/day, Morning list ke bahar) yahan aati hai.'
-                : 'Target hit, SL hit, 15:15 hard exit ya unfilled calls automatically 90 din tak yahan record hote hain.'}
+              ? 'Night ingest (15:30–08:45 IST) par verified NSE/BSE filings WATCHLIST me aati hain, 09:12–09:14 par Final Top-4 static lock hoti hain aur 09:15 market open se seedha Static Entry Range track hoti hai.'
+              : 'Target hit, SL hit, 15:15 hard exit aur untouched filter skips automatically 90 din tak yahan record hote hain (Win Rate sirf decided trades se).'}
           </p>
         </div>
       ) : viewMode === 'cards' ? (
@@ -1677,7 +2232,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                           </span>
                         </td>
                         <td className="py-2.5 px-2.5 text-right font-mono font-bold text-blue-700 dark:text-blue-400 whitespace-nowrap tabular-nums">
-                          {isWatchlist ? '—' : formatInr(call.entry)}
+                          {isWatchlist ? '—' : formatEntryRange(call)}
                         </td>
                         <td className="py-2.5 px-2.5 text-right font-mono font-bold text-red-600 dark:text-red-400 whitespace-nowrap tabular-nums">
                           {isWatchlist ? '—' : formatInr(call.sl)}
@@ -1751,7 +2306,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                         {call.score.toFixed(1)}
                       </td>
                       <td className="py-2.5 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                        {formatInr(call.entry)}
+                        {formatEntryRange(call)}
                       </td>
                       <td className="py-2.5 px-2.5 text-right font-mono text-red-600 dark:text-red-400 tabular-nums whitespace-nowrap">
                         {formatInr(call.sl)}
@@ -1854,6 +2409,29 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                   <span>News Time: {formatIstDateTime(selectedCall.newsTime)}</span>
                   <span>·</span>
                   <span>Filtered: {formatIstDateTime(selectedCall.filterTime)}</span>
+                  {(selectedCall.status === 'TARGET_HIT' ||
+                    selectedCall.status === 'SL_HIT' ||
+                    selectedCall.status === 'CLOSED_1515') && (
+                    <>
+                      <span>·</span>
+                      <span
+                        className={`font-bold ${
+                          selectedCall.status === 'TARGET_HIT'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : selectedCall.status === 'SL_HIT'
+                              ? 'text-red-600 dark:text-red-400'
+                              : 'text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {selectedCall.status === 'TARGET_HIT'
+                          ? 'Target Hit Time'
+                          : selectedCall.status === 'SL_HIT'
+                            ? 'SL Hit Time'
+                            : 'Exit Time'}
+                        : {formatIstDateTime(selectedCall.exitTime || selectedCall.updatedAt)} IST
+                      </span>
+                    </>
+                  )}
                 </div>
                 {toSafeHttpUrl(selectedCall.newsUrl) && (
                   <a
@@ -1878,18 +2456,81 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                 </div>
               </div>
 
-              {/* Locked Levels 4-Box Grid (Pending when WATCHLIST) */}
+              {/* Smart Reaction Engine Signal Strip */}
+              {(selectedCall.aiReactionLabel ||
+                (selectedCall.sourceConfirmCount && selectedCall.sourceConfirmCount > 1) ||
+                typeof selectedCall.trendAligned === 'boolean' ||
+                selectedCall.aiReactionNote) && (
+                <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-900/60 p-3 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-indigo-800 dark:text-indigo-300">
+                      Smart Reaction Engine
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                      {selectedCall.aiReactionLabel && (
+                        <span className="text-emerald-700 dark:text-emerald-300">
+                          {selectedCall.aiReactionLabel === 'STRONG_FOLLOW_THROUGH'
+                            ? 'Strong Follow-Through'
+                            : selectedCall.aiReactionLabel === 'MODERATE_MOVE'
+                              ? 'Moderate Move'
+                              : selectedCall.aiReactionLabel}
+                          {typeof selectedCall.aiConvictionScore === 'number'
+                            ? ` (${selectedCall.aiConvictionScore}/10)`
+                            : ''}
+                        </span>
+                      )}
+                      {selectedCall.sourceConfirmCount && selectedCall.sourceConfirmCount > 1 && (
+                        <span className="text-indigo-700 dark:text-indigo-300">
+                          · {selectedCall.sourceConfirmCount} Sources
+                        </span>
+                      )}
+                      {typeof selectedCall.trendAligned === 'boolean' && (
+                        <span
+                          className={
+                            selectedCall.trendAligned
+                              ? 'text-emerald-700 dark:text-emerald-300'
+                              : 'text-amber-700 dark:text-amber-300'
+                          }
+                        >
+                          · {selectedCall.trendAligned ? 'Trend Aligned ✓' : 'Counter-Trend'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {selectedCall.aiReactionNote && (
+                    <p className="text-xs font-medium text-slate-800 dark:text-slate-100 leading-snug">
+                      {selectedCall.aiReactionNote}
+                    </p>
+                  )}
+                  {selectedCall.confirmedSources && selectedCall.confirmedSources.length > 1 && (
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Confirmed across: {selectedCall.confirmedSources.join(', ')}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Locked Static Levels 4-Box Grid (Pending when WATCHLIST) */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 p-3">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Exact Entry</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Entry Range (Static)
+                  </div>
                   <div className="mt-0.5 text-sm font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
                     {selectedCall.status === 'WATCHLIST'
                       ? 'Pending'
-                      : formatInr(selectedCall.entry)}
+                      : formatEntryRange(selectedCall)}
                   </div>
+                  {selectedCall.status !== 'WATCHLIST' &&
+                    typeof selectedCall.entry === 'number' &&
+                    typeof selectedCall.entryMin === 'number' && (
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        Pivot {formatInr(selectedCall.entry)}
+                      </div>
+                    )}
                 </div>
                 <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 p-3">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Stoploss (SL)</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Static SL</div>
                   <div className="mt-0.5 text-sm font-extrabold text-red-600 dark:text-red-400 tabular-nums">
                     {selectedCall.status === 'WATCHLIST'
                       ? 'Pending'
@@ -1897,7 +2538,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                   </div>
                 </div>
                 <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 p-3">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Target</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Static Target</div>
                   <div className="mt-0.5 text-sm font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
                     {selectedCall.status === 'WATCHLIST'
                       ? 'Pending'
@@ -1921,7 +2562,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
               </div>
               {selectedCall.status === 'WATCHLIST' && (
                 <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-900/60 px-3 py-2 text-xs font-semibold text-amber-950 dark:text-amber-200">
-                  Pre-open price ke baad 09:12 IST par Entry, SL &amp; Target lock honge.
+                  Watchlist me added — 09:14 IST par Final Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} Static List (Entry Range, SL &amp; Target) lock hogi.
                 </div>
               )}
 
@@ -2040,7 +2681,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Intraday News Desk Master Spec v3.1.1 Rules"
+          aria-label={`Intraday News Desk Master Spec v${NEWS_DESK_CONFIG.SPEC_VERSION} Rules`}
         >
           <button
             type="button"
@@ -2052,10 +2693,10 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
             <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-[#0E1420]">
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-white font-display">
-                  Intraday News Desk — Master Spec v3.1.1
+                  Intraday News Desk — Master Spec v{NEWS_DESK_CONFIG.SPEC_VERSION}
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Strict 1-Session Intraday · NSE/BSE (INR) · Asia/Kolkata IST
+                  09:14 Final Top-4 Static List · 09:15 Open Execution · Asia/Kolkata IST
                 </p>
               </div>
               <button
@@ -2068,36 +2709,45 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-2.5 text-xs text-slate-700 dark:text-slate-300">
-              <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3">
+              <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3 space-y-1">
                 <div className="font-bold text-slate-900 dark:text-white">
-                  1. Morning 2-Stage Lock (15:30 → 08:45 Cutoff)
+                  1. Watchlist → 09:14 IST Final Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} Static List
                 </div>
-                <p className="mt-1 leading-relaxed">
-                  Night ingest creates WATCHLIST cards (Pending 09:12). Stage 1 (08:45–09:10) shortlists hidden DRAFTs. Stage 2 (09:12–09:14) locks top 10 with equilibrium pre-open price. 09:16 fallback locks remaining drafts and moves unlocked cards to rejects.
+                <p className="leading-relaxed">
+                  Night ingest (15:30 → 08:45) + Smart AI Reaction &amp; Multi-Source filter WATCHLIST banata hai. 09:12–09:14 IST me NSE pre-open price + EMA20/50 trend alignment se Final Rank #1–#{NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} (1 pass = 1, 2 pass = 2, max {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED}; max {NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR}/sector) lock hote hain: Static Entry Range (PreOpen ± {NEWS_DESK_CONFIG.ENTRY_ATR_OFFSET_MULT}× ATR14 band), Static SL (Risk {NEWS_DESK_CONFIG.RISK_BASE_ATR_MULT}× ATR, clamp {NEWS_DESK_CONFIG.RISK_MIN_ATR_MULT}–{NEWS_DESK_CONFIG.RISK_MAX_ATR_MULT}), Static Target ({NEWS_DESK_CONFIG.TARGET_RISK_MULT}R, R:R ≥ {NEWS_DESK_CONFIG.MIN_REAL_RR.toFixed(1)}).
+                </p>
+                <p className="text-[11px] text-blue-700 dark:text-blue-300">
+                  Aasan bhasha: 09:14 IST par final rank 1 se max {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} stocks aapke haath me honge — Entry Range, SL aur Target 100% static rahenge (90-day ledger me kabhi nahi badlenge).
                 </p>
               </div>
-              <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3">
+              <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3 space-y-1">
                 <div className="font-bold text-slate-900 dark:text-white">
-                  2. Strict No-Default Data &amp; F&amp;O-Only SELL
+                  2. Immediate 09:15 Market Open Static Entry Range (No 09:20 Wait)
                 </div>
-                <p className="mt-1 leading-relaxed">
-                  Missing ATR14, pre-open/open price, prev close, turnover, Nifty gap, or VIX = logged SKIP (zero synthetic values). Positive = BUY; Negative = SELL strictly on F&amp;O stocks only.
+                <p className="leading-relaxed">
+                  09:15 IST par market khulte hi locked Static Entry Range active ho jaati hai — koi 09:20 ka wait nahi. 09:15–15:15 ke beech jaise hi live price ya 5-min bar Static Entry Range touch karta hai, trade TRIGGERED ho jaata hai aur 09:14 ke static SL aur Target same rehte hain. Skip statuses: OUT_OF_RANGE (poore din range touch na hui), SL_TOUCHED_PRE_ENTRY / TARGET_TOUCHED_PRE_ENTRY (range me aaye bina gap-away touch), CIRCUIT_AT_ENTRY.
+                </p>
+                <p className="text-[11px] text-blue-700 dark:text-blue-300">
+                  Aasan bhasha: 09:14 par list haath me aate hi 09:15 open se Static Entry Range me trade active ho jaata hai. Same 5-min bar SL + Target = SL_HIT; 15:15 par open trade CLOSED_1515.
                 </p>
               </div>
-              <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3">
+              <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3 space-y-1">
                 <div className="font-bold text-slate-900 dark:text-white">
-                  3. 1 Exact Entry + 1 SL + 1 Target (R:R ≥ 1.5) &amp; 15:15 Exit
+                  3. Smart Reaction Engine &amp; Day Risk Caps
                 </div>
-                <p className="mt-1 leading-relaxed">
-                  09:15–09:20 candle ignored for triggers. Trigger within 0.1× ATR of Entry. Same-bar SL + Target priority = SL_HIT. Mandatory 15:15 IST hard exit. Live News runs 09:30–14:30 (max 2/day, Morning cross-tab guard).
+                <p className="leading-relaxed">
+                  Smart Rank combines Catalyst Score + AI Follow-Through Conviction + Multi-Source Confirmation + Yahoo EMA20/50 Trend Alignment + Volume Surge + Real R:R. Max {NEWS_DESK_CONFIG.DAY_MAX_OPEN_TRADES} filled trades/day, total open risk ≤ {NEWS_DESK_CONFIG.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital, aur ek sector se max {NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR} trades. Live Breaking News OFF (LIVE_NEWS_ENABLED=false).
+                </p>
+                <p className="text-[11px] text-blue-700 dark:text-blue-300">
+                  Aasan bhasha: Weak ya already priced-in / fade-risk news pehle hi reject ho jati hain; sirf highest-conviction max {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} stocks 09:14 par lock hote hain.
                 </p>
               </div>
-              <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3">
+              <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3 space-y-1">
                 <div className="font-bold text-slate-900 dark:text-white">
-                  4. Day Risk Guard &amp; 90-Day Ledger
+                  4. STOP FOR TODAY Guard, {NEWS_DESK_CONFIG.COST_R}R Cost &amp; 90-Day Ledger
                 </div>
-                <p className="mt-1 leading-relaxed">
-                  Risk defaults to {NEWS_DESK_CONFIG.DEFAULT_RISK_PCT.toFixed(1)}% (max {NEWS_DESK_CONFIG.MAX_RISK_PCT.toFixed(1)}%). STOP FOR TODAY triggers at {NEWS_DESK_CONFIG.DAY_MAX_SL_HITS} SL hits, ≤ {NEWS_DESK_CONFIG.DAY_MAX_LOSS_R.toFixed(1)}R net loss, or ≤ {NEWS_DESK_CONFIG.DAY_MAX_LOSS_CAPITAL_PCT}% capital ({NEWS_DESK_CONFIG.COST_R}R cost per trade). Win Rate shows Insufficient data until ≥ {NEWS_DESK_CONFIG.MIN_WINRATE_SAMPLE_SIZE} decided trades.
+                <p className="leading-relaxed">
+                  Risk defaults to {NEWS_DESK_CONFIG.DEFAULT_RISK_PCT.toFixed(1)}% (max {NEWS_DESK_CONFIG.MAX_RISK_PCT.toFixed(1)}%). STOP FOR TODAY at {NEWS_DESK_CONFIG.DAY_MAX_SL_HITS} SL hits, ≤ {NEWS_DESK_CONFIG.DAY_MAX_LOSS_R.toFixed(1)}R net loss, or ≤ {NEWS_DESK_CONFIG.DAY_MAX_LOSS_CAPITAL_PCT}% capital ({NEWS_DESK_CONFIG.COST_R}R cost per trade). Win Rate sirf TARGET_HIT, SL_HIT, CLOSED_1515 se calculate hota hai (min {NEWS_DESK_CONFIG.MIN_WINRATE_SAMPLE_SIZE} decided trades); skip statuses alag count hote hain.
                 </p>
               </div>
             </div>

@@ -19,6 +19,7 @@ import {
   computeRankScoreV3,
   evaluateIntradayExecutionStepV3,
   evaluateSafetyAndPricedInGuardsV3,
+  evaluateSingleShotEntry0920V32,
   getPipelineStageAtUtcMs,
   isBlockedByMorningCrossTabGuard,
   scoreVerifiedNewsV3,
@@ -91,12 +92,12 @@ test('Section 2 & 14: Friday night news maps to Monday tradeDate; Holiday maps t
   assert.equal(st.stage, 'NIGHT');
   assert.equal(st.tradeDate, '2026-12-28');
 
-  // Trading day stage windows: strictly 09:12-09:14 = STAGE2_LOCK (NOT 09:11 or 09:15), 09:16 = FALLBACK_0916
+  // Trading day stage windows: strictly 09:12-09:14 = STAGE2_LOCK (NOT 09:11 or 09:15), immediately MARKET_LIVE at 09:15+
   assert.notEqual(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 11)).stage, 'STAGE2_LOCK');
   assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 12)).stage, 'STAGE2_LOCK');
   assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 14)).stage, 'STAGE2_LOCK');
-  assert.notEqual(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 15)).stage, 'STAGE2_LOCK');
-  assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 16)).stage, 'FALLBACK_0916');
+  assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 15)).stage, 'MARKET_LIVE');
+  assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 16)).stage, 'MARKET_LIVE');
 });
 
 test('Section 4 & 5: Verified categories, corporate action gates, auto-rejects, 0-10 score, and F&O-only SELL', () => {
@@ -323,58 +324,56 @@ test('Section 7 & 9: 1 Entry + 1 SL + 1 Target tick rounding, path-clear check, 
   );
 });
 
-test('Section 8 & 14: 09:15-09:20 candle ignored for trigger; > 0.1x ATR chase = MISSED_MOVE; same-window Target+SL = SL_HIT; 15:15 hard exit', () => {
-  const call = makeLockedCall(); // entry 1502, sl 1494, target 1514.8, risk 8, atr14 20
+test('Section 8 & 14 (v3.2): 09:15 immediate Static Entry Range trigger, gap-away Target skip, 15:15 OUT_OF_RANGE, same-bar SL priority & 15:15 hard exit (0.15R cost)', () => {
+  const call = makeLockedCall({ prevDayHigh: 1550, prevDayLow: 1450, entryMin: 1500, entryMax: 1504 }); // preOpen 1500, entry 1502, sl 1494, target 1514.8, risk 8, atr14 20
 
-  // 09:15-09:20 candle touches entry 1502 (but < 70% of target) — MUST NOT trigger!
-  const bar0915 = {
+  // Immediately at 09:15:02 IST, LTP 1503.0 inside static Entry Range [1500, 1504] -> TRIGGERED with immutable 09:14 levels!
+  const at091502 = evaluateSingleShotEntry0920V32({
+    call,
+    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 15, 2),
+    interval5mBars: [],
+    ltp: 1503,
+  });
+  assert.equal(at091502.status, 'TRIGGERED');
+  assert.equal(at091502.triggerPrice, 1503);
+  assert.equal(at091502.entry, 1502);
+  assert.equal(at091502.sl, 1494);
+  assert.equal(at091502.target, 1514.8);
+
+  // Gap-up bar strictly above Entry Range [1500, 1504] hits Target (1514.8) without entering range -> TARGET_TOUCHED_PRE_ENTRY
+  const bar0915Target = {
     startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 15),
-    high: 1505, // (1505-1502)/12.8 = 23% < 70%
-    low: 1498,
-    close: 1500,
+    high: 1516,
+    low: 1506,
+    close: 1515,
   };
-  const at0921 = evaluateIntradayExecutionStepV3({
+  const targetPreRes = evaluateSingleShotEntry0920V32({
     call,
-    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 21),
-    interval5mBars: [bar0915],
-    ltp: 1500,
+    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 20),
+    interval5mBars: [bar0915Target],
+    ltp: 1515,
   });
-  assert.equal(at0921.status, 'PENDING');
+  assert.equal(targetPreRes.status, 'TARGET_TOUCHED_PRE_ENTRY');
 
-  // 09:15-09:20 spike >= 70% of Entry->Target => MISSED_MOVE
-  const bar0915Spike = {
+  // If price stays strictly outside [1500, 1504] all day until 15:15 -> OUT_OF_RANGE!
+  const barAboveRange = {
     startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 15),
-    high: 1512, // (1512-1502)/12.8 = 78% >= 70%
-    low: 1499,
-    close: 1510,
+    high: 1509,
+    low: 1505,
+    close: 1507,
   };
-  const spikeRes = evaluateIntradayExecutionStepV3({
+  const outRangeRes = evaluateSingleShotEntry0920V32({
     call,
-    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 21),
-    interval5mBars: [bar0915Spike],
-    ltp: 1510,
+    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 15, 15),
+    interval5mBars: [barAboveRange],
+    ltp: 1507,
   });
-  assert.equal(spikeRes.status, 'MISSED_MOVE');
+  assert.equal(outRangeRes.status, 'OUT_OF_RANGE');
 
-  // 09:20 candle triggers entry 1502, but LTP 1505 is > 0.1*20 (=2) away from 1502 => MISSED_MOVE!
-  const bar0920 = {
-    startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 20),
-    high: 1505,
-    low: 1500,
-    close: 1505,
-  };
-  const chaseRes = evaluateIntradayExecutionStepV3({
-    call,
-    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 25),
-    interval5mBars: [bar0920],
-    ltp: 1505,
-  });
-  assert.equal(chaseRes.status, 'MISSED_MOVE');
-
-  // Same-window Target + SL breach => conservatively SL_HIT!
+  // Same-window Target + SL breach => conservatively SL_HIT with 0.15R cost (-1.15R)!
   const triggeredCall = makeLockedCall({
     status: 'TRIGGERED',
-    triggeredAt: new Date(parseIstDateTimeToUtcMs('2026-12-07', 9, 25)).toISOString(),
+    triggeredAt: new Date(parseIstDateTimeToUtcMs('2026-12-07', 9, 20) + 5_000).toISOString(),
     triggerPrice: 1502,
   });
   const whipBar = {
@@ -391,18 +390,18 @@ test('Section 8 & 14: 09:15-09:20 candle ignored for trigger; > 0.1x ATR chase =
   });
   assert.equal(whipRes.status, 'SL_HIT');
   assert.equal(whipRes.grossR, -1);
-  assert.equal(whipRes.netR, -1.1);
+  assert.equal(whipRes.netR, -1.15);
 
-  // Hard exit at 15:15 => CLOSED_1515
+  // Hard exit at 15:15 => CLOSED_1515 with 0.15R cost
   const close1515 = evaluateIntradayExecutionStepV3({
     call: triggeredCall,
     nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 15, 15),
     interval5mBars: [],
-    ltp: 1506, // +4 / 8 = +0.5R gross, +0.4R net, WIN
+    ltp: 1506, // +4 / 8 = +0.5R gross, +0.35R net, WIN
   });
   assert.equal(close1515.status, 'CLOSED_1515');
   assert.equal(close1515.grossR, 0.5);
-  assert.equal(close1515.netR, 0.4);
+  assert.equal(close1515.netR, 0.35);
   assert.equal(close1515.outcome, 'WIN');
 });
 
@@ -437,21 +436,21 @@ test('Section 10, 11, 12 & 14: Live News cross-tab guard, < 20 decided = Insuffi
   assert.equal(liveMissed.passed, false);
   assert.equal(liveMissed.missedMove, true);
 
-  // Ledger metrics: < 20 decided -> "Insufficient data", breakEvenWinRate = (1 + 0.1) / (1 + 1.6) = 42.31%
+  // Ledger metrics: < 20 decided -> "Insufficient data", breakEvenWinRate = (1 + 0.15) / (1 + 1.6) = 44.23%
   const sampleCalls: NewsIntradayCall[] = Array.from({ length: 5 }, (_, i) =>
     makeLockedCall({
       id: `2026-12-0${i + 1}_RELIANCE`,
       status: i < 3 ? 'TARGET_HIT' : 'SL_HIT',
       rr: 1.6,
       grossR: i < 3 ? 1.6 : -1,
-      netR: i < 3 ? 1.5 : -1.1,
+      netR: i < 3 ? 1.45 : -1.15,
       outcome: i < 3 ? 'WIN' : 'LOSS',
     })
   );
   const m5 = computeLedgerMetricsV3(sampleCalls);
   assert.equal(m5.accuracyLabel, 'Insufficient data');
   assert.equal(m5.winRate, null);
-  assert.equal(m5.breakEvenWinRate, 42.31); // (1 + 0.1) / (1 + 1.6) * 100 = 42.3076... -> 42.31
+  assert.equal(m5.breakEvenWinRate, 44.23); // (1 + 0.15) / (1 + 1.6) * 100 = 44.2307... -> 44.23
 
   // 20 decided calls -> winRate calculated
   const calls20 = Array.from({ length: 20 }, (_, i) =>
@@ -460,7 +459,7 @@ test('Section 10, 11, 12 & 14: Live News cross-tab guard, < 20 decided = Insuffi
       status: i < 12 ? 'TARGET_HIT' : 'SL_HIT',
       rr: 1.6,
       grossR: i < 12 ? 1.6 : -1,
-      netR: i < 12 ? 1.5 : -1.1,
+      netR: i < 12 ? 1.45 : -1.15,
       outcome: i < 12 ? 'WIN' : 'LOSS',
     })
   );

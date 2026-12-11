@@ -759,6 +759,7 @@ function requireOwnerSession(
 
 const PUBLIC_API_PATHS = new Set([
   '/api/health',
+  '/api/keepalive',
   '/api/tick',
   '/api/auth/status',
   '/api/auth/setup',

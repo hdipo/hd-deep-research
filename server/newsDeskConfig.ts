@@ -1,19 +1,22 @@
 // ============================================================================
-// HD DEEP RESEARCH — CENTRAL NEWS DESK CONFIG & NSE HOLIDAY CALENDAR (v3.1.1)
+// HD DEEP RESEARCH — CENTRAL NEWS DESK CONFIG & NSE HOLIDAY CALENDAR (v3.2)
 // All thresholds, IST windows, NSE trading calendar, and F&O eligibility live here.
 // ============================================================================
 
 export interface NewsDeskQuantConfig {
-  // === MASTER SPEC v3.1.1: IST TIME WINDOWS (minutes from 00:00 IST) ===
+  // === MASTER SPEC v3.2: IST TIME WINDOWS (minutes from 00:00 IST) ===
+  SPEC_VERSION: string; // '3.2'
+  LIVE_NEWS_ENABLED: boolean; // false in v3.2 (Live tab & Live 09:30-14:30 entries disabled)
   NIGHT_INGEST_START_MIN: number; // 15:30 IST (930)
   MORNING_NEWS_CUTOFF_MIN: number; // 08:45 IST (525)
   STAGE1_DRAFT_START_MIN: number; // 08:45 IST (525)
   STAGE1_DRAFT_END_MIN: number; // 09:10 IST (550)
   STAGE2_LOCK_START_MIN: number; // 09:12 IST (552) — after NSE 09:10-09:12 matching
   STAGE2_LOCK_END_MIN: number; // 09:14 IST (554)
-  FALLBACK_LOCK_MIN: number; // 09:16 IST (556) — lock remaining DRAFT from 09:15 open & cleanup
-  ENTRY_WINDOW_START_MIN: number; // 09:20 IST (560) — ignore 09:15-09:20 bar for trigger
-  ENTRY_WINDOW_END_MIN: number; // 11:00 IST (660) — untriggered becomes NOT_TRIGGERED
+  FALLBACK_LOCK_MIN: number; // 09:15 IST (555) — market open fallback if 09:12–09:14 missed
+  ENTRY_WINDOW_START_MIN: number; // 09:15 IST (555) — immediate at market open (no 09:20 wait)
+  ENTRY_CHECK_GRACE_SEC: number; // 0 (no 09:20 single-shot grace; Static Entry Range active 09:15–15:15)
+  ENTRY_WINDOW_END_MIN: number; // 15:15 IST (915) — Static Entry Range active until hard exit
   LIVE_INGEST_START_MIN: number; // 08:45 IST (525)
   LIVE_ENTRY_START_MIN: number; // 09:30 IST (570)
   LIVE_ENTRY_END_MIN: number; // 14:30 IST (870)
@@ -25,11 +28,14 @@ export interface NewsDeskQuantConfig {
   MARKET_BAR_INTERVAL_MIN: number; // 5-min execution bars
 
   // === CAPS, CATEGORIES & SCORING ===
-  WATCHLIST_RANK: number; // 999 (overwritten to 1..10 at Stage 2 lock)
+  WATCHLIST_RANK: number; // 999 (overwritten to 1..4 at 09:14 Stage 2 final lock)
   STAGE1_MAX_DRAFTS: number; // Top 15 drafts
-  MORNING_MAX_LOCKED: number; // Top 10 locked calls
-  LIVE_MAX_DAILY_CALLS: number; // Max 2 live calls per day
-  SUGGESTED_MAX_DAILY_TRADES: number; // UI guidance note: 3-4 trades/day
+  MORNING_MAX_LOCKED: number; // Top 4 final ranked static calls locked by 09:14 IST (1->1, 2->2, max 4)
+  LIVE_MAX_DAILY_CALLS: number; // Disabled when LIVE_NEWS_ENABLED=false
+  DAY_MAX_OPEN_TRADES: number; // v3.2: Max 4 filled trades/day at 09:20 (rank order)
+  DAY_MAX_OPEN_RISK_PCT: number; // v3.2: Total open risk <= 2.0% capital
+  DAY_MAX_TRADES_PER_SECTOR: number; // v3.2: Max 2 trades from the same sector
+  SUGGESTED_MAX_DAILY_TRADES: number; // Max 4 trades/day
   VERIFIED_CATEGORIES_COUNT: number; // 7 official verified categories
   SCORE_MAX_FRESHNESS: number; // 2.5 max freshness weight
   SCORE_MAX_SURPRISE: number; // 2.5 max surprise weight
@@ -70,11 +76,11 @@ export interface NewsDeskQuantConfig {
   TARGET_RISK_MULT: number; // 1.6 x Risk (100% exit)
   MIN_REAL_RR: number; // R:R < 1.5 after path-clear => skip
   LIVE_SL_ATR_OFFSET_MULT: number; // Opposite 5m extreme -/+ 0.1 x ATR
-  LIVE_MISSED_MOVE_ATR_MULT: number; // >= 0.6 x ATR past Entry => MISSED_MOVE
+  LIVE_MISSED_MOVE_ATR_MULT: number; // Legacy live field
 
-  // === EXECUTION & TRIGGER GUARDS (Section 8) ===
-  TRIGGER_CHASE_MAX_ATR_MULT: number; // ltp > 0.1 x ATR away from Entry => MISSED_MOVE
-  PRE_0920_SPIKE_MAX_TARGET_PCT: number; // >= 70% of Entry->Target during 09:15-09:20 => MISSED_MOVE
+  // === EXECUTION & TRIGGER GUARDS (v3.2: 09:20:00 single-shot check) ===
+  TRIGGER_CHASE_MAX_ATR_MULT: number; // |live price - Entry| <= 0.1 x ATR14
+  PRE_0920_SPIKE_MAX_TARGET_PCT: number; // Legacy field (removed in v3.2)
 
   // === DAY RISK, COSTS & LEDGER (Sections 10 & 12) ===
   DEFAULT_RISK_PCT: number; // 0.5%
@@ -82,7 +88,7 @@ export interface NewsDeskQuantConfig {
   DAY_MAX_SL_HITS: number; // 3 SL_HIT => STOP FOR TODAY
   DAY_MAX_LOSS_R: number; // <= -2.0R => STOP FOR TODAY
   DAY_MAX_LOSS_CAPITAL_PCT: number; // <= -2.0% => STOP FOR TODAY
-  COST_R: number; // Default 0.1R (brokerage + STT + slippage)
+  COST_R: number; // v3.2: 0.15R (brokerage + STT + slippage)
   MIN_WINRATE_SAMPLE_SIZE: number; // < 20 decided calls => "Insufficient data"
   RETENTION_DAYS: number; // 90-day Firestore TTL ledger
   PIPELINE_SCHEDULER_STALE_MIN: number; // >= 30 min since last ingest => NOT RUNNING
@@ -124,16 +130,19 @@ export interface NewsDeskQuantConfig {
 }
 
 export const NEWS_DESK_CONFIG: NewsDeskQuantConfig = {
-  // v3.1.1 IST windows
+  // v3.2 IST windows & flags
+  SPEC_VERSION: '3.2',
+  LIVE_NEWS_ENABLED: false,
   NIGHT_INGEST_START_MIN: 15 * 60 + 30,
   MORNING_NEWS_CUTOFF_MIN: 8 * 60 + 45,
   STAGE1_DRAFT_START_MIN: 8 * 60 + 45,
   STAGE1_DRAFT_END_MIN: 9 * 60 + 10,
   STAGE2_LOCK_START_MIN: 9 * 60 + 12,
   STAGE2_LOCK_END_MIN: 9 * 60 + 14,
-  FALLBACK_LOCK_MIN: 9 * 60 + 16,
-  ENTRY_WINDOW_START_MIN: 9 * 60 + 20,
-  ENTRY_WINDOW_END_MIN: 11 * 60,
+  FALLBACK_LOCK_MIN: 9 * 60 + 15,
+  ENTRY_WINDOW_START_MIN: 9 * 60 + 15,
+  ENTRY_CHECK_GRACE_SEC: 0,
+  ENTRY_WINDOW_END_MIN: 15 * 60 + 15,
   LIVE_INGEST_START_MIN: 8 * 60 + 45,
   LIVE_ENTRY_START_MIN: 9 * 60 + 30,
   LIVE_ENTRY_END_MIN: 14 * 60 + 30,
@@ -147,8 +156,11 @@ export const NEWS_DESK_CONFIG: NewsDeskQuantConfig = {
   // Caps, categories & scoring
   WATCHLIST_RANK: 999,
   STAGE1_MAX_DRAFTS: 15,
-  MORNING_MAX_LOCKED: 10,
+  MORNING_MAX_LOCKED: 4,
   LIVE_MAX_DAILY_CALLS: 2,
+  DAY_MAX_OPEN_TRADES: 4,
+  DAY_MAX_OPEN_RISK_PCT: 2.0,
+  DAY_MAX_TRADES_PER_SECTOR: 2,
   SUGGESTED_MAX_DAILY_TRADES: 4,
   VERIFIED_CATEGORIES_COUNT: 7,
   SCORE_MAX_FRESHNESS: 2.5,
@@ -192,7 +204,7 @@ export const NEWS_DESK_CONFIG: NewsDeskQuantConfig = {
   LIVE_SL_ATR_OFFSET_MULT: 0.1,
   LIVE_MISSED_MOVE_ATR_MULT: 0.6,
 
-  // Execution guards
+  // Execution guards (v3.2 single-shot 09:20 check)
   TRIGGER_CHASE_MAX_ATR_MULT: 0.1,
   PRE_0920_SPIKE_MAX_TARGET_PCT: 70,
 
@@ -202,7 +214,7 @@ export const NEWS_DESK_CONFIG: NewsDeskQuantConfig = {
   DAY_MAX_SL_HITS: 3,
   DAY_MAX_LOSS_R: -2.0,
   DAY_MAX_LOSS_CAPITAL_PCT: -2.0,
-  COST_R: 0.1,
+  COST_R: 0.15,
   MIN_WINRATE_SAMPLE_SIZE: 20,
   RETENTION_DAYS: 90,
   PIPELINE_SCHEDULER_STALE_MIN: 30,

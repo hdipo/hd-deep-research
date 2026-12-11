@@ -66,12 +66,11 @@ await test('A2: NIGHT_INGEST respects 15-minute central interval & runs 24/7 on 
   assert.equal(dWeekendDay.stage, 'WEEKEND_WATCHLIST_INGEST');
 });
 
-await test('A3: Critical PRE_OPEN 09:12 Stage 2 lock & 09:16 fallback run every 1 minute', () => {
+await test('A3: Critical PRE_OPEN 09:12-09:14 Stage 2 lock runs every 1m and transitions immediately to 09:15 MARKET', () => {
   // Monday 2026-12-07 is a trading day
   const lock0912 = istMs('2026-12-07', 9, 12);
   const lock0913 = istMs('2026-12-07', 9, 13);
-  const wait0915 = istMs('2026-12-07', 9, 15);
-  const fb0916 = istMs('2026-12-07', 9, 16);
+  const open0915 = istMs('2026-12-07', 9, 15);
 
   const d1 = shouldRunAutoNewsTickAt(lock0912, {
     lastRunAtMs: istMs('2026-12-07', 9, 10),
@@ -90,22 +89,16 @@ await test('A3: Critical PRE_OPEN 09:12 Stage 2 lock & 09:16 fallback run every 
   });
   assert.equal(d2.shouldRun, true);
 
-  const dWait = shouldRunAutoNewsTickAt(wait0915, {
+  // Immediately at 09:15 IST market open -> MARKET_EXECUTION (zero 09:20 wait!)
+  const dOpen = shouldRunAutoNewsTickAt(open0915, {
     lastRunAtMs: lock0913,
     lastRunStage: 'STAGE2_LOCK_0912',
     lastAuditDateIso: null,
     lastHardExitDateIso: null,
   });
-  assert.equal(dWait.shouldRun, false);
-
-  const dFb = shouldRunAutoNewsTickAt(fb0916, {
-    lastRunAtMs: lock0913,
-    lastRunStage: 'STAGE2_LOCK_0912',
-    lastAuditDateIso: null,
-    lastHardExitDateIso: null,
-  });
-  assert.equal(dFb.shouldRun, true);
-  assert.equal(dFb.stage, 'FALLBACK_AND_CLEANUP_0916');
+  assert.equal(dOpen.shouldRun, true);
+  assert.equal(dOpen.mode, 'MARKET');
+  assert.equal(dOpen.stage, 'MARKET_EXECUTION');
 });
 
 await test('A4: MARKET enforces 5m cadence + guaranteed exact 15:15 hard exit + once-per-day 16:05 audit', () => {

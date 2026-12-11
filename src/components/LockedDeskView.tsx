@@ -105,6 +105,22 @@ function fmtPrice(val: number, _currency: '₹' = '₹'): string {
   })}`;
 }
 
+function fmtIstHitTime(iso?: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  try {
+    return `${d.toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    })} IST`;
+  } catch {
+    return null;
+  }
+}
+
 function fmtCompactRangePrice(val: number, _currency: '₹' = '₹'): string {
   if (!Number.isFinite(val) || val <= 0) return '—';
   return `₹${val.toLocaleString('en-IN', {
@@ -874,7 +890,14 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
           )}
 
           <div className="flex items-center gap-2 shrink-0 text-[10.5px] font-semibold tabular-nums">
-            <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
+            <span
+              title={
+                data?.lastAutoScanAt
+                  ? `Live Price Sync: ${data?.syncedAt ? fmtCallDateTimeIst(data.syncedAt) : 'Active'} · Last New-Call Scan: ${fmtCallDateTimeIst(data.lastAutoScanAt)}`
+                  : 'Live Price Auto-Sync Active'
+              }
+              className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300"
+            >
               <RefreshCw
                 className={`w-3 h-3 ${
                   isLoading || isCheckingNew
@@ -883,11 +906,13 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                 }`}
               />
               <span>
-                {data?.lastAutoScanAt
-                  ? fmtCallDateTimeIst(data.lastAutoScanAt)
-                  : isLoading || isCheckingNew
-                    ? 'Syncing...'
-                    : 'Auto-Sync'}
+                {data?.syncedAt
+                  ? fmtCallDateTimeIst(data.syncedAt)
+                  : data?.lastAutoScanAt
+                    ? fmtCallDateTimeIst(data.lastAutoScanAt)
+                    : isLoading || isCheckingNew
+                      ? 'Syncing...'
+                      : 'Auto-Sync'}
               </span>
             </span>
             <span className="text-slate-300 dark:text-slate-700">·</span>
@@ -1184,6 +1209,45 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                     )}
                   </div>
 
+                  {/* Row 2a: Entry se Aaj Tak — Live Journey Strip (Entry Ref, Today %, High, Low) */}
+                  <div className="rounded-lg bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/75 dark:border-slate-800/90 px-2 py-1 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-0.5 text-[10.5px] tabular-nums">
+                    <span className="text-slate-600 dark:text-slate-300">
+                      Entry{' '}
+                      <strong className="font-bold text-slate-900 dark:text-white">
+                        {fmtPrice(refMid, call.currency)}
+                      </strong>
+                    </span>
+                    <span className="text-slate-600 dark:text-slate-300">
+                      {marketSession.isOpen ? 'Aaj' : 'Last'}{' '}
+                      <strong
+                        className={`font-bold ${
+                          call.dayChangePct >= 0
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }`}
+                      >
+                        {fmtSignedPct(call.dayChangePct)}
+                      </strong>
+                    </span>
+                    <span className="text-slate-600 dark:text-slate-300">
+                      H{' '}
+                      <strong className="font-bold text-emerald-700 dark:text-emerald-400">
+                        {fmtPrice(
+                          Math.max(refMid, call.highestPriceSinceCall || refMid),
+                          call.currency
+                        )}
+                      </strong>
+                      <span className="text-slate-400 dark:text-slate-500 mx-1">/</span>
+                      L{' '}
+                      <strong className="font-bold text-slate-800 dark:text-slate-200">
+                        {fmtPrice(
+                          Math.min(refMid, call.lowestPriceSinceCall || refMid),
+                          call.currency
+                        )}
+                      </strong>
+                    </span>
+                  </div>
+
                   {/* Row 2b: PART 6 Health Label V2 (when flag ON) OR Legacy Parameter Deterioration Banner */}
                   {hasHealthLabelV2 && call.healthLabelV2 ? (
                     <HealthLabelBadge
@@ -1284,25 +1348,41 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                 </div>
 
                 {/* Compact Outcome / T1 Hit Status Strip (only when applicable) */}
-                {call.isClosed && call.closedReason && (
-                  <div
-                    className={`rounded-xl px-2.5 py-2 text-[11.5px] font-medium leading-snug border ${
-                      call.outcome === 'WIN'
-                        ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
-                        : call.outcome === 'LOSS'
-                          ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900/60 text-red-900 dark:text-red-200'
-                          : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <strong>Result ({call.closedDateLabel}):</strong> {call.closedReason}
-                  </div>
-                )}
+                {call.isClosed && call.closedReason && (() => {
+                  const closedTime = fmtIstHitTime(call.closedAt);
+                  return (
+                    <div
+                      className={`rounded-xl px-2.5 py-2 text-[11.5px] font-medium leading-snug border ${
+                        call.outcome === 'WIN'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
+                          : call.outcome === 'LOSS'
+                            ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900/60 text-red-900 dark:text-red-200'
+                            : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <strong>
+                        {call.status === 'TARGET_2_HIT' || call.stickyState === 'TARGET_HIT'
+                          ? 'Target Hit'
+                          : call.status === 'SL_HIT'
+                            ? 'SL Hit'
+                            : 'Result'}{' '}
+                        ({call.closedDateLabel}
+                        {closedTime ? `, ${closedTime}` : ''}):
+                      </strong>{' '}
+                      {call.closedReason}
+                    </div>
+                  );
+                })()}
 
-                {!call.isClosed && call.status === 'TARGET_1_HIT' && (
-                  <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 px-2.5 py-2 text-[11.5px] text-emerald-900 dark:text-emerald-200 font-medium leading-snug">
-                    T1 hit ({call.t1HitDateLabel}) — 30% profit book karke SL ko 50% upar Entry ki taraf ({fmtPrice(Math.round((call.stopLoss + 0.5 * (call.entryPriceRef - call.stopLoss)) * 100) / 100, call.currency)}) par trail rakhein.
-                  </div>
-                )}
+                {!call.isClosed && call.status === 'TARGET_1_HIT' && (() => {
+                  const t1Time = fmtIstHitTime(call.t1HitAt);
+                  return (
+                    <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 px-2.5 py-2 text-[11.5px] text-emerald-900 dark:text-emerald-200 font-medium leading-snug">
+                      T1 hit ({call.t1HitDateLabel}
+                      {t1Time ? `, ${t1Time}` : ''}) — 30% profit book karke SL ko 50% upar Entry ki taraf ({fmtPrice(Math.round((call.stopLoss + 0.5 * (call.entryPriceRef - call.stopLoss)) * 100) / 100, call.currency)}) par trail rakhein.
+                    </div>
+                  );
+                })()}
 
                 {/* Compact Single-Row Action Footer */}
                 <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
@@ -1579,6 +1659,89 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                               </div>
                             </>
                           )}
+                        </div>
+                      </div>
+
+                      {/* Entry se Aaj Tak — Live Journey Summary */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                            Call Entry Price
+                          </div>
+                          <div className="mt-0.5 text-[12.5px] font-bold text-slate-900 dark:text-white tabular-nums">
+                            {fmtPrice(selectedCall.entryPriceRef, selectedCall.currency)}
+                          </div>
+                          <div className="text-[10px] text-slate-400 dark:text-slate-500 tabular-nums">
+                            {selectedCall.callDateLabel} · {selectedCall.daysHeld}d
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                            {marketSession.isOpen ? 'Aaj ka Move' : 'Last Session'}
+                          </div>
+                          <div
+                            className={`mt-0.5 text-[12.5px] font-bold tabular-nums ${
+                              selectedCall.dayChangePct >= 0
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-red-600 dark:text-red-400'
+                            }`}
+                          >
+                            {fmtSignedPct(selectedCall.dayChangePct)}
+                          </div>
+                          <div className="text-[10px] text-slate-400 dark:text-slate-500 tabular-nums truncate">
+                            {selectedCall.lastCheckedAt
+                              ? fmtCallDateTimeIst(selectedCall.lastCheckedAt)
+                              : 'Live'}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                            Entry se High (Peak)
+                          </div>
+                          <div className="mt-0.5 text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                            {fmtPrice(
+                              Math.max(
+                                selectedCall.entryPriceRef,
+                                selectedCall.highestPriceSinceCall || selectedCall.entryPriceRef
+                              ),
+                              selectedCall.currency
+                            )}
+                          </div>
+                          <div className="text-[10px] font-semibold text-emerald-600/80 dark:text-emerald-400/80 tabular-nums">
+                            {pctDiff(
+                              selectedCall.entryPriceRef,
+                              Math.max(
+                                selectedCall.entryPriceRef,
+                                selectedCall.highestPriceSinceCall || selectedCall.entryPriceRef
+                              )
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                            Entry se Low
+                          </div>
+                          <div className="mt-0.5 text-[12.5px] font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+                            {fmtPrice(
+                              Math.min(
+                                selectedCall.entryPriceRef,
+                                selectedCall.lowestPriceSinceCall || selectedCall.entryPriceRef
+                              ),
+                              selectedCall.currency
+                            )}
+                          </div>
+                          <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                            {pctDiff(
+                              selectedCall.entryPriceRef,
+                              Math.min(
+                                selectedCall.entryPriceRef,
+                                selectedCall.lowestPriceSinceCall || selectedCall.entryPriceRef
+                              )
+                            )}
+                          </div>
                         </div>
                       </div>
 

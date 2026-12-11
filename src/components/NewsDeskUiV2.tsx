@@ -121,7 +121,7 @@ function fmtSignedR(value: number | null | undefined): string {
 }
 
 const EXECUTION_NOTE_V2 =
-  'Trigger entry at Entry. Fill hote hi SL-M aur Target limit dono saath lagao.';
+  '09:14 par Static Entry Range, SL aur Target lock. 09:15 IST open par range fill hote hi static SL-M aur Target (1.6R) dono lagao.';
 
 /**
  * PART 8: UI V2 — Mobile-first (360–412px) News Desk styling.
@@ -181,7 +181,9 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
 
   const tabs: Array<{ id: DeskTab; label: string }> = [
     { id: 'morning', label: `Morning (${morningRows.length})` },
-    { id: 'live', label: `Live (${liveRows.length})` },
+    ...(NEWS_DESK_CONFIG.LIVE_NEWS_ENABLED
+      ? [{ id: 'live' as DeskTab, label: `Live (${liveRows.length})` }]
+      : []),
     { id: 'closed', label: `Closed (${closedRows.length})` },
     ...(showWaitTab
       ? [{ id: 'wait' as DeskTab, label: `${WAIT_LIST_UI_CONTRACT.tabLabel} (${waitRows.length})` }]
@@ -240,14 +242,20 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
           </div>
         </div>
 
-        {/* Row 2: Entry, SL, Target — Large, High-Contrast Semantic Blocks (Pending when WATCHLIST) */}
+        {/* Row 2: Entry Range, SL, Target — Large, High-Contrast Semantic Blocks (Pending when WATCHLIST) */}
         <div className="grid grid-cols-3 gap-2">
           <div className="rounded-xl bg-blue-50/80 dark:bg-blue-950/35 border border-blue-200 dark:border-blue-900/70 px-2.5 py-2 min-w-0">
             <div className="text-[14px] font-semibold text-blue-800 dark:text-blue-300">
-              Entry
+              {typeof call.entryMin === 'number' && typeof call.entryMax === 'number' ? 'Range' : 'Entry'}
             </div>
-            <div className="mt-0.5 text-[17px] font-extrabold text-blue-900 dark:text-blue-100 tabular-nums truncate">
-              {isWatchlist ? 'Pending' : formatNewsCardLevelV2(call, call.entry)}
+            <div className="mt-0.5 text-[15px] font-extrabold text-blue-900 dark:text-blue-100 tabular-nums truncate">
+              {isWatchlist
+                ? 'Pending'
+                : typeof call.entryMin === 'number' &&
+                    typeof call.entryMax === 'number' &&
+                    Math.abs(call.entryMax - call.entryMin) >= 0.05
+                  ? `₹${call.entryMin.toLocaleString('en-IN', { maximumFractionDigits: 1 })}–${call.entryMax.toLocaleString('en-IN', { maximumFractionDigits: 1 })}`
+                  : formatNewsCardLevelV2(call, call.entry)}
             </div>
           </div>
 
@@ -271,7 +279,7 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
         </div>
         {isWatchlist && (
           <div className="text-[14px] font-medium text-amber-800 dark:text-amber-300">
-            Pre-open ke baad 09:12 IST par levels lock honge.
+            Watchlist me added — 09:14 IST par Final Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} static levels lock honge.
           </div>
         )}
 
@@ -284,13 +292,42 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
           <span className="font-normal text-slate-500 dark:text-slate-400">({call.newsSource})</span>
         </p>
 
-        {/* Row 4: News Time & Filter Time (Secondary Muted Row, min 14px) */}
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[14px] text-slate-500 dark:text-slate-400 tabular-nums">
-          <span className="inline-flex items-center gap-1.5">
-            <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span>News {fmtIstTimeShort(call.newsTime)}</span>
-          </span>
-          <span>Filter {fmtIstTimeShort(call.filterTime)}</span>
+        {/* Row 4: News Time, Filter Time & Target/SL Hit Time (IST) */}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[14px] text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="inline-flex items-center gap-1.5">
+              <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span>News {fmtIstTimeShort(call.newsTime)}</span>
+            </span>
+            <span>Filter {fmtIstTimeShort(call.filterTime)}</span>
+          </div>
+
+          {(call.exitTime || call.updatedAt) &&
+            (call.status === 'TARGET_HIT' ||
+              call.status === 'SL_HIT' ||
+              call.status === 'CLOSED_1515') && (
+              <div
+                className={`rounded-lg px-2.5 py-1.5 text-[14px] font-bold flex items-center justify-between gap-2 tabular-nums ${
+                  call.status === 'TARGET_HIT'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-900/60 text-emerald-800 dark:text-emerald-300'
+                    : call.status === 'SL_HIT'
+                      ? 'bg-red-50 dark:bg-red-950/35 border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300'
+                      : 'bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {call.status === 'TARGET_HIT'
+                      ? 'Target Hit Time'
+                      : call.status === 'SL_HIT'
+                        ? 'SL Hit Time'
+                        : 'Exit Time'}
+                  </span>
+                </span>
+                <span>{fmtIstDateShort(call.exitTime || call.updatedAt)} IST</span>
+              </div>
+            )}
         </div>
 
         {/* Row 5: Min-44px Touch Actions — Everything Else in "Details" Bottom Sheet */}
@@ -323,9 +360,20 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
   const selectedStatusStyle = selectedCall ? getNewsUiV2StatusStyle(selectedCall.status) : null;
   const selectedQty = selectedCall ? computeQtyGuide(selectedCall) : null;
   const selectedIsTerminal = selectedCall
-    ? ['TARGET_HIT', 'SL_HIT', 'NOT_TRIGGERED', 'MISSED_MOVE', 'CLOSED_1515'].includes(
-        selectedCall.status
-      )
+    ? [
+        'TARGET_HIT',
+        'SL_HIT',
+        'NOT_TRIGGERED',
+        'MISSED_MOVE',
+        'CLOSED_1515',
+        'OUT_OF_RANGE',
+        'SL_TOUCHED_PRE_ENTRY',
+        'TARGET_TOUCHED_PRE_ENTRY',
+        'CIRCUIT_AT_ENTRY',
+        'SKIPPED_CAP',
+        'RR_FAILED_AT_ENTRY',
+        'DATA_MISSING_AT_ENTRY',
+      ].includes(selectedCall.status)
     : false;
   const selectedIsWatchlist = selectedCall?.status === 'WATCHLIST';
 
@@ -360,8 +408,12 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
           </div>
         </div>
 
-        {/* Summary Strip: 4 High-Contrast Semantic Tiles (min 14px text) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {/* Summary Strip: High-Contrast Semantic Tiles (min 14px text) */}
+        <div
+          className={`grid gap-2 ${
+            NEWS_DESK_CONFIG.LIVE_NEWS_ENABLED ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
           <div className="rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 px-3 py-2.5 min-w-0">
             <div className="text-[14px] font-medium text-blue-800 dark:text-blue-300">
               Morning
@@ -371,14 +423,16 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
             </div>
           </div>
 
-          <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-3 py-2.5 min-w-0">
-            <div className="text-[14px] font-medium text-amber-900 dark:text-amber-300">
-              Live Cap
+          {NEWS_DESK_CONFIG.LIVE_NEWS_ENABLED && (
+            <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-3 py-2.5 min-w-0">
+              <div className="text-[14px] font-medium text-amber-900 dark:text-amber-300">
+                Live Cap
+              </div>
+              <div className="mt-0.5 text-[18px] font-extrabold text-amber-950 dark:text-white tabular-nums">
+                {liveRows.length} / {NEWS_DESK_CONFIG.LIVE_MAX_DAILY_CALLS}
+              </div>
             </div>
-            <div className="mt-0.5 text-[18px] font-extrabold text-amber-950 dark:text-white tabular-nums">
-              {liveRows.length} / {NEWS_DESK_CONFIG.LIVE_MAX_DAILY_CALLS}
-            </div>
-          </div>
+          )}
 
           <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 px-3 py-2.5 min-w-0">
             <div className="text-[14px] font-medium text-slate-600 dark:text-slate-300">
@@ -632,6 +686,27 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
                   News: {fmtIstDateShort(selectedCall.newsTime)} · Filter:{' '}
                   {fmtIstTimeShort(selectedCall.filterTime)}
                 </div>
+                {(selectedCall.exitTime || selectedCall.updatedAt) &&
+                  (selectedCall.status === 'TARGET_HIT' ||
+                    selectedCall.status === 'SL_HIT' ||
+                    selectedCall.status === 'CLOSED_1515') && (
+                    <div
+                      className={`font-bold tabular-nums ${
+                        selectedCall.status === 'TARGET_HIT'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : selectedCall.status === 'SL_HIT'
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {selectedCall.status === 'TARGET_HIT'
+                        ? 'Target Hit Time'
+                        : selectedCall.status === 'SL_HIT'
+                          ? 'SL Hit Time'
+                          : 'Exit Time'}
+                      : {fmtIstDateShort(selectedCall.exitTime || selectedCall.updatedAt)} IST
+                    </div>
+                  )}
               </div>
 
               {/* Big Entry / SL / Target Boxes (Pending when WATCHLIST) */}

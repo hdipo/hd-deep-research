@@ -23,10 +23,17 @@ import {
   manualExitLockedCallOnServer,
   reconcileLockedCallsOnServer,
   startLockedDeskAutoScheduler,
+  triggerWakeUpLockedDeskRefreshIfDue,
 } from './server/lockedCallsEngine.ts';
 import { isHealthLabelEnabled } from './server/healthLabelV2.ts';
-import { flushNewsStoreToDisk, getNewsDeskResponseV3 } from './server/newsCallsStore.ts';
 import {
+  flushNewsStoreToDisk,
+  getNewsDeskResponseV3,
+  listCallsForTradeDateV3,
+  rehydrateLockedNewsCallsV3,
+} from './server/newsCallsStore.ts';
+import {
+  resolveAutoTickMode,
   runNewsTickV3,
   verifyCronSecretHeader,
   type InjectedMarketRegime,
@@ -39,6 +46,16 @@ import {
   triggerWakeUpNewsRefreshIfStale,
 } from './server/newsAutoScheduler.ts';
 import type { Intraday5mIntervalBar } from './server/newsIntradayEngine.ts';
+import { fetchMarketEventsCalendar } from './server/eventsEngine.ts';
+import {
+  fetchBseFullStockV2Data,
+  fetchEventMilestoneTimeline,
+  fetchEventV2AsmGsmSet,
+  fetchEventV2DeliveryAnd15dReturn,
+  fetchEventV2MarketRegime,
+  resolveYahooEquitySymbol,
+  runEventV2AiAudit,
+} from './server/eventsV2AuditEngine.ts';
 import { mountAuthGate } from './server/authGate.ts';
 import {
   buildLiveBackupPayload,
@@ -52,7 +69,11 @@ import {
 } from './server/backupManager.ts';
 import { runFullAppSelfAudit } from './server/ownerAuditEngine.ts';
 import { clearRuntimeErrors, recordRuntimeError } from './server/runtimeErrorLog.ts';
-import type { PortfolioHolding } from './src/types.ts';
+import {
+  searchIndiaStocksWithSpellCheck,
+  warmUpAllIndiaStockDirectory,
+} from './server/stockSearchEngine.ts';
+import type { NewsIntradayCall, PortfolioHolding } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -222,37 +243,62 @@ async function startServer() {
     res.json({ ok: true, model: MODEL_FREE });
   });
 
-  // Schedule-gated, single-flight keep-alive endpoint for automated Cloud Run wake-up pings.
+  // Schedule-gated, single-flight keep-alive endpoint for 24/7 Cloud Run anti-sleep pings.
   // Never exposes private data and strictly enforces existing IST cooldown intervals (15m night / 5m market / 1m pre-open lock).
-  app.get('/api/keepalive', async (_req, res) => {
+  app.get('/api/keepalive', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    // Boot grace window: never launch heavy RSS/Yahoo/AI scans during Cloud Run DEPLOYMENT_ROLLOUT
-    if (process.uptime() < 45) {
+    const forceSync = req.query.sync === '1' || req.query.sync === 'true';
+    // Short 5s boot grace only for initial Cloud Run startup probe; external/app keep-alive pings run full sync
+    if (!forceSync && process.uptime() < 5) {
       res.json({
         ok: true,
         awake: true,
         warmingUp: true,
         tickTriggered: false,
+        uptimeSec: Math.round(process.uptime()),
         at: new Date().toISOString(),
       });
       return;
     }
     try {
+      const snapshot = getNewsDeskResponseV3({});
+      const modeNow = resolveAutoTickMode(Date.now());
+      const todayMorningAll = listCallsForTradeDateV3(snapshot.tradeDate, 'MORNING');
+      const hasUnlockedInMarket =
+        modeNow.mode === 'MARKET' &&
+        todayMorningAll.some((c) => c.status === 'WATCHLIST' || c.status === 'DRAFT');
+      const activeCallCount = hasUnlockedInMarket
+        ? 0
+        : snapshot.today.length + snapshot.live.length;
       const tickTriggered = await triggerWakeUpNewsRefreshIfStale({
-        activeCallCount: 1,
-        maxWaitMs: 12_000,
+        activeCallCount,
+        maxWaitMs: 24_000,
       });
+      if (tickTriggered) {
+        try {
+          flushNewsStoreToDisk(false);
+        } catch {
+          // non-fatal disk flush
+        }
+      }
+      const lockedDeskTriggered = triggerWakeUpLockedDeskRefreshIfDue();
       res.json({
         ok: true,
         awake: true,
+        warmingUp: false,
         tickTriggered,
+        lockedDeskTriggered,
+        uptimeSec: Math.round(process.uptime()),
         at: new Date().toISOString(),
       });
     } catch {
       res.json({
         ok: true,
         awake: true,
+        warmingUp: false,
         tickTriggered: false,
+        lockedDeskTriggered: false,
+        uptimeSec: Math.round(process.uptime()),
         at: new Date().toISOString(),
       });
     }
@@ -1738,6 +1784,26 @@ ${groundedNotes}`,
   app.post('/api/stocks/scan', handleSectionStockScan);
   app.post('/api/swing/scan', handleSectionStockScan);
 
+  // 1b. All-India NSE + BSE Stock Search & Spelling Correction (~5,100+ active listed equities)
+  app.get('/api/stocks/search', async (req, res) => {
+    try {
+      const q = String(req.query.q || '').trim().slice(0, 80);
+      const rawLimit = Number(req.query.limit);
+      const limit =
+        Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(15, Math.floor(rawLimit)) : 8;
+      if (!q) {
+        res.json({ query: '', totalUniverseCount: 0, didYouMean: null, suggestions: [] });
+        return;
+      }
+      const result = await searchIndiaStocksWithSpellCheck(q, limit);
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Stock search unavailable.',
+      });
+    }
+  });
+
   // 2. HD Deep Research — 360° Single-Stock All-Angle Research (Indicators + Technical + Price Action + Fundamentals + News + Safety + /10 Rating)
   app.post('/api/stocks/deep-research', async (req, res) => {
     const body = req.body as {
@@ -2369,13 +2435,26 @@ ${notes}`,
 
     try {
       const initial = getNewsDeskResponseV3({ capital, riskPct });
-      const activeCount = initial.today.length + initial.live.length;
-      const inBootGraceWithData = process.uptime() < 45 && activeCount > 0;
+      const lockedTodayCount = initial.today.filter(
+        (c) => c.status !== 'WATCHLIST' && c.status !== 'DRAFT'
+      ).length;
+      const lockedActiveCount = lockedTodayCount + initial.live.length;
+      const tickModeNow = resolveAutoTickMode(Date.now()).mode;
+      const hasUnlockedInMarket =
+        tickModeNow === 'MARKET' &&
+        listCallsForTradeDateV3(initial.tradeDate, 'MORNING').some(
+          (c) => c.status === 'WATCHLIST' || c.status === 'DRAFT'
+        );
+
+      // Never skip wake-up recovery during live market hours if stale overnight WATCHLIST calls are still unlocked!
+      const inBootGraceWithData =
+        process.uptime() < 45 && lockedActiveCount > 0 && !hasUnlockedInMarket;
+      const effectiveActiveCount = hasUnlockedInMarket ? 0 : lockedActiveCount;
       const triggered = inBootGraceWithData
         ? false
         : await triggerWakeUpNewsRefreshIfStale({
-            activeCallCount: activeCount,
-            maxWaitMs: 10_000,
+            activeCallCount: effectiveActiveCount,
+            maxWaitMs: effectiveActiveCount === 0 ? 22_000 : 10_000,
           });
       const result = triggered
         ? getNewsDeskResponseV3({ capital, riskPct })
@@ -2383,6 +2462,35 @@ ${notes}`,
       res.json(result);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'News calls ledger load failed.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  // Monotonic re-hydration for stateless container restarts: restores already-locked News calls
+  // without ever altering Entry Range, SL, or Target or overwriting terminal calls.
+  app.post('/api/news/rehydrate', (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        calls?: unknown[];
+        capital?: number;
+        riskPct?: number;
+      };
+      const calls = Array.isArray(body.calls)
+        ? (body.calls.slice(0, 120) as NewsIntradayCall[])
+        : [];
+      const restored = rehydrateLockedNewsCallsV3(calls);
+      const capital =
+        typeof body.capital === 'number' && Number.isFinite(body.capital) && body.capital > 0
+          ? body.capital
+          : undefined;
+      const riskPct =
+        typeof body.riskPct === 'number' && Number.isFinite(body.riskPct) && body.riskPct > 0
+          ? body.riskPct
+          : undefined;
+      const desk = getNewsDeskResponseV3({ capital, riskPct });
+      res.json({ ok: true, restored, desk });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'News calls rehydration failed.';
       res.status(502).json({ error: msg });
     }
   });
@@ -2398,6 +2506,355 @@ ${notes}`,
     res.status(410).json({
       error: 'Manual News Recheck is disabled in v3.1.1. Execution updates run automatically every 5 minutes via Cloud Scheduler.',
     });
+  });
+
+  // Isolated Corporate & Market Events Calendar (Event tab only — decoupled from News/Swing/Long Term)
+  app.get('/api/events', async (req, res) => {
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    try {
+      const data = await fetchMarketEventsCalendar({ forceRefresh });
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json(data);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Market events load failed.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  // Isolated FREE Real-Time Technicals, All-India 4,500+ BSE+Yahoo V2 Metrics & Market Regime Snapshot (Event Tab ONLY)
+  app.post('/api/events/technicals', async (req, res) => {
+    try {
+      const rawSymbols = Array.isArray(req.body?.symbols) ? req.body.symbols : [];
+      const seen = new Set<string>();
+      const targets: Array<{
+        symbol: string;
+        stockName?: string;
+        exchange: 'NSE' | 'BSE';
+        scripCode?: string;
+        eventType?: 'BUYBACK' | 'SPLIT' | 'BONUS';
+        boardMeetingDate?: string;
+        finalApprovalDate?: string;
+      }> = [];
+      for (const entry of rawSymbols) {
+        const sym = String(
+          typeof entry === 'string' ? entry : entry?.symbol || ''
+        )
+          .trim()
+          .toUpperCase()
+          .replace(/\.(NS|BO)$/i, '');
+        if (!sym || !/^[A-Z0-9&-]{1,24}$/.test(sym)) continue;
+        const stockName =
+          typeof entry === 'object' && typeof entry?.stockName === 'string' && entry.stockName.trim()
+            ? entry.stockName.trim().slice(0, 120)
+            : undefined;
+        const rawType =
+          typeof entry === 'object' && typeof entry?.eventType === 'string'
+            ? entry.eventType.trim().toUpperCase()
+            : '';
+        const eventType =
+          rawType === 'BUYBACK' || rawType === 'SPLIT' || rawType === 'BONUS'
+            ? (rawType as 'BUYBACK' | 'SPLIT' | 'BONUS')
+            : undefined;
+        const rawBoardDate =
+          typeof entry === 'object' && typeof entry?.boardMeetingDate === 'string'
+            ? entry.boardMeetingDate.trim()
+            : '';
+        const rawFinalDate =
+          typeof entry === 'object' && typeof entry?.finalApprovalDate === 'string'
+            ? entry.finalApprovalDate.trim()
+            : '';
+        const boardMeetingDate = /^\d{4}-\d{2}-\d{2}$/.test(rawBoardDate)
+          ? rawBoardDate
+          : undefined;
+        const finalApprovalDate = /^\d{4}-\d{2}-\d{2}$/.test(rawFinalDate)
+          ? rawFinalDate
+          : undefined;
+        const dedupeKey = `${sym}_${eventType || 'ANY'}_${boardMeetingDate || ''}_${finalApprovalDate || ''}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        const exch =
+          typeof entry === 'object' && entry?.exchange === 'BSE' ? 'BSE' : 'NSE';
+        const rawScrip =
+          typeof entry === 'object' && entry?.scripCode ? String(entry.scripCode).trim() : '';
+        const scripCode = /^\d{5,7}$/.test(rawScrip) ? rawScrip : undefined;
+        targets.push({
+          symbol: sym,
+          stockName,
+          exchange: exch,
+          scripCode,
+          eventType,
+          boardMeetingDate,
+          finalApprovalDate,
+        });
+        if (targets.length >= 50) break;
+      }
+
+      const checkedAt = new Date().toISOString();
+      const [marketRegime, asmGsmSet] = await Promise.all([
+        fetchEventV2MarketRegime().catch(() => null),
+        fetchEventV2AsmGsmSet().catch(() => new Set<string>()),
+      ]);
+
+      // Controlled concurrency pool (6 stocks at a time) for reliable All-India scanning
+      const snapshots: Array<Record<string, unknown> | null> = new Array(targets.length).fill(null);
+      let cursor = 0;
+      const workerCount = Math.min(6, targets.length);
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (cursor < targets.length) {
+            const idx = cursor;
+            cursor += 1;
+            const t = targets[idx];
+            try {
+              let yahooSym = t.symbol;
+              let m = await fetchChartMetrics(t.symbol, t.exchange, true);
+              if (!m && t.exchange === 'NSE') {
+                m = await fetchChartMetrics(t.symbol, 'BSE', true);
+              } else if (!m && t.exchange === 'BSE') {
+                m = await fetchChartMetrics(t.symbol, 'NSE', true);
+              }
+              const needBseHistoryFallback = !m || !Number.isFinite(m.currentPrice) || m.currentPrice <= 0;
+
+              const bseData = await fetchBseFullStockV2Data({
+                symbol: t.symbol,
+                scripCode: t.scripCode,
+                needHistoryFallback: needBseHistoryFallback,
+              }).catch(() => null);
+
+              // Fix BSE-truncated symbols (e.g. GALAXYSURFACTA -> GALAXYSURF.NS) via official ISIN / Yahoo Search
+              if (!m) {
+                const viaIsin = bseData?.isin
+                  ? await resolveYahooEquitySymbol(bseData.isin).catch(() => null)
+                  : null;
+                const viaSym =
+                  viaIsin || (await resolveYahooEquitySymbol(t.symbol).catch(() => null));
+                if (viaSym && viaSym.symbol) {
+                  const mappedMetrics = await fetchChartMetrics(
+                    viaSym.symbol,
+                    viaSym.exchange,
+                    true
+                  ).catch(() => null);
+                  if (mappedMetrics && Number.isFinite(mappedMetrics.currentPrice) && mappedMetrics.currentPrice > 0) {
+                    m = mappedMetrics;
+                    yahooSym = viaSym.symbol;
+                  }
+                }
+              }
+
+              const resolvedExchange: 'NSE' | 'BSE' =
+                m ? (m.exchange === 'BSE' ? 'BSE' : 'NSE') : 'BSE';
+
+              const cmpRaw = m && m.currentPrice > 0 ? m.currentPrice : bseData?.ltp ?? 0;
+              if (!Number.isFinite(cmpRaw) || cmpRaw <= 0) {
+                snapshots[idx] = null;
+                continue;
+              }
+
+              const cmp = Math.round(cmpRaw * 100) / 100;
+
+              const [fund, yahooExtra, milestone] = await Promise.all([
+                m
+                  ? fetchLiveFundamentals(yahooSym, resolvedExchange).catch(() => null)
+                  : Promise.resolve(null),
+                m
+                  ? fetchEventV2DeliveryAnd15dReturn(yahooSym, resolvedExchange).catch(() => ({
+                      preAnnounce15dReturnPct: null,
+                      avgDelivery5dPct: null,
+                    }))
+                  : Promise.resolve({ preAnnounce15dReturnPct: null, avgDelivery5dPct: null }),
+                fetchEventMilestoneTimeline({
+                  scripCode: bseData?.scripCode ?? t.scripCode ?? null,
+                  symbol: t.symbol,
+                  stockName: t.stockName ?? null,
+                  yahooSym,
+                  exchange: resolvedExchange,
+                  eventType: t.eventType,
+                  cmp,
+                  overrideBoardMeetingDate: t.boardMeetingDate ?? null,
+                  overrideFinalApprovalDate: t.finalApprovalDate ?? null,
+                }).catch(() => null),
+              ]);
+              const prevCloseRaw =
+                m && Number.isFinite(m.prevClose) && m.prevClose > 0
+                  ? m.prevClose
+                  : bseData?.prevClose ?? cmp;
+              const prevClose = Math.round(prevCloseRaw * 100) / 100;
+              const gapPct =
+                prevClose > 0
+                  ? Math.round(((cmp - prevClose) / prevClose) * 1000) / 10
+                  : bseData?.gapPct ?? 0;
+
+              const ema20 = m ? Math.round(m.ema20 * 100) / 100 : bseData?.ema20 ?? cmp;
+              const ema50 = m ? Math.round(m.ema50 * 100) / 100 : bseData?.ema50 ?? cmp;
+              const ema200 = m ? Math.round(m.ema200 * 100) / 100 : bseData?.ema200 ?? cmp;
+              const liveRsi14 = m ? Math.round(m.rsi14 * 10) / 10 : bseData?.rsi14 ?? 50;
+
+              const high52W =
+                m && Number.isFinite(m.fiftyTwoWeekHigh) && m.fiftyTwoWeekHigh > 0
+                  ? Math.round(m.fiftyTwoWeekHigh * 100) / 100
+                  : bseData?.high52W ?? cmp;
+              const distanceFrom52WHighPct =
+                high52W > 0
+                  ? Math.round(Math.max(0, ((high52W - cmp) / high52W) * 100) * 10) / 10
+                  : 0;
+
+              const dayHigh =
+                m && Number.isFinite(m.dayHigh) ? Number(m.dayHigh) : bseData?.dayHigh ?? cmp;
+              const dayLow =
+                m && Number.isFinite(m.dayLow) ? Number(m.dayLow) : bseData?.dayLow ?? cmp;
+              const closeInTop30PctRange =
+                dayHigh > dayLow ? (cmp - dayLow) / (dayHigh - dayLow) >= 0.65 : true;
+              const upperCircuitLocked =
+                (dayHigh === dayLow && gapPct >= 4.8) || Boolean(bseData?.upperCircuitLocked);
+
+              // Prefer larger verified turnover between NSE Yahoo and BSE official average turnover
+              const yahooTurnCr = m ? Math.round(m.avgTurnoverCr * 100) / 100 : 0;
+              const bseTurnCr = bseData?.avgTurnoverCr ?? 0;
+              const avgDailyValueCr = Math.max(yahooTurnCr, bseTurnCr);
+
+              const marketCapCr =
+                bseData?.marketCapCr != null && bseData.marketCapCr > 0
+                  ? Math.round(bseData.marketCapCr * 10) / 10
+                  : fund && typeof fund.marketCapCr === 'number' && fund.marketCapCr > 0
+                    ? Math.round(fund.marketCapCr * 10) / 10
+                    : null;
+
+              const roePct =
+                bseData?.roePct != null
+                  ? Math.round(bseData.roePct * 10) / 10
+                  : fund && typeof fund.roePct === 'number' && Number.isFinite(fund.roePct)
+                    ? Math.round(fund.roePct * 10) / 10
+                    : null;
+
+              const netProfitPositive =
+                bseData?.netProfitPositive != null
+                  ? bseData.netProfitPositive
+                  : fund &&
+                      typeof fund.operatingMarginPct === 'number' &&
+                      Number.isFinite(fund.operatingMarginPct)
+                    ? fund.operatingMarginPct > 0 &&
+                      (fund.profitMarginPct === null || fund.profitMarginPct > 0)
+                    : fund &&
+                        typeof fund.profitMarginPct === 'number' &&
+                        Number.isFinite(fund.profitMarginPct)
+                      ? fund.profitMarginPct > 0
+                      : null;
+
+              const yoyGrowthPositive =
+                fund &&
+                typeof fund.revenueGrowthPct === 'number' &&
+                typeof fund.earningsGrowthPct === 'number'
+                  ? fund.revenueGrowthPct > 0 && fund.earningsGrowthPct > 0
+                  : fund && typeof fund.revenueGrowthPct === 'number'
+                    ? fund.revenueGrowthPct > 0
+                    : null;
+
+              const healthyFreeReserves =
+                fund &&
+                typeof fund.roePct === 'number' &&
+                typeof fund.debtToEquityRatio === 'number'
+                  ? fund.roePct > 15 && fund.debtToEquityRatio < 1.5
+                  : bseData?.healthyFreeReserves ?? null;
+
+              const useMilestoneMetrics =
+                t.eventType === 'SPLIT' || t.eventType === 'BONUS' || t.eventType === 'BUYBACK';
+              const avgDelivery5dPct = bseData?.avgDelivery5dPct ?? yahooExtra.avgDelivery5dPct;
+              const preAnnounce15dReturnPct =
+                (useMilestoneMetrics ? milestone?.preAnnounce15dReturnPct : null) ??
+                yahooExtra.preAnnounce15dReturnPct ??
+                bseData?.preAnnounce15dReturnPct ??
+                null;
+              const rsi14 =
+                (useMilestoneMetrics && typeof milestone?.preAnnounceRsi14 === 'number'
+                  ? milestone.preAnnounceRsi14
+                  : null) ?? liveRsi14;
+              const asmGsmFlag = asmGsmSet.has(t.symbol) || Boolean(bseData?.asmGsmFlag);
+              const volumeMultiple =
+                (useMilestoneMetrics ? milestone?.postAnnounceVolumeMultiple : null) ??
+                (m ? Math.round(m.volumeRatio * 100) / 100 : bseData?.volumeMultiple ?? 1.0);
+
+              snapshots[idx] = {
+                symbol: t.symbol,
+                eventType: t.eventType ?? null,
+                scripCode: bseData?.scripCode ?? t.scripCode ?? null,
+                isin: bseData?.isin ?? null,
+                exchange: resolvedExchange,
+                latestPrice: cmp,
+                prevClose,
+                gapPct,
+                ema20,
+                ema50,
+                ema200,
+                aboveEma20: cmp > ema20,
+                aboveEma50: cmp > ema50,
+                aboveEma200: cmp > ema200,
+                rsi14,
+                avgDailyValueCr,
+                high52W,
+                distanceFrom52WHighPct,
+                volumeMultiple,
+                closeInTop30PctRange,
+                upperCircuitLocked,
+                marketCapCr,
+                avgDelivery5dPct,
+                preAnnounce15dReturnPct,
+                asmGsmFlag,
+                roePct,
+                netProfitPositive,
+                yoyGrowthPositive,
+                healthyFreeReserves,
+                boardMeetingDate: milestone?.boardMeetingDate ?? t.boardMeetingDate ?? null,
+                finalApprovalDate: milestone?.finalApprovalDate ?? t.finalApprovalDate ?? null,
+                boardMeetingPrice: milestone?.boardMeetingPrice ?? null,
+                finalApprovalPrice: milestone?.finalApprovalPrice ?? null,
+                announceToFinalPct: milestone?.announceToFinalPct ?? null,
+                finalToTodayPct: milestone?.finalToTodayPct ?? null,
+                announceToTodayPct: milestone?.announceToTodayPct ?? null,
+                buybackOfferPrice: milestone?.buybackOfferPrice ?? null,
+                buybackOfferType: milestone?.buybackOfferType ?? null,
+                checkedAt,
+              };
+            } catch {
+              snapshots[idx] = null;
+            }
+          }
+        })
+      );
+
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json({
+        checkedAt,
+        marketRegime,
+        technicals: snapshots.filter(Boolean),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Event technicals fetch failed.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  // Isolated All-India Corporate Events V2 AI PDF / Exchange Filing Auditor (Event tab only)
+  app.post('/api/events/ai-audit', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        payload?: Record<string, unknown>;
+        filingText?: string;
+      };
+      if (!body.payload || typeof body.payload !== 'object') {
+        res.status(400).json({ error: 'Missing event payload for V2 AI audit.' });
+        return;
+      }
+      const result = await runEventV2AiAudit({
+        payload: body.payload,
+        filingText: typeof body.filingText === 'string' ? body.filingText : undefined,
+        model: MODEL_FREE,
+      });
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json({ ok: true, auditedAt: new Date().toISOString(), decision: result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Event V2 AI audit failed.';
+      res.status(502).json({ error: msg });
+    }
   });
 
   // Deterministic Locked System Calls (Swing 1W–2M & Long Term 1Y+) with Live/Closed 3M Ledger
@@ -2545,11 +3002,14 @@ ${notes}`,
 
   const distDir = path.resolve(__dirname, 'dist');
   const hasDistIndex = fs.existsSync(path.join(distDir, 'index.html'));
+  const isStartRun = process.env.npm_lifecycle_event === 'start';
   const isDevRun =
-    process.env.NODE_ENV === 'development' ||
-    process.env.npm_lifecycle_event === 'dev';
+    !isStartRun &&
+    (process.env.npm_lifecycle_event === 'dev' ||
+      (process.env.NODE_ENV === 'development' && !hasDistIndex));
   const isProd =
     process.env.NODE_ENV === 'production' ||
+    isStartRun ||
     (!isDevRun && hasDistIndex);
   let viteServerRef: { close: () => Promise<void> } | null = null;
 
@@ -2662,21 +3122,25 @@ self.addEventListener('activate', (event) => {
 
   const httpServer = app.listen(PORT, HOST, () => {
     console.log(`HD Deep Research server listening on http://${HOST}:${PORT}`);
-    // Defer disk/network background warmups so Cloud Run rollout health checks complete with minimal RAM/CPU
-    const startupBackupTimer = setTimeout(() => {
+    // Defer disk/network background warmups so Cloud Run rollout & readiness probes complete immediately with minimal RAM/CPU
+    const startupStockDirTimer = setTimeout(() => {
       try {
-        ensureAutoDailyBackup();
+        warmUpAllIndiaStockDirectory();
       } catch {
-        // Non-fatal startup backup check
+        // Non-fatal stock directory warmup
       }
-    }, 15_000);
-    startupBackupTimer.unref();
+    }, 4_000);
+    startupStockDirTimer.unref();
 
-    try {
-      startLockedDeskAutoScheduler();
-    } catch (err) {
-      console.error('Locked desk auto-scheduler startup error:', err);
-    }
+    const startupLockedDeskTimer = setTimeout(() => {
+      try {
+        startLockedDeskAutoScheduler();
+      } catch (err) {
+        console.error('Locked desk auto-scheduler startup error:', err);
+      }
+    }, 10_000);
+    startupLockedDeskTimer.unref();
+
     try {
       startNewsDeskAutoScheduler({
         warmupDelayMs: 45_000,
@@ -2687,6 +3151,53 @@ self.addEventListener('activate', (event) => {
     } catch (err) {
       console.error('News desk auto-scheduler startup error:', err);
     }
+
+    const startupBackupTimer = setTimeout(() => {
+      try {
+        ensureAutoDailyBackup();
+      } catch {
+        // Non-fatal startup backup check
+      }
+    }, 60_000);
+    startupBackupTimer.unref();
+
+    // 5-minute server self-healing watchdog: keeps backups, disk persistence, Swing/Long sync,
+    // and active-market News scheduler ticks healthy even if any upstream hiccup or timer drift occurs.
+    const selfHealWatchdog = setInterval(() => {
+      try {
+        ensureAutoDailyBackup();
+      } catch {
+        // non-fatal daily backup guard
+      }
+      try {
+        flushNewsStoreToDisk(false);
+      } catch {
+        // non-fatal store flush
+      }
+      try {
+        triggerWakeUpLockedDeskRefreshIfDue();
+      } catch {
+        // non-fatal locked desk sync
+      }
+      try {
+        const modeNow = resolveAutoTickMode(Date.now());
+        if (modeNow.mode === 'PRE_OPEN' || modeNow.mode === 'MARKET' || modeNow.mode === 'AUDIT') {
+          const snap = getNewsDeskResponseV3({});
+          const todayMorningAll = listCallsForTradeDateV3(snap.tradeDate, 'MORNING');
+          const hasUnlockedInMarket =
+            modeNow.mode === 'MARKET' &&
+            todayMorningAll.some((c) => c.status === 'WATCHLIST' || c.status === 'DRAFT');
+          const activeCount = hasUnlockedInMarket ? 0 : snap.today.length + snap.live.length;
+          void triggerWakeUpNewsRefreshIfStale({
+            activeCallCount: activeCount,
+            maxWaitMs: 0,
+          });
+        }
+      } catch {
+        // non-fatal market-hours news watchdog
+      }
+    }, 5 * 60_000);
+    selfHealWatchdog.unref();
   });
 
   const shutdown = () => {

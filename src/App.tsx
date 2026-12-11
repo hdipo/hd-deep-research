@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Briefcase,
+  CalendarDays,
   Landmark,
   Loader2,
   Menu,
@@ -23,6 +24,8 @@ import { DeepResearchStockView } from './components/DeepResearchStockView';
 import { LockedDeskView } from './components/LockedDeskView';
 import { PortfolioPrefill, PortfolioView } from './components/PortfolioView';
 import { NewsDeskView } from './components/NewsDeskView';
+import { EventsView } from './components/EventsView';
+import { SectionIsolationBoundary } from './components/SectionIsolationBoundary';
 import { AppMenuDrawer } from './components/AppMenuDrawer';
 import { PasswordGateScreen, SessionRole } from './components/PasswordGateScreen';
 import { OwnerControlModal } from './components/OwnerControlModal';
@@ -57,6 +60,7 @@ const NAV_ITEMS: Array<{
   { id: 'long_term', label: 'Long Term', shortLabel: 'Long', icon: Landmark },
   { id: 'portfolio', label: 'Portfolio', shortLabel: 'Portfolio', icon: Briefcase },
   { id: 'news_desk', label: 'News', shortLabel: 'News', icon: Newspaper },
+  { id: 'events', label: 'Event', shortLabel: 'Event', icon: CalendarDays },
 ];
 
 type AuthPhase = 'checking' | 'setup' | 'locked' | 'unlocked';
@@ -327,6 +331,57 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
     };
   }, [authPhase, checkForUpdates]);
+
+  // Global anti-sleep keep-alive heartbeat across all tabs: 4s initial ping, 2m while visible,
+  // 4m while tab stays open in background, plus immediate wake-up on focus/online/visibility restore.
+  useEffect(() => {
+    const apiBase = resolveBackendApiBase(remoteConfig?.apiBaseUrl);
+    let lastPingAtMs = 0;
+
+    const pingServer = (minGapMs = 20_000) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const now = Date.now();
+      if (now - lastPingAtMs < minGapMs) return;
+      lastPingAtMs = now;
+      void fetch(`${apiBase}/api/keepalive`, {
+        method: 'GET',
+        cache: 'no-store',
+        keepalive: true,
+      }).catch(() => {
+        // Non-fatal keep-alive network miss
+      });
+    };
+
+    const initialTimer = window.setTimeout(() => pingServer(0), 4_000);
+    const heartbeatTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        pingServer(90_000);
+      } else {
+        // Gentle background ping every ~4 minutes while browser/APK tab stays alive
+        pingServer(4 * 60_000 - 10_000);
+      }
+    }, 2 * 60_000);
+
+    const handleResumePing = () => {
+      if (document.visibilityState === 'visible') {
+        pingServer(20_000);
+      }
+    };
+    const handleOnlinePing = () => {
+      pingServer(5_000);
+    };
+    document.addEventListener('visibilitychange', handleResumePing);
+    window.addEventListener('focus', handleResumePing);
+    window.addEventListener('online', handleOnlinePing);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(heartbeatTimer);
+      document.removeEventListener('visibilitychange', handleResumePing);
+      window.removeEventListener('focus', handleResumePing);
+      window.removeEventListener('online', handleOnlinePing);
+    };
+  }, [remoteConfig?.apiBaseUrl]);
 
   const handleAuthenticated = (payload: {
     token: string;
@@ -603,46 +658,61 @@ export default function App() {
         />
 
         {activeTab === 'deep_research' ? (
-          <DeepResearchStockView
-            reports={deepReports}
-            pendingSymbol={pendingDeepSymbol}
-            remoteConfig={remoteConfig}
-            userSettings={userSettings}
-            onConsumePendingSymbol={() => setPendingDeepSymbol(null)}
-            onSaveReport={handleSaveDeepReport}
-            onDeleteReport={handleDeleteDeepReport}
-            onAddToPortfolio={handleQuickAddPortfolio}
-          />
+          <SectionIsolationBoundary key="sec_deep" sectionName="HD Check">
+            <DeepResearchStockView
+              reports={deepReports}
+              pendingSymbol={pendingDeepSymbol}
+              remoteConfig={remoteConfig}
+              userSettings={userSettings}
+              onConsumePendingSymbol={() => setPendingDeepSymbol(null)}
+              onSaveReport={handleSaveDeepReport}
+              onDeleteReport={handleDeleteDeepReport}
+              onAddToPortfolio={handleQuickAddPortfolio}
+            />
+          </SectionIsolationBoundary>
         ) : activeTab === 'swing' || activeTab === 'long_term' ? (
-          <LockedDeskView
-            key={activeTab}
-            section={activeTab}
-            remoteConfig={remoteConfig}
-            userSettings={userSettings}
-            portfolioSymbols={portfolioHoldings.map((h) => h.symbol)}
-            portfolioHoldings={portfolioHoldings}
-            onOpenDeepResearch={handleOpenDeepResearch}
-            onQuickAddPortfolio={handleQuickAddPortfolio}
-          />
+          <SectionIsolationBoundary key={`sec_${activeTab}`} sectionName={activeTab === 'swing' ? 'Swing' : 'Long Term'}>
+            <LockedDeskView
+              key={activeTab}
+              section={activeTab}
+              remoteConfig={remoteConfig}
+              userSettings={userSettings}
+              portfolioSymbols={portfolioHoldings.map((h) => h.symbol)}
+              portfolioHoldings={portfolioHoldings}
+              onOpenDeepResearch={handleOpenDeepResearch}
+              onQuickAddPortfolio={handleQuickAddPortfolio}
+            />
+          </SectionIsolationBoundary>
         ) : activeTab === 'portfolio' ? (
-          <PortfolioView
-            holdings={portfolioHoldings}
-            pendingPrefill={pendingPortfolioPrefill}
-            remoteConfig={remoteConfig}
-            userSettings={userSettings}
-            onConsumePrefill={() => setPendingPortfolioPrefill(null)}
-            onSaveHolding={handleSaveHolding}
-            onDeleteHolding={handleDeleteHolding}
-            onImportHoldings={handleImportHoldings}
-            onOpenDeepResearch={handleOpenDeepResearch}
-          />
+          <SectionIsolationBoundary key="sec_portfolio" sectionName="Portfolio">
+            <PortfolioView
+              holdings={portfolioHoldings}
+              pendingPrefill={pendingPortfolioPrefill}
+              remoteConfig={remoteConfig}
+              userSettings={userSettings}
+              onConsumePrefill={() => setPendingPortfolioPrefill(null)}
+              onSaveHolding={handleSaveHolding}
+              onDeleteHolding={handleDeleteHolding}
+              onImportHoldings={handleImportHoldings}
+              onOpenDeepResearch={handleOpenDeepResearch}
+            />
+          </SectionIsolationBoundary>
+        ) : activeTab === 'events' ? (
+          <SectionIsolationBoundary key="sec_events" sectionName="Event">
+            <EventsView
+              remoteConfig={remoteConfig}
+              onOpenDeepResearch={handleOpenDeepResearch}
+            />
+          </SectionIsolationBoundary>
         ) : (
-          <NewsDeskView
-            remoteConfig={remoteConfig}
-            userSettings={userSettings}
-            onOpenDeepResearch={handleOpenDeepResearch}
-            onAddToPortfolio={handleAddNewsToPortfolio}
-          />
+          <SectionIsolationBoundary key="sec_news" sectionName="News">
+            <NewsDeskView
+              remoteConfig={remoteConfig}
+              userSettings={userSettings}
+              onOpenDeepResearch={handleOpenDeepResearch}
+              onAddToPortfolio={handleAddNewsToPortfolio}
+            />
+          </SectionIsolationBoundary>
         )}
       </main>
 
@@ -651,7 +721,7 @@ export default function App() {
         <div className="flex items-center gap-2.5">
           <span>HD Deep Research</span>
           <span aria-hidden="true">·</span>
-          <span>HD Check · Swing · Long Term · Portfolio · News</span>
+          <span>HD Check · Swing · Long Term · Portfolio · News · Event</span>
         </div>
         <button
           type="button"
@@ -663,12 +733,12 @@ export default function App() {
         </button>
       </footer>
 
-      {/* Mobile Native Android Bottom Navigation Bar (5 clean spacious tabs) */}
+      {/* Mobile Native Android Bottom Navigation Bar (6 clean spacious tabs) */}
       <nav
         aria-label="Trading navigation"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#131A26]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
       >
-        <div className="grid grid-cols-5 h-[62px]">
+        <div className="grid grid-cols-6 h-[62px]">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

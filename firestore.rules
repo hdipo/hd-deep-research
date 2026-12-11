@@ -38,7 +38,11 @@ service cloud.firestore {
     }
 
     function isTerminalStatus(status) {
-      return status in ['TARGET_HIT', 'SL_HIT', 'NOT_TRIGGERED', 'MISSED_MOVE', 'CLOSED_1515'];
+      return status in [
+        'TARGET_HIT', 'SL_HIT', 'NOT_TRIGGERED', 'MISSED_MOVE', 'CLOSED_1515',
+        'OUT_OF_RANGE', 'SL_TOUCHED_PRE_ENTRY', 'TARGET_TOUCHED_PRE_ENTRY',
+        'CIRCUIT_AT_ENTRY', 'SKIPPED_CAP', 'RR_FAILED_AT_ENTRY', 'DATA_MISSING_AT_ENTRY'
+      ];
     }
 
     function isValidOptionalNumber(data, field) {
@@ -60,7 +64,7 @@ service cloud.firestore {
           'rank', 'source', 'ownerUid', 'createdAt', 'expiresAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'tradeDate', 'symbol', 'companyName', 'exchange', 'side', 'category',
+          'id', 'tradeDate', 'symbol', 'companyName', 'exchange', 'sector', 'side', 'category',
           'newsTitle', 'newsSource', 'newsUrl', 'newsTime', 'filterTime', 'score',
           'impactTag', 'entry', 'sl', 'target', 'risk', 'rr', 'tag', 'qtyMultiplier',
           'status', 'statusReason', 'rank', 'rankScore', 'source', 'ownerUid',
@@ -80,7 +84,12 @@ service cloud.firestore {
         data.score is number && data.score >= 0 && data.score <= 10 &&
         data.impactTag in ['IMPACT_LEFT', 'PARTLY_PRICED', 'PENDING_CHECK'] &&
         data.tag in ['LIQUID', 'LOW LIQUIDITY'] &&
-        data.status in ['WATCHLIST', 'DRAFT', 'PENDING', 'TRIGGERED', 'TARGET_HIT', 'SL_HIT', 'NOT_TRIGGERED', 'MISSED_MOVE', 'CLOSED_1515'] &&
+        data.status in [
+          'WATCHLIST', 'DRAFT', 'PENDING', 'TRIGGERED',
+          'TARGET_HIT', 'SL_HIT', 'NOT_TRIGGERED', 'MISSED_MOVE', 'CLOSED_1515',
+          'OUT_OF_RANGE', 'SL_TOUCHED_PRE_ENTRY', 'TARGET_TOUCHED_PRE_ENTRY',
+          'CIRCUIT_AT_ENTRY', 'SKIPPED_CAP', 'RR_FAILED_AT_ENTRY', 'DATA_MISSING_AT_ENTRY'
+        ] &&
         data.rank is number && data.rank >= 1 && data.rank <= 999 &&
         data.source in ['MORNING', 'LIVE'] &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 && data.ownerUid == request.auth.uid &&
@@ -89,6 +98,7 @@ service cloud.firestore {
         data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40 &&
         isValidOptionalString(data, 'companyName', 120) &&
         isValidOptionalString(data, 'exchange', 10) &&
+        isValidOptionalString(data, 'sector', 60) &&
         isValidOptionalString(data, 'category', 40) &&
         isValidOptionalString(data, 'newsUrl', 500) &&
         isValidOptionalString(data, 'statusReason', 280) &&
@@ -255,14 +265,24 @@ service cloud.firestore {
                   'gapPct', 'tenDayMoveAtr', 'dailyTurnoverCr', 'updatedAt'
                 ])
               ) ||
-              // Action 2: Execution & exit transition (levels stay immutable!)
+              // Action 2a: 09:20 single-shot entry fill (re-anchors SL/Target at fill price) or skip
               (
-                existing().status in ['PENDING', 'TRIGGERED'] &&
+                existing().status == 'PENDING' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'statusReason', 'sector',
+                  'entry', 'sl', 'target', 'risk', 'rr',
+                  'triggeredAt', 'triggerPrice',
+                  'exitTime', 'exitPrice', 'updatedAt'
+                ])
+              ) ||
+              // Action 2b: Post-fill exit transition (once TRIGGERED, entry/sl/target stay strictly immutable!)
+              (
+                existing().status == 'TRIGGERED' &&
                 incoming().entry == existing().entry &&
                 incoming().sl == existing().sl &&
                 incoming().target == existing().target &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
-                  'status', 'statusReason', 'triggeredAt', 'triggerPrice',
+                  'status', 'statusReason',
                   'exitTime', 'exitPrice', 'grossR', 'netR', 'outcome', 'updatedAt'
                 ])
               )

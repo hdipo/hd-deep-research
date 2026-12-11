@@ -115,15 +115,13 @@ export function getPipelineStageAtUtcMs(
     stage = 'STAGE1_DRAFT';
   } else if (ist.minutesOfDay >= cfg.STAGE2_LOCK_START_MIN && ist.minutesOfDay <= cfg.STAGE2_LOCK_END_MIN) {
     stage = 'STAGE2_LOCK';
-  } else if (ist.minutesOfDay >= cfg.FALLBACK_LOCK_MIN && ist.minutesOfDay < cfg.ENTRY_WINDOW_START_MIN) {
-    stage = 'FALLBACK_0916';
   } else if (ist.minutesOfDay >= cfg.ENTRY_WINDOW_START_MIN && ist.minutesOfDay <= cfg.CALL_EXPIRE_MIN) {
     stage = 'MARKET_LIVE';
   } else if (ist.minutesOfDay > cfg.CALL_EXPIRE_MIN) {
     stage = 'POST_CLOSE';
   } else {
-    // 09:11 or 09:15 exact wait minute — do NOT lock outside 09:12-09:14 pre-open window
-    stage = ist.minutesOfDay < cfg.STAGE2_LOCK_START_MIN ? 'STAGE1_DRAFT' : 'FALLBACK_0916';
+    // 09:11 exact wait minute before 09:12 NSE equilibrium lock
+    stage = 'STAGE1_DRAFT';
   }
 
   return {
@@ -155,18 +153,19 @@ const UNVERIFIED_SOCIAL_RUMOR_RX =
   /\b(whatsapp|telegram|twitter|x\.com|reddit|instagram|rumou?r|unconfirmed|sources say|people familiar|reportedly mulling|buzz suggests|afwah|market chatter|social media|speculation)\b/i;
 
 const AUTO_REJECT_ROUTINE_RX =
-  /\b(board meeting|board\s+to\s+meet|meeting date|results date|earnings date|to consider(?:\s+and\s+approve)?\s+(?:the\s+)?(?:unaudited|audited|financial|quarterly|q[1-4]|fy\d+)?\s*results?|trading window|closure of trading window|window closure|agm notice|egm notice|annual general meeting|postal ballot|record date reminder|ex-date reminder|record date intimation|ex-dividend reminder|book closure|routine ncd|working capital loan|working-capital loan|ncd issue|non-convertible debenture|debentures? issue|commercial paper|market wrap|closing bell|opening bell|midday wrap|ahead of market|things that will decide|stocks to watch|stocks in focus|buzzing stocks|top gainers|top losers|analyst meet|investor meet|earnings call|conference call|results preview)\b/i;
+  /\b(board meeting|board\s+to\s+meet|meeting date|results date|earnings date|to consider(?:\s+and\s+approve)?\s+(?:the\s+)?(?:unaudited|audited|financial|quarterly|q[1-4]|fy\d+)?\s*results?|trading window|closure of trading window|window closure|agm notice|egm notice|annual general meeting|postal ballot|record date reminder|ex-date reminder|record date intimation|ex-dividend reminder|book closure|routine ncd|working capital loan|working-capital loan|ncd issue|non-convertible debenture|debentures? issue|commercial paper|market wrap|closing bell|opening bell|midday wrap|ahead of market|things that will decide|stocks to watch|stocks in focus|buzzing stocks|top gainers|top losers|analyst meet|investor meet|earnings call|conference call|results preview|incorporation of (?:a )?(?:wholly owned )?subsidiary|draft letter of offer|allotment of esop|grant of esop|newspaper publication|newspaper notices)\b/i;
 
 const VERIFIED_SOURCE_RX =
-  /\b(nse|bse|nseindia|bseindia|exchange filing|corporate filing|regulatory filing|official pr|press release|sebi|rbi|usfda|reuters|bloomberg|economic\s*times|economictimes|et\s*(?:pharma|auto|energy\w*|telecom|realty|bfsi|retail|manufacturing|infra|health|now|markets)?\b|business standard|business\s*today|financial express|(?:the\s*hindu\s*)?business\s*line|thehindubusinessline|mint|livemint|money\s*control|cnbc(?:\s*tv\s*18)?|ndtv\s*profit|pti)\b/i;
+  /\b(nse|bse|nseindia|bseindia|exchange filing|corporate filing|regulatory filing|official pr|press release|sebi|rbi|usfda|reuters|bloomberg|economic\s*times|economictimes|et\s*(?:pharma|auto|energy\w*|telecom|realty|bfsi|retail|manufacturing|infra|health|legal\w*|now|markets|brandequity|tech|cfo|cio)?\b|business standard|business\s*today|financial express|(?:the\s*hindu\s*)?business\s*line|thehindubusinessline|mint|livemint|money\s*control|cnbc(?:\s*tv\s*18)?|ndtv\s*profit|pti)\b/i;
 
 const RESULTS_RX =
   /\b(q[1-4]|fy\d{2}|quarterly results|financial results|net profit|pat\b|ebitda|revenue|earnings)\b/i;
 const ORDER_WIN_RX =
-  /\b(order win|(?:wins?|bags?|secures?|awarded|clinches?)[\s\w₹,.+-]{0,60}(?:order|contract|project|tender|deal)|contract worth|order worth|letter of award|loa\b|work order|epc order|tender win|project win|mou worth|signed mou|supply agreement|l1 bidder|order cancell?ed|contract terminated|approves?[\s\w₹,.+-]{0,55}(?:projects?|capex|plant|expansion|investment)|commissions?[\s\w₹,.+-]{0,45}(?:plant|project|capacity|mw|gw)|(?:greenfield|brownfield)\s+(?:plant|facility)|joint venture|signs?[\s\w₹,.+-]{0,45}(?:agreement|deal|mou|pact|contract))\b/i;
+  /\b(order win|(?:wins?|bags?|secures?|awarded|clinches?)[\s\w₹$,.+-]{0,60}(?:order|contract|project|tender|deal|mandate|bid)|contract worth|order worth|order book|letter of award|loa\b|work order|epc order|tender win|project win|mou worth|signed mou|supply agreement|l1 bidder|order cancell?ed|contract terminated|approves?[\s\w₹$,.+-]{0,55}(?:projects?|capex|plant|expansion|investment)|(?:to\s+invest|plans?\s+to\s+invest|invests?|infuses?|pumps?\s+in|commits?|earmarks?)[\s\w₹$,.+-]{0,45}(?:crore|cr\b|billion|million|mn\b|bn\b)|sets?\s+up[\s\w₹$,.+-]{0,45}(?:plant|facility|hospital|factory|unit|capacity)|commissions?[\s\w₹$,.+-]{0,45}(?:plant|project|capacity|mw|gw)|(?:greenfield|brownfield)\s+(?:plant|facility)|joint venture|signs?[\s\w₹$,.+-]{0,45}(?:agreement|deal|mou|pact|contract)|partner(?:s|ed)?\s+(?:with|to)|tie-?up)\b/i;
 const MA_DEMERGER_RX =
-  /\b(acquires?|acquisition|completes?[\s\w₹,.+-]{0,30}acquisition|nclt\s+(?:nod|approval)|merger|demerger|amalgamation|scheme of arrangement|spin-off|buyout|divestment|hive-off|stake acquisition|stake\s+(?:buy|purchase|sale)|buys?[\s\w₹,.+-]{0,25}stake|sells?[\s\w₹,.+-]{0,25}stake|qip\b|fund\s*rais(?:e|ing))\b/i;
-const BULK_BLOCK_RX = /\b(bulk deal|block deal)\b/i;
+  /\b(acquires?|acquisition|completes?[\s\w₹$,.+-]{0,30}acquisition|open\s+offer|nclt\s+(?:nod|approval)|merger|demerger|amalgamation|scheme of arrangement|spin-off|buyout|divestment|divests?|hive-off|stake acquisition|stake\s+(?:buy|purchase|sale)|buys?[\s\w₹$,.+-]{0,25}stake|sells?[\s\w₹$,.+-]{0,25}stake|raises?\s+stake|ups?\s+stake|hikes?\s+stake|picks?\s+up[\s\w₹$,.+-]{0,25}stake|pares?\s+stake|trims?\s+stake|exits?\s+stake|offloads?[\s\w₹$,.+-]{0,40}(?:shares?|stake)|qip\b|preferential\s+(?:issue|allotment)|rights\s+issue|fund\s*rais(?:e|ing))\b/i;
+const BULK_BLOCK_RX =
+  /\b(bulk deal|block deal|(?:gqg|fii|dii|promoter|pe\s+fund|blackrock|vanguard|lic|mutual\s+fund|large\s+holder|institutional)[\s\w,.'-]{0,35}(?:likely\s+)?(?:offloads?|dumps?|pares?|trims?|exits?|sells?|sold|buys?|bought|picks?\s+up)[\s\w₹$,.+-]{0,45}(?:shares?|stake))\b/i;
 const REGULATORY_RX =
   /\b(us\s*fda|fda\b|sebi\b|rbi\b|dcgi\b|dgca\b|nclt\b|cci\s+(?:approval|penalty|fine)|govt\b|government|ministry|subsidy|pli\s+scheme|regulatory approval|licence|license|eir received|form 483|import alert|warning letter|oai\b|penalty|tax demand|gst demand|ban\b|inspection clearance|inspection|plant\s+(?:fire|shutdown|closure|halt)|factory\s+fire|raids?\b)\b/i;
 const BROKERAGE_GUIDANCE_RX =
@@ -176,10 +175,10 @@ const BONUS_SPLIT_RX = /\b(bonus issue|bonus shares|stock split|sub-division of 
 const DIVIDEND_RX = /\b(dividend)\b/i;
 
 const NEGATIVE_NEWS_RX =
-  /\b(miss(?:es|ed)? estimates|below estimates|net loss|posts loss|swings to loss|profit falls|profit drops|profit declines|pat falls|pat drops|pat down|revenue falls|revenue drops|downgrade[ds]?|cuts? target|slashes? target|cuts? guidance|lowers? guidance|outlook cut|order cancell?ed|contract terminated|usfda warning|warning letter|import alert|form 483|oai\b|sebi ban|sebi penalty|rbi penalty|rbi curb|rbi restriction|cci\s+(?:penalty|fine)|receives?\s+penalty|imposes?\s+penalty|slaps?\s+fine|tax demand|gst demand|plant\s+(?:fire|shutdown|closure|halt)|factory\s+fire|explosion\s+at|ed\s+(?:raid|search|probe)|it\s+raid|cbi\s+probe|suspends?\s+(?:operations|production)|fraud|default|insolvency|promoter sells|promoter sold|fii sells|mf sells|large holder sells|block deal sell|bulk deal sell)\b/i;
+  /\b(miss(?:es|ed)? estimates|below estimates|net loss|posts loss|swings to loss|profit falls|profit drops|profit declines|profit slips|profit slumps|profit plunges|profit tumbles|pat falls|pat drops|pat down|revenue falls|revenue drops|revenue declines|revenue slips|revenue slumps|downgrade[ds]?|cuts? target|slashes? target|cuts? guidance|lowers? guidance|outlook cut|order cancell?ed|contract terminated|usfda warning|warning letter|import alert|form 483|oai\b|sebi ban|sebi penalty|rbi penalty|rbi curb|rbi restriction|cci\s+(?:penalty|fine)|receives?\s+penalty|imposes?\s+penalty|slaps?\s+fine|tax demand|gst demand|plant\s+(?:fire|shutdown|closure|halt)|factory\s+fire|explosion\s+at|ed\s+(?:raid|search|probe)|it\s+raid|cbi\s+probe|suspends?\s+(?:operations|production)|fraud|default|insolvency|promoter sells|promoter sold|fii sells|mf sells|large holder sells|block deal sell|bulk deal sell|offloads?[\s\w₹$,.+-]{0,40}(?:shares?|stake)|dumps?[\s\w₹$,.+-]{0,40}(?:shares?|stake)|pares?\s+stake|trims?\s+stake|cuts?\s+stake|exits?\s+stake|stake\s+sale)\b/i;
 
 const POSITIVE_NEWS_RX =
-  /\b(beats? estimates|above estimates|profit jumps|profit rises|profit surges|profit grows|pat jumps|pat up|pat rises|revenue jumps|revenue rises|order win|(?:wins?|bags?|secures?|awarded|clinches?)[\s\w₹,.+-]{0,60}(?:order|contract|project|tender|deal)|letter of award|us\s*fda\s+(?:approval|nod|clearance|eir)|final approval|clears?[\s\w-]{0,25}inspection|(?:nil|zero|no)\s+observations|eir received|gets?[\s\w₹,.-]{0,35}(?:nod|approval|clearance|subsidy|grant|order|contract|loa|award|nclt)|receives?[\s\w₹,.-]{0,35}(?:nod|approval|clearance|eir|order|contract|loa|subsidy|grant|award)|approves?[\s\w₹,.+-]{0,55}(?:projects?|capex|plant|expansion|investment)|commissions?[\s\w₹,.+-]{0,45}(?:plant|project|capacity|mw|gw)|signs?[\s\w₹,.+-]{0,45}(?:agreement|deal|mou|pact|contract)|joint venture|completes?[\s\w₹,.+-]{0,30}acquisition|nclt\s+(?:nod|approval)|upgrade[ds]?|raises? target|hikes? target|raises? guidance|hikes? guidance|buyback|bonus|split|special dividend|bumper dividend|promoter buys|promoter bought|fii buys|mf buys|mutual fund buys|bulk deal buy|block deal buy|acquires?|demerger)\b/i;
+  /\b(beats? estimates|above estimates|profit jumps|profit rises|profit surges|profit grows|profit soars|profit climbs|profit doubles|profit triples|pat jumps|pat up|pat rises|revenue jumps|revenue rises|revenue surges|revenue grows|order win|(?:wins?|bags?|secures?|awarded|clinches?)[\s\w₹$,.+-]{0,60}(?:order|contract|project|tender|deal|mandate|bid)|letter of award|us\s*fda\s+(?:approval|nod|clearance|eir)|final approval|clears?[\s\w-]{0,25}inspection|(?:nil|zero|no)\s+observations|eir received|gets?[\s\w₹$,.-]{0,35}(?:nod|approval|clearance|subsidy|grant|order|contract|loa|award|nclt)|receives?[\s\w₹$,.-]{0,35}(?:nod|approval|clearance|eir|order|contract|loa|subsidy|grant|award)|approves?[\s\w₹$,.+-]{0,55}(?:projects?|capex|plant|expansion|investment)|(?:to\s+invest|plans?\s+to\s+invest|invests?|infuses?|pumps?\s+in|commits?|earmarks?)[\s\w₹$,.+-]{0,45}(?:crore|cr\b|billion|million|mn\b|bn\b)|sets?\s+up[\s\w₹$,.+-]{0,45}(?:plant|facility|hospital|factory|unit|capacity)|commissions?[\s\w₹$,.+-]{0,45}(?:plant|project|capacity|mw|gw)|signs?[\s\w₹$,.+-]{0,45}(?:agreement|deal|mou|pact|contract)|partner(?:s|ed)?\s+(?:with|to)|tie-?up|joint venture|completes?[\s\w₹$,.+-]{0,30}acquisition|open\s+offer|nclt\s+(?:nod|approval)|upgrade[ds]?|raises? target|hikes? target|raises? guidance|hikes? guidance|buyback|bonus|split|special dividend|bumper dividend|promoter buys|promoter bought|fii buys|mf buys|mutual fund buys|bulk deal buy|block deal buy|raises?\s+stake|ups?\s+stake|hikes?\s+stake|picks?\s+up[\s\w₹$,.+-]{0,25}stake|acquires?|demerger)\b/i;
 
 export interface VerifiedNewsInputV3 {
   symbol: string;
@@ -239,17 +238,17 @@ export function classifyVerifiedNewsV3(
     };
   }
 
-  // Category 4: Bulk / Block deals (check explicitly before general keywords)
+  // Category 4: Bulk / Block deals & major institutional stake sales/buys
   if (BULK_BLOCK_RX.test(combined) || input.bulkDealRole) {
     const role =
       input.bulkDealRole ??
       (/\b(mixed|unclear|both buy and sell|cross deal)\b/i.test(combined)
         ? 'MIXED_UNCLEAR'
-        : /\b(promoter|fii|mutual fund|mf\b|dii)\b.*\b(buys?|bought|acquires?|picks? up)\b|\b(buys?|bought)\b.*\b(promoter|fii|mutual fund|mf\b)\b/i.test(
+        : /\b(promoter|fii|mutual fund|mf\b|dii|gqg|blackrock|vanguard|lic)\b.*\b(buys?|bought|acquires?|picks? up|raises?\s+stake|ups?\s+stake)\b|\b(buys?|bought)\b.*\b(promoter|fii|mutual fund|mf\b)\b/i.test(
               combined
             )
           ? 'PROMOTER_FII_MF_BUY'
-          : /\b(promoter|large holder|fii|mutual fund|pe fund|stakeholder)\b.*\b(sells?|sold|offloads?|dumps?|exits?)\b/i.test(
+          : /\b(promoter|large holder|fii|dii|mutual fund|pe fund|stakeholder|gqg|blackrock|vanguard|institutional)\b.*\b(sells?|sold|offloads?|dumps?|exits?|pares?|trims?)\b/i.test(
                 combined
               )
             ? 'PROMOTER_LARGE_SELL'
@@ -671,6 +670,8 @@ export function evaluateSafetyAndPricedInGuardsV3(input: GuardCheckInputV3): Gua
 export interface MorningLevelsResultV3 {
   passed: boolean;
   entry?: number;
+  entryMin?: number;
+  entryMax?: number;
   sl?: number;
   target?: number;
   risk?: number;
@@ -749,11 +750,24 @@ export function computeMorningIntradayLevelsV3(params: {
     };
   }
 
+  // Static Entry Range locked at 09:12-09:14 IST (matches |LTP - Entry| <= 0.1x ATR & PreOpen-aligned)
+  const chaseBand = cfg.TRIGGER_CHASE_MAX_ATR_MULT * atr;
+  const entryMin =
+    params.side === 'BUY'
+      ? roundTickDown(Math.max(params.preOpenPrice, entry - chaseBand), tick)
+      : roundTickDown(entry - chaseBand, tick);
+  const entryMax =
+    params.side === 'BUY'
+      ? roundTickUp(entry + chaseBand, tick)
+      : roundTickUp(Math.min(params.preOpenPrice, entry + chaseBand), tick);
+
   const rr = r2(Math.abs(target - entry) / risk);
   if (rr < cfg.MIN_REAL_RR) {
     return {
       passed: false,
       entry,
+      entryMin,
+      entryMax,
       sl,
       target,
       risk,
@@ -763,7 +777,7 @@ export function computeMorningIntradayLevelsV3(params: {
     };
   }
 
-  return { passed: true, entry, sl, target, risk, rr, pathClearAdjusted };
+  return { passed: true, entry, entryMin, entryMax, sl, target, risk, rr, pathClearAdjusted };
 }
 
 export function computeQtyGuideV3(params: {
@@ -795,6 +809,12 @@ export function computeRankScoreV3(params: {
   side: NewsIntradaySide;
   preOpenGapPct: number;
   realRR: number;
+  // Optional Smart News Reaction signals (backward compatible)
+  sourceConfirmCount?: number;
+  aiConvictionScore?: number;
+  aiReactionLabel?: 'STRONG_FOLLOW_THROUGH' | 'MODERATE_MOVE' | 'LIKELY_PRICED_IN' | 'FADE_RISK';
+  trendAligned?: boolean;
+  ret5dPct?: number | null;
 }): number {
   const volPart =
     typeof params.volumeSurgeRatio === 'number' && Number.isFinite(params.volumeSurgeRatio)
@@ -805,7 +825,53 @@ export function computeRankScoreV3(params: {
     (params.side === 'SELL' && params.preOpenGapPct < 0)
       ? 1
       : 0;
-  return r2(params.newsScore + volPart + gapAlignmentBonus + params.realRR);
+
+  // Multi-source confirmation bonus: +0.6 per extra trusted outlet reporting the same stock (cap +1.8)
+  const sourceConfirmBonus =
+    typeof params.sourceConfirmCount === 'number' && params.sourceConfirmCount > 1
+      ? Math.min(1.8, (params.sourceConfirmCount - 1) * 0.6)
+      : 0;
+
+  // AI reaction prediction & conviction bonus
+  const aiReactionBonus =
+    params.aiReactionLabel === 'STRONG_FOLLOW_THROUGH'
+      ? 1.2
+      : params.aiReactionLabel === 'MODERATE_MOVE'
+        ? 0.3
+        : params.aiReactionLabel === 'LIKELY_PRICED_IN' || params.aiReactionLabel === 'FADE_RISK'
+          ? -2.0
+          : 0;
+  const aiConvictionBonus =
+    typeof params.aiConvictionScore === 'number' && Number.isFinite(params.aiConvictionScore)
+      ? (Math.max(1, Math.min(10, params.aiConvictionScore)) - 6) * 0.45
+      : 0;
+
+  // Daily trend alignment bonus (EMA20/EMA50 aligned with news side follows through better)
+  const trendBonus =
+    params.trendAligned === true ? 1.0 : params.trendAligned === false ? -0.6 : 0;
+
+  // Healthy 5-day momentum check (rewards aligned mild build-up, penalizes >8% overextension)
+  let momentumBonus = 0;
+  if (typeof params.ret5dPct === 'number' && Number.isFinite(params.ret5dPct)) {
+    const directional5d = params.side === 'BUY' ? params.ret5dPct : -params.ret5dPct;
+    if (directional5d >= 0 && directional5d <= 5) {
+      momentumBonus = 0.4;
+    } else if (directional5d > 8) {
+      momentumBonus = -0.5;
+    }
+  }
+
+  return r2(
+    params.newsScore +
+      volPart +
+      gapAlignmentBonus +
+      params.realRR +
+      sourceConfirmBonus +
+      aiReactionBonus +
+      aiConvictionBonus +
+      trendBonus +
+      momentumBonus
+  );
 }
 
 // ============================================================================
@@ -934,7 +1000,14 @@ export function computeLiveNewsLevelsV3(params: {
 }
 
 // ============================================================================
-// SECTION 8: EXECUTION & EXIT LIFECYCLE (5m Intervals, 09:20-11:00, 15:15 Hard Exit)
+// SECTION 8 (v3.2): SINGLE-SHOT 09:20:00 IST ENTRY CHECK & EXECUTION LIFECYCLE
+// - Removes 09:20-11:00 trigger window, NOT_TRIGGERED, and 70% MISSED_MOVE
+// - Single check at 09:20:00 IST (max 30s grace, no retry)
+// - Valid iff |ltp - entry| <= 0.1 ATR14 AND (BUY: ltp >= preOpen, SELL: ltp <= preOpen)
+// - Pre-entry 09:15-09:20 SL/Target touch & circuit guards
+// - Re-anchors SL/Target at fill price + re-runs Prev-Day High/Low path-clear (R:R >= 1.5)
+// - Rank-ordered day risk caps: max 4 trades, <= 2.0% open risk, max 2 per sector
+// - Post-fill: same 5m bar SL+Target => SL_HIT, 15:15 hard exit => CLOSED_1515, 0.15R cost
 // ============================================================================
 
 export interface Intraday5mIntervalBar {
@@ -947,6 +1020,11 @@ export interface Intraday5mIntervalBar {
 export interface ExecutionStepResultV3 {
   status: NewsIntradayStatus;
   statusReason?: string;
+  entry?: number | null;
+  sl?: number | null;
+  target?: number | null;
+  risk?: number | null;
+  rr?: number | null;
   triggeredAt?: string | null;
   triggerPrice?: number | null;
   exitTime?: string | null;
@@ -955,6 +1033,33 @@ export interface ExecutionStepResultV3 {
   netR?: number | null;
   outcome?: 'WIN' | 'LOSS' | 'NEUTRAL' | null;
 }
+
+export const TERMINAL_NEWS_STATUSES_V32: ReadonlySet<NewsIntradayStatus> = new Set([
+  'TARGET_HIT',
+  'SL_HIT',
+  'CLOSED_1515',
+  'NOT_TRIGGERED',
+  'MISSED_MOVE',
+  'OUT_OF_RANGE',
+  'SL_TOUCHED_PRE_ENTRY',
+  'TARGET_TOUCHED_PRE_ENTRY',
+  'CIRCUIT_AT_ENTRY',
+  'SKIPPED_CAP',
+  'RR_FAILED_AT_ENTRY',
+  'DATA_MISSING_AT_ENTRY',
+]);
+
+export const SKIP_NEWS_STATUSES_V32: ReadonlySet<NewsIntradayStatus> = new Set([
+  'OUT_OF_RANGE',
+  'SL_TOUCHED_PRE_ENTRY',
+  'TARGET_TOUCHED_PRE_ENTRY',
+  'CIRCUIT_AT_ENTRY',
+  'SKIPPED_CAP',
+  'RR_FAILED_AT_ENTRY',
+  'DATA_MISSING_AT_ENTRY',
+  'NOT_TRIGGERED',
+  'MISSED_MOVE',
+]);
 
 function computeRResult(params: {
   side: NewsIntradaySide;
@@ -970,11 +1075,356 @@ function computeRResult(params: {
   return { grossR, netR, outcome };
 }
 
+/**
+ * Immediate 09:15–15:15 IST Static Entry Range Execution (Zero 09:20 Wait):
+ * - Final 1–4 stocks & their Static Entry Range [entryMin, entryMax], Static SL, Static Target
+ *   are locked by 09:14 IST and NEVER mutated.
+ * - Immediately from 09:15:00 IST (market open), any 5m bar overlapping [entryMin, entryMax]
+ *   or live LTP inside [entryMin, entryMax] triggers immediately (TRIGGERED).
+ * - Protects against circuit lock (CIRCUIT_AT_ENTRY) and gap-away SL/Target touches that
+ *   never traded inside the Static Entry Range (SL_TOUCHED_PRE_ENTRY / TARGET_TOUCHED_PRE_ENTRY).
+ * - If still untouched by 15:15 IST hard exit, marks OUT_OF_RANGE (excluded from Win Rate).
+ */
+export function evaluateSingleShotEntry0920V32(params: {
+  call: NewsIntradayCall;
+  nowUtcMs: number;
+  interval5mBars: Intraday5mIntervalBar[];
+  ltp: number | null | undefined;
+  isCircuitLocked?: boolean;
+  dayHigh?: number | null;
+  dayLow?: number | null;
+  prevClose?: number | null;
+  config?: NewsDeskQuantConfig;
+}): ExecutionStepResultV3 {
+  const cfg = params.config ?? NEWS_DESK_CONFIG;
+  const { call, nowUtcMs, interval5mBars, ltp } = params;
+
+  const ist = getIstClock(nowUtcMs);
+  const entryStartMin = cfg.ENTRY_WINDOW_START_MIN; // 09:15 IST (market open)
+  const entryEndMin = Math.min(cfg.HARD_EXIT_MIN, cfg.ENTRY_WINDOW_END_MIN || cfg.HARD_EXIT_MIN); // 15:15 IST
+
+  // Before 09:15:00 IST -> stay PENDING (09:14 Final List ready for market open)
+  if (ist.minutesOfDay < entryStartMin) {
+    return {
+      status: 'PENDING',
+      statusReason: '09:14 Final Locked — 09:15 IST market open par Static Entry Range active hogi.',
+    };
+  }
+
+  // Validate locked static levels exist
+  if (
+    !isPositiveFinite(call.entry) ||
+    !isPositiveFinite(call.sl) ||
+    !isPositiveFinite(call.target) ||
+    !isPositiveFinite(call.risk) ||
+    !isPositiveFinite(call.atr14) ||
+    !isPositiveFinite(call.preOpenPrice)
+  ) {
+    return {
+      status: 'DATA_MISSING_AT_ENTRY',
+      statusReason: 'SKIP: Locked pre-open/ATR levels missing hain.',
+      exitTime: new Date(nowUtcMs).toISOString(),
+    };
+  }
+
+  const entry = call.entry;
+  const sl = call.sl;
+  const target = call.target;
+  const lockedRisk = call.risk;
+  const atr14 = call.atr14;
+  const preOpenPrice = call.preOpenPrice;
+  const staticRR = isPositiveFinite(call.rr) ? call.rr : r2(Math.abs(target - entry) / lockedRisk);
+
+  // Static Entry Range locked at 09:12–09:14 IST
+  const maxDist = cfg.TRIGGER_CHASE_MAX_ATR_MULT * atr14;
+  const hasExplicitRange =
+    isPositiveFinite(call.entryMin) &&
+    isPositiveFinite(call.entryMax) &&
+    call.entryMin <= call.entryMax;
+  const rangeMin = hasExplicitRange
+    ? call.entryMin!
+    : call.side === 'BUY'
+      ? r2(Math.max(preOpenPrice, entry - maxDist))
+      : r2(entry - maxDist);
+  const rangeMax = hasExplicitRange
+    ? call.entryMax!
+    : call.side === 'BUY'
+      ? r2(entry + maxDist)
+      : r2(Math.min(preOpenPrice, entry + maxDist));
+  const rangeLabel = `Range ₹${rangeMin}–₹${rangeMax}`;
+
+  // Filter today's 5m bars from 09:15 IST onwards up to 15:15 IST
+  const sessionBars = interval5mBars
+    .filter((b) => {
+      const bIst = getIstClock(b.startUtcMs);
+      return (
+        bIst.dateIso === call.tradeDate &&
+        bIst.minutesOfDay >= entryStartMin &&
+        bIst.minutesOfDay <= entryEndMin
+      );
+    })
+    .sort((a, b) => a.startUtcMs - b.startUtcMs);
+
+  // If neither LTP nor any 5m bar is available yet:
+  if (!isPositiveFinite(ltp) && sessionBars.length === 0) {
+    if (ist.minutesOfDay >= entryEndMin) {
+      return {
+        status: 'DATA_MISSING_AT_ENTRY',
+        statusReason: 'SKIP: Market hours (09:15–15:15) me live price data nahi mila.',
+        exitTime: new Date(nowUtcMs).toISOString(),
+      };
+    }
+    return {
+      status: 'PENDING',
+      statusReason: `Live quote ka wait — Static Entry ${rangeLabel} active (09:15–15:15).`,
+    };
+  }
+
+  // Circuit-lock safety guard
+  const effectivePrevClose = params.prevClose ?? call.prevClose;
+  const refPrice = isPositiveFinite(ltp)
+    ? ltp
+    : sessionBars.length > 0
+      ? sessionBars[sessionBars.length - 1].close
+      : entry;
+  const flatOhlcCircuit =
+    isPositiveFinite(params.dayHigh) &&
+    isPositiveFinite(params.dayLow) &&
+    Math.abs(params.dayHigh - params.dayLow) < 0.01 &&
+    isPositiveFinite(effectivePrevClose) &&
+    (Math.abs(refPrice - effectivePrevClose) / effectivePrevClose) * 100 >= cfg.CIRCUIT_LOCK_MIN_MOVE_PCT;
+
+  if (params.isCircuitLocked || flatOhlcCircuit) {
+    return {
+      status: 'CIRCUIT_AT_ENTRY',
+      statusReason: `CIRCUIT_AT_ENTRY: Stock circuit-locked tha (LTP ₹${r2(refPrice)}).`,
+      exitTime: new Date(nowUtcMs).toISOString(),
+      exitPrice: r2(refPrice),
+    };
+  }
+
+  const buildTriggerResult = (fillRaw: number, triggerIso: string): ExecutionStepResultV3 => {
+    const fill = r2(fillRaw);
+    const hierarchyValid =
+      call.side === 'BUY'
+        ? sl > 0 && sl < fill && fill < target
+        : target > 0 && target < fill && fill < sl;
+    if (!hierarchyValid || staticRR < cfg.MIN_REAL_RR) {
+      return {
+        status: 'RR_FAILED_AT_ENTRY',
+        statusReason: `SKIP: Static levels invalid for fill ₹${fill} (SL ₹${sl}, Target ₹${target}, R:R 1:${staticRR.toFixed(2)}).`,
+        exitTime: triggerIso,
+        exitPrice: fill,
+      };
+    }
+    return {
+      status: 'TRIGGERED',
+      entry,
+      sl,
+      target,
+      risk: lockedRisk,
+      rr: staticRR,
+      triggeredAt: triggerIso,
+      triggerPrice: fill,
+      statusReason: `Entry Fill @ ₹${fill} (${rangeLabel}) | Static SL ₹${sl} | Static Target ₹${target} (R:R 1:${staticRR.toFixed(2)})`,
+    };
+  };
+
+  // Scan 09:15+ 5-min bars chronologically:
+  // If a bar overlaps Static Entry Range [rangeMin, rangeMax], trigger immediately on that bar!
+  // If a bar gaps straight past SL or Target WITHOUT ever touching the Entry Range, skip safely.
+  for (const bar of sessionBars) {
+    const overlapsRange = bar.low <= rangeMax + 1e-9 && bar.high >= rangeMin - 1e-9;
+    if (overlapsRange) {
+      const overlapLow = Math.max(bar.low, rangeMin);
+      const overlapHigh = Math.min(bar.high, rangeMax);
+      const fillPx = Math.max(overlapLow, Math.min(overlapHigh, entry));
+      return buildTriggerResult(fillPx, new Date(bar.startUtcMs).toISOString());
+    }
+    const slTouchedBeforeEntry = call.side === 'BUY' ? bar.low <= sl : bar.high >= sl;
+    if (slTouchedBeforeEntry) {
+      return {
+        status: 'SL_TOUCHED_PRE_ENTRY',
+        statusReason: `SL_TOUCHED_PRE_ENTRY: Entry Range (${rangeLabel}) me aaye bina locked SL ₹${sl} touch ho gaya.`,
+        exitTime: new Date(bar.startUtcMs).toISOString(),
+        exitPrice: r2(refPrice),
+      };
+    }
+    const targetTouchedBeforeEntry = call.side === 'BUY' ? bar.high >= target : bar.low <= target;
+    if (targetTouchedBeforeEntry) {
+      return {
+        status: 'TARGET_TOUCHED_PRE_ENTRY',
+        statusReason: `TARGET_TOUCHED_PRE_ENTRY: Entry Range (${rangeLabel}) me aaye bina locked Target ₹${target} touch ho gaya.`,
+        exitTime: new Date(bar.startUtcMs).toISOString(),
+        exitPrice: r2(refPrice),
+      };
+    }
+  }
+
+  // Check current live LTP directly (handles immediate 09:15:02 open fill before first 5m candle closes)
+  if (isPositiveFinite(ltp)) {
+    const withinRange = ltp >= rangeMin - 1e-9 && ltp <= rangeMax + 1e-9;
+    if (withinRange) {
+      return buildTriggerResult(ltp, new Date(nowUtcMs).toISOString());
+    }
+  }
+
+  // If 15:15 IST reached without price ever entering Static Entry Range -> close cleanly as OUT_OF_RANGE
+  if (ist.minutesOfDay >= entryEndMin) {
+    return {
+      status: 'OUT_OF_RANGE',
+      statusReason: `OUT_OF_RANGE: Static Entry ${rangeLabel} poore session (09:15–15:15) touch nahi hui (LTP ₹${r2(refPrice)}).`,
+      exitTime: new Date(nowUtcMs).toISOString(),
+      exitPrice: r2(refPrice),
+    };
+  }
+
+  // Still inside 09:15–15:14 IST session -> stay PENDING waiting for price inside Static Entry Range
+  return {
+    status: 'PENDING',
+    statusReason: `Static Entry ${rangeLabel} active (LTP ₹${r2(refPrice)} — range touch hote hi trigger hoga).`,
+  };
+}
+
+export const evaluateStaticRangeEntry0915 = evaluateSingleShotEntry0920V32;
+
+export interface DayCapCandidateInputV32 {
+  call: NewsIntradayCall;
+  sector?: string | null;
+  entryResult: ExecutionStepResultV3;
+}
+
+export interface DayCapAppliedOutputV32 {
+  call: NewsIntradayCall;
+  step: ExecutionStepResultV3;
+}
+
+/**
+ * Applies Master Spec v3.2 Day Risk Caps at 09:20 in strict rank order:
+ * - Max 4 filled trades/day (DAY_MAX_OPEN_TRADES)
+ * - Total open risk <= 2.0% capital (DAY_MAX_OPEN_RISK_PCT)
+ * - Max 2 trades per sector (DAY_MAX_TRADES_PER_SECTOR)
+ * - Excess valid candidates become SKIPPED_CAP
+ */
+export function apply0920DayRiskCapsV32(params: {
+  candidates: ReadonlyArray<DayCapCandidateInputV32>;
+  alreadyFilledToday?: ReadonlyArray<{ sector?: string | null; qtyMultiplier?: number }>;
+  riskPctPerTrade?: number;
+  nowUtcMs: number;
+  config?: NewsDeskQuantConfig;
+}): DayCapAppliedOutputV32[] {
+  const cfg = params.config ?? NEWS_DESK_CONFIG;
+  const baseRiskPct =
+    typeof params.riskPctPerTrade === 'number' && Number.isFinite(params.riskPctPerTrade) && params.riskPctPerTrade > 0
+      ? Math.max(0.05, Math.min(cfg.MAX_RISK_PCT, params.riskPctPerTrade))
+      : cfg.DEFAULT_RISK_PCT;
+
+  const normalizeSector = (raw?: string | null): string => {
+    const s = String(raw || '').trim().toUpperCase();
+    return s && s !== 'UNKNOWN' && s !== 'N/A' ? s : 'UNKNOWN';
+  };
+
+  let filledCount = 0;
+  let openRiskPct = 0;
+  const sectorCounts = new Map<string, number>();
+
+  for (const prev of params.alreadyFilledToday ?? []) {
+    filledCount += 1;
+    const mult =
+      typeof prev.qtyMultiplier === 'number' && Number.isFinite(prev.qtyMultiplier) && prev.qtyMultiplier > 0
+        ? Math.min(1, prev.qtyMultiplier)
+        : 1;
+    openRiskPct = r2(openRiskPct + baseRiskPct * mult);
+    const sec = normalizeSector(prev.sector);
+    if (sec !== 'UNKNOWN') {
+      sectorCounts.set(sec, (sectorCounts.get(sec) ?? 0) + 1);
+    }
+  }
+
+  const ordered = [...params.candidates].sort((a, b) => {
+    if (a.call.rank !== b.call.rank) return a.call.rank - b.call.rank;
+    if (b.call.score !== a.call.score) return b.call.score - a.call.score;
+    return a.call.symbol.localeCompare(b.call.symbol);
+  });
+
+  const nowIso = new Date(params.nowUtcMs).toISOString();
+  const results: DayCapAppliedOutputV32[] = [];
+
+  for (const item of ordered) {
+    if (item.entryResult.status !== 'TRIGGERED') {
+      results.push({ call: item.call, step: item.entryResult });
+      continue;
+    }
+
+    const mult =
+      typeof item.call.qtyMultiplier === 'number' &&
+      Number.isFinite(item.call.qtyMultiplier) &&
+      item.call.qtyMultiplier > 0
+        ? Math.min(1, item.call.qtyMultiplier)
+        : 1;
+    const thisRiskPct = r2(baseRiskPct * mult);
+    const sectorKey = normalizeSector(item.sector ?? item.call.sector);
+    const currentSectorCount = sectorKey !== 'UNKNOWN' ? (sectorCounts.get(sectorKey) ?? 0) : 0;
+
+    if (filledCount >= cfg.DAY_MAX_OPEN_TRADES) {
+      results.push({
+        call: item.call,
+        step: {
+          status: 'SKIPPED_CAP',
+          statusReason: `SKIPPED_CAP: Max ${cfg.DAY_MAX_OPEN_TRADES} trades/day cap reached (Rank #${item.call.rank}).`,
+          exitTime: nowIso,
+          exitPrice: item.entryResult.triggerPrice ?? item.call.liveLtp ?? null,
+        },
+      });
+      continue;
+    }
+
+    if (openRiskPct + thisRiskPct > cfg.DAY_MAX_OPEN_RISK_PCT + 1e-9) {
+      results.push({
+        call: item.call,
+        step: {
+          status: 'SKIPPED_CAP',
+          statusReason: `SKIPPED_CAP: Total open risk ${(openRiskPct + thisRiskPct).toFixed(2)}% > ${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital cap.`,
+          exitTime: nowIso,
+          exitPrice: item.entryResult.triggerPrice ?? item.call.liveLtp ?? null,
+        },
+      });
+      continue;
+    }
+
+    if (sectorKey !== 'UNKNOWN' && currentSectorCount >= cfg.DAY_MAX_TRADES_PER_SECTOR) {
+      results.push({
+        call: item.call,
+        step: {
+          status: 'SKIPPED_CAP',
+          statusReason: `SKIPPED_CAP: Sector cap max ${cfg.DAY_MAX_TRADES_PER_SECTOR} trades in ${sectorKey} reached.`,
+          exitTime: nowIso,
+          exitPrice: item.entryResult.triggerPrice ?? item.call.liveLtp ?? null,
+        },
+      });
+      continue;
+    }
+
+    filledCount += 1;
+    openRiskPct = r2(openRiskPct + thisRiskPct);
+    if (sectorKey !== 'UNKNOWN') {
+      sectorCounts.set(sectorKey, currentSectorCount + 1);
+    }
+    results.push({ call: item.call, step: item.entryResult });
+  }
+
+  return results;
+}
+
 export function evaluateIntradayExecutionStepV3(params: {
   call: NewsIntradayCall;
   nowUtcMs: number;
   interval5mBars: Intraday5mIntervalBar[];
   ltp: number | null | undefined;
+  isCircuitLocked?: boolean;
+  dayHigh?: number | null;
+  dayLow?: number | null;
+  prevClose?: number | null;
   config?: NewsDeskQuantConfig;
 }): ExecutionStepResultV3 {
   const cfg = params.config ?? NEWS_DESK_CONFIG;
@@ -984,15 +1434,16 @@ export function evaluateIntradayExecutionStepV3(params: {
   if (
     call.status === 'WATCHLIST' ||
     call.status === 'DRAFT' ||
-    call.status === 'TARGET_HIT' ||
-    call.status === 'SL_HIT' ||
-    call.status === 'NOT_TRIGGERED' ||
-    call.status === 'MISSED_MOVE' ||
-    call.status === 'CLOSED_1515'
+    TERMINAL_NEWS_STATUSES_V32.has(call.status)
   ) {
     return {
       status: call.status,
       statusReason: call.statusReason,
+      entry: call.entry,
+      sl: call.sl,
+      target: call.target,
+      risk: call.risk,
+      rr: call.rr,
       triggeredAt: call.triggeredAt,
       triggerPrice: call.triggerPrice,
       exitTime: call.exitTime,
@@ -1003,12 +1454,27 @@ export function evaluateIntradayExecutionStepV3(params: {
     };
   }
 
+  // 1) If PENDING: run v3.2 single-shot 09:20:00 IST entry check (no retry)
+  if (call.status === 'PENDING') {
+    return evaluateSingleShotEntry0920V32({
+      call,
+      nowUtcMs,
+      interval5mBars,
+      ltp,
+      isCircuitLocked: params.isCircuitLocked,
+      dayHigh: params.dayHigh,
+      dayLow: params.dayLow,
+      prevClose: params.prevClose,
+      config: cfg,
+    });
+  }
+
+  // 2) If TRIGGERED: check Target / SL on 5m bars at or after fill time (and live LTP)
   if (
     !isPositiveFinite(call.entry) ||
     !isPositiveFinite(call.sl) ||
     !isPositiveFinite(call.target) ||
-    !isPositiveFinite(call.risk) ||
-    !isPositiveFinite(call.atr14)
+    !isPositiveFinite(call.risk)
   ) {
     return { status: call.status, statusReason: call.statusReason };
   }
@@ -1016,202 +1482,168 @@ export function evaluateIntradayExecutionStepV3(params: {
   const ist = getIstClock(nowUtcMs);
   const entryStartMin =
     call.source === 'LIVE' ? cfg.LIVE_ENTRY_START_MIN : cfg.ENTRY_WINDOW_START_MIN;
-  const entryEndMin =
-    call.source === 'LIVE' ? cfg.LIVE_ENTRY_END_MIN : cfg.ENTRY_WINDOW_END_MIN;
 
-  const entry = call.entry;
+  const entry = isPositiveFinite(call.triggerPrice) ? call.triggerPrice : call.entry;
   const sl = call.sl;
   const target = call.target;
   const risk = call.risk;
-  const atr14 = call.atr14;
-  const targetDist = Math.abs(target - entry);
+  const triggeredAt = call.triggeredAt ?? null;
+  const triggerPrice = call.triggerPrice ?? call.entry;
 
-  // Sort bars chronologically for the call's tradeDate
   const todayBars = interval5mBars
     .filter((b) => getIstClock(b.startUtcMs).dateIso === call.tradeDate)
     .sort((a, b) => a.startUtcMs - b.startUtcMs);
 
-  let currentStatus: NewsIntradayStatus = call.status;
-  let triggeredAt = call.triggeredAt ?? null;
-  let triggerPrice = call.triggerPrice ?? null;
-  let statusReason = call.statusReason;
+  const triggerMs = triggeredAt ? Date.parse(triggeredAt) : 0;
+  // Bars whose window covers or follows fill time (floor triggerMs to 5m bar boundary)
+  const triggerBarFloorMs =
+    triggerMs > 0 ? Math.floor(triggerMs / (5 * 60_000)) * (5 * 60_000) : 0;
+  const postTriggerBars = todayBars.filter((b) => {
+    const m = getIstClock(b.startUtcMs).minutesOfDay;
+    return m >= entryStartMin && m <= cfg.HARD_EXIT_MIN && b.startUtcMs >= triggerBarFloorMs;
+  });
 
-  // 1) If PENDING: inspect 09:20 spike check, trigger window, chase guard, and cutoff
-  if (currentStatus === 'PENDING') {
-    if (ist.minutesOfDay < entryStartMin) {
-      return { status: 'PENDING', statusReason: 'Waiting for 09:20 IST entry window' };
-    }
+  for (const bar of postTriggerBars) {
+    const slBreached = call.side === 'BUY' ? bar.low <= sl : bar.high >= sl;
+    const targetBreached = call.side === 'BUY' ? bar.high >= target : bar.low <= target;
 
-    // 09:20 check (Morning calls): if 09:15-09:20 spike already ran >= 70% of Entry->Target => MISSED_MOVE
-    if (call.source === 'MORNING' && targetDist > 0) {
-      const pre0920Bars = todayBars.filter((b) => {
-        const m = getIstClock(b.startUtcMs).minutesOfDay;
-        return m >= cfg.MARKET_OPEN_MIN && m < cfg.ENTRY_WINDOW_START_MIN;
-      });
-      for (const bar of pre0920Bars) {
-        const spikeProgress =
-          call.side === 'BUY' ? (bar.high - entry) / targetDist : (entry - bar.low) / targetDist;
-        if (spikeProgress * 100 >= cfg.PRE_0920_SPIKE_MAX_TARGET_PCT) {
-          return {
-            status: 'MISSED_MOVE',
-            statusReason: `09:15–09:20 spike already covered ${r2(spikeProgress * 100)}% (>= ${cfg.PRE_0920_SPIKE_MAX_TARGET_PCT}%) of Entry→Target`,
-          };
-        }
-      }
-    }
-
-    // Only consider 5-min bars starting >= entryStartMin (09:20 Morning / 09:30 Live) and < entryEndMin
-    const eligibleTriggerBars = todayBars.filter((b) => {
-      const m = getIstClock(b.startUtcMs).minutesOfDay;
-      return m >= entryStartMin && m < entryEndMin;
-    });
-
-    const triggerBar = eligibleTriggerBars.find((b) =>
-      call.side === 'BUY' ? b.high >= entry : b.low <= entry
-    );
-
-    if (triggerBar) {
-      // TRIGGER GUARD: at trigger check, if LTP is > 0.1 x ATR away from Entry => MISSED_MOVE (no chasing!)
-      if (isPositiveFinite(ltp) && Math.abs(ltp - entry) > cfg.TRIGGER_CHASE_MAX_ATR_MULT * atr14) {
-        return {
-          status: 'MISSED_MOVE',
-          statusReason: `Trigger chase guard: LTP ₹${r2(ltp)} is > ${cfg.TRIGGER_CHASE_MAX_ATR_MULT}×ATR away from Entry ₹${entry}`,
-        };
-      }
-      currentStatus = 'TRIGGERED';
-      triggeredAt = new Date(triggerBar.startUtcMs).toISOString();
-      triggerPrice = entry;
-      statusReason = `Entry triggered at ₹${entry}`;
-    } else if (ist.minutesOfDay >= entryEndMin) {
+    // CONSERVATIVE RULE: Same 5-min bar breaches BOTH Target & SL => SL_HIT!
+    if (slBreached && targetBreached) {
+      const res = computeRResult({ side: call.side, entry, exitPrice: sl, risk, costR: cfg.COST_R });
       return {
-        status: 'NOT_TRIGGERED',
-        statusReason: `Entry ₹${entry} was not triggered before ${call.source === 'LIVE' ? '14:30' : '11:00'} IST`,
-      };
-    } else {
-      return { status: 'PENDING', statusReason: 'Waiting for Entry trigger' };
-    }
-  }
-
-  // 2) If TRIGGERED: check Target / SL on bars at or after trigger time (and live LTP)
-  if (currentStatus === 'TRIGGERED') {
-    const triggerMs = triggeredAt ? Date.parse(triggeredAt) : 0;
-    const postTriggerBars = todayBars.filter((b) => {
-      const m = getIstClock(b.startUtcMs).minutesOfDay;
-      return m >= entryStartMin && m <= cfg.HARD_EXIT_MIN && b.startUtcMs >= triggerMs;
-    });
-
-    for (const bar of postTriggerBars) {
-      const slBreached = call.side === 'BUY' ? bar.low <= sl : bar.high >= sl;
-      const targetBreached = call.side === 'BUY' ? bar.high >= target : bar.low <= target;
-
-      // CONSERVATIVE RULE: Same 5-min window breaches BOTH Target & SL => SL_HIT!
-      if (slBreached && targetBreached) {
-        const res = computeRResult({ side: call.side, entry, exitPrice: sl, risk, costR: cfg.COST_R });
-        return {
-          status: 'SL_HIT',
-          statusReason: `Same 5m window breached both Target & SL — conservatively marked SL_HIT at ₹${sl}`,
-          triggeredAt,
-          triggerPrice,
-          exitTime: new Date(bar.startUtcMs).toISOString(),
-          exitPrice: sl,
-          ...res,
-        };
-      }
-      if (slBreached) {
-        const res = computeRResult({ side: call.side, entry, exitPrice: sl, risk, costR: cfg.COST_R });
-        return {
-          status: 'SL_HIT',
-          statusReason: `Stoploss ₹${sl} hit`,
-          triggeredAt,
-          triggerPrice,
-          exitTime: new Date(bar.startUtcMs).toISOString(),
-          exitPrice: sl,
-          ...res,
-        };
-      }
-      if (targetBreached) {
-        const res = computeRResult({ side: call.side, entry, exitPrice: target, risk, costR: cfg.COST_R });
-        return {
-          status: 'TARGET_HIT',
-          statusReason: `Target ₹${target} achieved (100% exit)`,
-          triggeredAt,
-          triggerPrice,
-          exitTime: new Date(bar.startUtcMs).toISOString(),
-          exitPrice: target,
-          ...res,
-        };
-      }
-    }
-
-    // Also evaluate live LTP between 5-min bar closes
-    if (isPositiveFinite(ltp)) {
-      const ltpSl = call.side === 'BUY' ? ltp <= sl : ltp >= sl;
-      const ltpTarget = call.side === 'BUY' ? ltp >= target : ltp <= target;
-      if (ltpSl) {
-        const res = computeRResult({ side: call.side, entry, exitPrice: sl, risk, costR: cfg.COST_R });
-        return {
-          status: 'SL_HIT',
-          statusReason: `Live LTP breached Stoploss ₹${sl}`,
-          triggeredAt,
-          triggerPrice,
-          exitTime: new Date(nowUtcMs).toISOString(),
-          exitPrice: sl,
-          ...res,
-        };
-      }
-      if (ltpTarget) {
-        const res = computeRResult({ side: call.side, entry, exitPrice: target, risk, costR: cfg.COST_R });
-        return {
-          status: 'TARGET_HIT',
-          statusReason: `Live LTP reached Target ₹${target} (100% exit)`,
-          triggeredAt,
-          triggerPrice,
-          exitTime: new Date(nowUtcMs).toISOString(),
-          exitPrice: target,
-          ...res,
-        };
-      }
-    }
-
-    // Hard exit at 15:15 IST
-    if (ist.minutesOfDay >= cfg.HARD_EXIT_MIN) {
-      const exitPx = isPositiveFinite(ltp)
-        ? r2(ltp)
-        : postTriggerBars.length > 0
-          ? r2(postTriggerBars[postTriggerBars.length - 1].close)
-          : entry;
-      const res = computeRResult({ side: call.side, entry, exitPrice: exitPx, risk, costR: cfg.COST_R });
-      return {
-        status: 'CLOSED_1515',
-        statusReason: `Hard square-off at 15:15 IST @ ₹${exitPx}`,
+        status: 'SL_HIT',
+        statusReason: `Same 5m bar breached both Target & SL — conservatively marked SL_HIT at ₹${sl}`,
         triggeredAt,
         triggerPrice,
-        exitTime: new Date(nowUtcMs).toISOString(),
-        exitPrice: exitPx,
+        exitTime: new Date(bar.startUtcMs).toISOString(),
+        exitPrice: sl,
+        ...res,
+      };
+    }
+    if (slBreached) {
+      const res = computeRResult({ side: call.side, entry, exitPrice: sl, risk, costR: cfg.COST_R });
+      return {
+        status: 'SL_HIT',
+        statusReason: `Stoploss ₹${sl} hit`,
+        triggeredAt,
+        triggerPrice,
+        exitTime: new Date(bar.startUtcMs).toISOString(),
+        exitPrice: sl,
+        ...res,
+      };
+    }
+    if (targetBreached) {
+      const res = computeRResult({ side: call.side, entry, exitPrice: target, risk, costR: cfg.COST_R });
+      return {
+        status: 'TARGET_HIT',
+        statusReason: `Target ₹${target} achieved (100% exit)`,
+        triggeredAt,
+        triggerPrice,
+        exitTime: new Date(bar.startUtcMs).toISOString(),
+        exitPrice: target,
         ...res,
       };
     }
   }
 
+  // Evaluate live LTP between 5-min bar closes
+  if (isPositiveFinite(ltp)) {
+    const ltpSl = call.side === 'BUY' ? ltp <= sl : ltp >= sl;
+    const ltpTarget = call.side === 'BUY' ? ltp >= target : ltp <= target;
+    if (ltpSl) {
+      const res = computeRResult({ side: call.side, entry, exitPrice: sl, risk, costR: cfg.COST_R });
+      return {
+        status: 'SL_HIT',
+        statusReason: `Live LTP breached Stoploss ₹${sl}`,
+        triggeredAt,
+        triggerPrice,
+        exitTime: new Date(nowUtcMs).toISOString(),
+        exitPrice: sl,
+        ...res,
+      };
+    }
+    if (ltpTarget) {
+      const res = computeRResult({ side: call.side, entry, exitPrice: target, risk, costR: cfg.COST_R });
+      return {
+        status: 'TARGET_HIT',
+        statusReason: `Live LTP reached Target ₹${target} (100% exit)`,
+        triggeredAt,
+        triggerPrice,
+        exitTime: new Date(nowUtcMs).toISOString(),
+        exitPrice: target,
+        ...res,
+      };
+    }
+  }
+
+  // Hard exit at 15:15 IST
+  if (ist.minutesOfDay >= cfg.HARD_EXIT_MIN) {
+    const exitPx = isPositiveFinite(ltp)
+      ? r2(ltp)
+      : postTriggerBars.length > 0
+        ? r2(postTriggerBars[postTriggerBars.length - 1].close)
+        : entry;
+    const res = computeRResult({ side: call.side, entry, exitPrice: exitPx, risk, costR: cfg.COST_R });
+    return {
+      status: 'CLOSED_1515',
+      statusReason: `Hard square-off at 15:15 IST @ ₹${exitPx}`,
+      triggeredAt,
+      triggerPrice,
+      exitTime: new Date(nowUtcMs).toISOString(),
+      exitPrice: exitPx,
+      ...res,
+    };
+  }
+
   return {
-    status: currentStatus,
-    statusReason,
+    status: call.status,
+    statusReason: call.statusReason,
     triggeredAt,
     triggerPrice,
   };
 }
 
 // ============================================================================
-// SECTIONS 10 & 12: LEDGER METRICS, BREAK-EVEN FORMULA & DAY RISK BANNER
+// SECTIONS 10 & 12: LEDGER METRICS, SKIP DIAGNOSTICS, BREAK-EVEN & DAY RISK
 // ============================================================================
+
+export function computeSkipCountsV32(calls: ReadonlyArray<NewsIntradayCall>) {
+  const outOfRange = calls.filter((c) => c.status === 'OUT_OF_RANGE').length;
+  const skippedCap = calls.filter((c) => c.status === 'SKIPPED_CAP').length;
+  const slTouchedPreEntry = calls.filter((c) => c.status === 'SL_TOUCHED_PRE_ENTRY').length;
+  const targetTouchedPreEntry = calls.filter((c) => c.status === 'TARGET_TOUCHED_PRE_ENTRY').length;
+  const circuitAtEntry = calls.filter((c) => c.status === 'CIRCUIT_AT_ENTRY').length;
+  const rrFailedAtEntry = calls.filter((c) => c.status === 'RR_FAILED_AT_ENTRY').length;
+  const dataMissingAtEntry = calls.filter((c) => c.status === 'DATA_MISSING_AT_ENTRY').length;
+  const totalSkipped =
+    outOfRange +
+    skippedCap +
+    slTouchedPreEntry +
+    targetTouchedPreEntry +
+    circuitAtEntry +
+    rrFailedAtEntry +
+    dataMissingAtEntry;
+  return {
+    totalSkipped,
+    outOfRange,
+    skippedCap,
+    slTouchedPreEntry,
+    targetTouchedPreEntry,
+    circuitAtEntry,
+    rrFailedAtEntry,
+    dataMissingAtEntry,
+  };
+}
 
 export function computeLedgerMetricsV3(
   calls: ReadonlyArray<NewsIntradayCall>,
   cfg: NewsDeskQuantConfig = NEWS_DESK_CONFIG
 ): NewsLedgerMetrics {
+  // Win rate strictly from TARGET_HIT, SL_HIT, CLOSED_1515 ONLY (skip statuses excluded)
   const decided = calls.filter(
     (c) => c.status === 'TARGET_HIT' || c.status === 'SL_HIT' || c.status === 'CLOSED_1515'
   );
+  const skipCounts = computeSkipCountsV32(calls);
   const decidedCount = decided.length;
   const targetHitCount = decided.filter((c) => c.status === 'TARGET_HIT').length;
   const slHitCount = decided.filter((c) => c.status === 'SL_HIT').length;
@@ -1263,6 +1695,7 @@ export function computeLedgerMetricsV3(
     netR,
     breakEvenWinRate,
     costR: cfg.COST_R,
+    skipCounts,
   };
 }
 
