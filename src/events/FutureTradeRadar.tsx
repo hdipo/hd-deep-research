@@ -1,28 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  BellRing,
   Briefcase,
-  Calendar,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  ChevronRight,
   Clock,
   Copy,
   Edit3,
   ExternalLink,
   Eye,
-  HelpCircle,
+  FileText,
+  Info,
   Loader2,
+  Lock,
   Plus,
   Radio,
   RefreshCw,
   Search,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
+  TrendingDown,
+  TrendingUp,
+  X,
 } from 'lucide-react';
 import type {
   CorporateEventType,
@@ -34,6 +35,8 @@ import { formatInr, formatPct, formatPrice } from './engine';
 import { evaluateRadarItem, getTodayIso } from './radarEngine';
 import type { EvaluatedRadarItem, FutureRadarItem, RadarBucket } from './radarTypes';
 import type { PlannerLang } from './ScreenerCalculator';
+import type { EventMarketRegimeSnapshot } from './liveQuoteSync';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import {
   AddEditUpcomingEventModal,
   AiFilingAuditModal,
@@ -45,6 +48,10 @@ interface FutureTradeRadarProps {
   items: FutureRadarItem[];
   config: StrategyConfig;
   lang: PlannerLang;
+  marketRegime?: EventMarketRegimeSnapshot | null;
+  onChangeLang: (lang: PlannerLang) => void;
+  onUpdateConfig: React.Dispatch<React.SetStateAction<StrategyConfig>>;
+  onOpenRules: () => void;
   onAddOrUpdateItem: (item: FutureRadarItem) => void;
   onMarkBought: (id: string, buyPrice: number, buyDate: string, quantity: number) => void;
   onMarkExited: (id: string, exitPrice: number, exitDate: string) => void;
@@ -61,6 +68,23 @@ interface FutureTradeRadarProps {
 }
 
 type RadarFilterTab = 'ALL_ACTIVE' | RadarBucket;
+
+const CAPITAL_PRESETS = [
+  { label: '₹50K', value: 50_000 },
+  { label: '₹1L', value: 100_000 },
+  { label: '₹2.5L', value: 250_000 },
+  { label: '₹5L', value: 500_000 },
+  { label: '₹10L', value: 1_000_000 },
+  { label: '₹25L', value: 2_500_000 },
+];
+
+const MAX_INVEST_PRESETS = [
+  { label: '₹25K', value: 25_000 },
+  { label: '₹50K', value: 50_000 },
+  { label: '₹1L', value: 100_000 },
+  { label: '₹1.85L', value: 185_000 },
+  { label: '₹2.5L', value: 250_000 },
+];
 
 function formatHitTimeIst(iso?: string | null): string | null {
   if (!iso) return null;
@@ -98,10 +122,74 @@ function formatShortIsoDate(iso?: string | null): string | null {
   }
 }
 
+function renderEventStatusBadge(entry: EvaluatedRadarItem) {
+  const { item, evaluated } = entry;
+  const isPass = evaluated.status === 'PASS';
+  const isPreWatchlist = evaluated.status === 'PRE_WATCHLIST';
+  const isPendingVerify = evaluated.status === 'PENDING_VERIFICATION';
+  const isBought = item.lifecycle === 'BOUGHT';
+  const isExited = item.lifecycle === 'EXITED';
+
+  if (entry.isExitAlert) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-amber-600 text-white px-2 py-0.5 text-[10.5px] font-bold whitespace-nowrap">
+        <span>EXIT NOW</span>
+      </span>
+    );
+  }
+  if (isExited) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 text-[10.5px] font-bold whitespace-nowrap">
+        <span>DONE</span>
+      </span>
+    );
+  }
+  if (isBought) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 text-[10.5px] font-bold whitespace-nowrap">
+        <CheckCircle2 className="w-3 h-3" />
+        <span>HOLDING</span>
+      </span>
+    );
+  }
+  if (isPass) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 text-white px-2 py-0.5 text-[10.5px] font-bold whitespace-nowrap">
+        <ShieldCheck className="w-3 h-3" />
+        <span>BUY</span>
+      </span>
+    );
+  }
+  if (isPreWatchlist) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 px-2 py-0.5 text-[10.5px] font-bold whitespace-nowrap">
+        <Clock className="w-3 h-3" />
+        <span>UPCOMING</span>
+      </span>
+    );
+  }
+  if (isPendingVerify) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 px-2 py-0.5 text-[10.5px] font-bold whitespace-nowrap">
+        <span>VERIFY</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300 px-2 py-0.5 text-[10.5px] font-bold whitespace-nowrap">
+      <span>AVOID</span>
+    </span>
+  );
+}
+
 export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
   items,
   config,
   lang,
+  marketRegime = null,
+  onChangeLang,
+  onUpdateConfig,
+  onOpenRules,
   onAddOrUpdateItem,
   onMarkBought,
   onMarkExited,
@@ -121,8 +209,8 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
 
   const [bucketFilter, setBucketFilter] = useState<RadarFilterTab>('ALL_ACTIVE');
   const [eventTypeFilter, setEventTypeFilter] = useState<'ALL' | CorporateEventType>('ALL');
-  const [showGuide, setShowGuide] = useState(false);
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [showCapitalControls, setShowCapitalControls] = useState(false);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Modals
@@ -132,9 +220,31 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
   const [exitTarget, setExitTarget] = useState<EvaluatedRadarItem | null>(null);
   const [aiAuditTarget, setAiAuditTarget] = useState<FutureRadarItem | null>(null);
 
-  const toggleExpanded = (id: string) => {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
+  const evaluatedItems = useMemo(
+    () =>
+      items
+        .filter((it) => !it.isSample)
+        .map((item) => evaluateRadarItem(item, config, todayIso)),
+    [items, config, todayIso]
+  );
+
+  const selectedEntry = useMemo(
+    () => (selectedItemId ? evaluatedItems.find((e) => e.item.id === selectedItemId) ?? null : null),
+    [evaluatedItems, selectedItemId]
+  );
+
+  useBodyScrollLock(Boolean(selectedEntry));
+
+  useEffect(() => {
+    if (!selectedEntry) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedItemId(null);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [selectedEntry]);
 
   const handleCopyV2Json = async (entry: EvaluatedRadarItem) => {
     const payload = entry.item.aiAuditResult || entry.v2DecisionJson;
@@ -147,15 +257,7 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
     }
   };
 
-  const evaluatedItems = useMemo(
-    () =>
-      items
-        .filter((it) => !it.isSample)
-        .map((item) => evaluateRadarItem(item, config, todayIso)),
-    [items, config, todayIso]
-  );
-
-  // Pipeline Counts including V2 Pre-Watchlist & Pending Verification
+  // Pipeline Counts
   const counts = useMemo(() => {
     const upcomingBuy = evaluatedItems.filter(
       (e) => e.item.lifecycle === 'WATCHLIST' && e.evaluated.status === 'PASS'
@@ -172,6 +274,10 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
       (e) => e.item.lifecycle !== 'EXITED' && e.evaluated.status === 'SKIP'
     ).length;
     const exited = evaluatedItems.filter((e) => e.item.lifecycle === 'EXITED').length;
+    const liveConfirmed = evaluatedItems.filter(
+      (e) => e.item.lifecycle !== 'EXITED' && e.evaluated.status !== 'PRE_WATCHLIST'
+    ).length;
+    const totalActive = evaluatedItems.length - exited;
     return {
       upcomingBuy,
       preWatchlist,
@@ -180,6 +286,8 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
       exitAlert,
       skippedTrap,
       exited,
+      liveConfirmed,
+      totalActive,
     };
   }, [evaluatedItems]);
 
@@ -203,7 +311,7 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
           return e.item.lifecycle === 'EXITED';
         case 'ALL_ACTIVE':
         default:
-          return e.item.lifecycle !== 'EXITED';
+          return e.item.lifecycle !== 'EXITED' && e.evaluated.status !== 'PRE_WATCHLIST';
       }
     });
 
@@ -217,6 +325,16 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
       return 6;
     };
     return filtered.slice().sort((a, b) => {
+      if (bucketFilter === 'EXITED') {
+        const dateA = a.item.actualExitDate || a.item.record.recordOrExDate || a.item.createdAt || '';
+        const dateB = b.item.actualExitDate || b.item.record.recordOrExDate || b.item.createdAt || '';
+        return dateB.localeCompare(dateA);
+      }
+      if (bucketFilter === 'PRE_WATCHLIST') {
+        const mtgA = a.item.record.boardMeetingDate || a.item.record.announceDate || '9999-12-31';
+        const mtgB = b.item.record.boardMeetingDate || b.item.record.announceDate || '9999-12-31';
+        return mtgA.localeCompare(mtgB);
+      }
       const r = rank(a) - rank(b);
       if (r !== 0) return r;
       return a.daysUntilBuy - b.daysUntilBuy;
@@ -224,312 +342,472 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
   }, [evaluatedItems, bucketFilter, eventTypeFilter]);
 
   return (
-    <div className="space-y-3">
-      {/* 1. Primary Pipeline Strip (4 Core Buckets) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-        <button
-          type="button"
-          onClick={() =>
-            setBucketFilter((prev) => (prev === 'UPCOMING_BUY' ? 'ALL_ACTIVE' : 'UPCOMING_BUY'))
-          }
-          className={`text-left rounded-xl border px-3 py-2.5 transition-colors ${
-            bucketFilter === 'UPCOMING_BUY'
-              ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/35 dark:border-blue-500'
-              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] hover:border-slate-300 dark:hover:border-slate-700'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 truncate">
-              Ready to Buy
-            </span>
-            <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-          </div>
-          <div className="text-xl font-mono font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">
-            {counts.upcomingBuy}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() =>
-            setBucketFilter((prev) => (prev === 'ACTIVE_HOLDING' ? 'ALL_ACTIVE' : 'ACTIVE_HOLDING'))
-          }
-          className={`text-left rounded-xl border px-3 py-2.5 transition-colors ${
-            bucketFilter === 'ACTIVE_HOLDING'
-              ? 'border-emerald-600 bg-emerald-50/80 dark:bg-emerald-950/35 dark:border-emerald-500'
-              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] hover:border-slate-300 dark:hover:border-slate-700'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 truncate">
-              Active Trades
-            </span>
-            <Briefcase className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          </div>
-          <div className="text-xl font-mono font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">
-            {counts.activeHolding}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() =>
-            setBucketFilter((prev) => (prev === 'EXIT_ALERT' ? 'ALL_ACTIVE' : 'EXIT_ALERT'))
-          }
-          className={`text-left rounded-xl border px-3 py-2.5 transition-colors ${
-            bucketFilter === 'EXIT_ALERT'
-              ? 'border-amber-600 bg-amber-50/85 dark:bg-amber-950/40 dark:border-amber-500'
-              : counts.exitAlert > 0
-                ? 'border-amber-300 dark:border-amber-800 bg-amber-50/45 dark:bg-amber-950/20 hover:border-amber-400'
-                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] hover:border-slate-300 dark:hover:border-slate-700'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-400 flex items-center gap-1.5 truncate">
-              <span>Exit Alert</span>
-              {counts.exitAlert > 0 && (
-                <span className="inline-flex h-1.5 w-1.5 rounded-full bg-amber-600 dark:bg-amber-400 animate-pulse shrink-0" />
-              )}
-            </span>
-            <BellRing className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
-          </div>
-          <div className="text-xl font-mono font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">
-            {counts.exitAlert}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() =>
-            setBucketFilter((prev) => (prev === 'SKIPPED_TRAP' ? 'ALL_ACTIVE' : 'SKIPPED_TRAP'))
-          }
-          className={`text-left rounded-xl border px-3 py-2.5 transition-colors ${
-            bucketFilter === 'SKIPPED_TRAP'
-              ? 'border-red-600 bg-red-50/80 dark:bg-red-950/35 dark:border-red-500'
-              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] hover:border-slate-300 dark:hover:border-slate-700'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[11px] font-semibold text-red-700 dark:text-red-400 truncate">
-              Avoid / Skip
-            </span>
-            <ShieldAlert className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
-          </div>
-          <div className="text-xl font-mono font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">
-            {counts.skippedTrap}
-          </div>
-        </button>
-      </div>
-
-      {/* V2 Gate Buckets Row (Shown when Pre-Watchlist or Pending Verification items exist) */}
-      {(counts.pendingVerify > 0 || counts.preWatchlist > 0) && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {counts.pendingVerify > 0 && (
+    <div className="space-y-2.5">
+      {/* Compact Header & Controls — Exact Long/Swing Desk Rhythm */}
+      <section className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-2.5 sm:p-3.5 space-y-2">
+        {/* Row 1: Title + Info (Rules) | Exchange + Lang Toggle */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white font-display truncate">
+              Event
+            </h1>
             <button
               type="button"
-              onClick={() =>
-                setBucketFilter((prev) =>
-                  prev === 'PENDING_VERIFICATION' ? 'ALL_ACTIVE' : 'PENDING_VERIFICATION'
-                )
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-semibold transition-colors ${
-                bucketFilter === 'PENDING_VERIFICATION'
-                  ? 'border-amber-600 bg-amber-100/80 dark:bg-amber-950/50 text-amber-900 dark:text-amber-300'
-                  : 'border-amber-200 dark:border-amber-900/60 bg-amber-50/60 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 hover:bg-amber-100/60'
-              }`}
+              onClick={onOpenRules}
+              aria-label="Event Rules & Tax"
+              title="Event Rules & Tax"
+              className="w-6 h-6 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] hover:bg-blue-50 dark:hover:bg-blue-950/60 text-slate-500 dark:text-slate-400 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors shrink-0"
             >
-              <HelpCircle className="w-3.5 h-3.5" />
-              <span>Verify Data ({counts.pendingVerify})</span>
+              <Info className="w-3.5 h-3.5" />
             </button>
-          )}
-          {counts.preWatchlist > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                setBucketFilter((prev) =>
-                  prev === 'PRE_WATCHLIST' ? 'ALL_ACTIVE' : 'PRE_WATCHLIST'
-                )
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-semibold transition-colors ${
-                bucketFilter === 'PRE_WATCHLIST'
-                  ? 'border-indigo-600 bg-indigo-100/80 dark:bg-indigo-950/50 text-indigo-900 dark:text-indigo-300'
-                  : 'border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/60 dark:bg-indigo-950/20 text-indigo-800 dark:text-indigo-300 hover:bg-indigo-100/60'
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5" />
-              <span>Pre-Watchlist ({counts.preWatchlist})</span>
-            </button>
-          )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden sm:inline text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">
+              NSE + BSE · Buyback · Split · Bonus
+            </span>
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-[#0B0F17]">
+              <button
+                type="button"
+                onClick={() => onChangeLang('hinglish')}
+                className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+                  lang === 'hinglish'
+                    ? 'bg-slate-900 dark:bg-blue-700 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                HI
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeLang('english')}
+                className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+                  lang === 'english'
+                    ? 'bg-slate-900 dark:bg-blue-700 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                EN
+              </button>
+            </div>
+          </div>
         </div>
-      )}
 
-      {/* 2. Clean Action Toolbar (Zero Demo / Reset / CSV Clutter) */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-2.5 sm:p-3 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Single-Row 4-Column Compact Strip (Exact Match to Long/Swing Accuracy Strip) */}
+        <div className="rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 grid grid-cols-4 divide-x divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+          <button
+            type="button"
+            onClick={() =>
+              setBucketFilter((prev) => (prev === 'UPCOMING_BUY' ? 'ALL_ACTIVE' : 'UPCOMING_BUY'))
+            }
+            className={`px-2 py-1.5 text-center sm:text-left transition-colors ${
+              bucketFilter === 'UPCOMING_BUY'
+                ? 'bg-blue-50 dark:bg-blue-950/40'
+                : 'hover:bg-slate-100/70 dark:hover:bg-slate-800/40'
+            }`}
+          >
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              Ready Buy
+            </div>
+            <div className="mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums text-blue-700 dark:text-blue-400 leading-tight">
+              {counts.upcomingBuy}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setBucketFilter((prev) => (prev === 'ACTIVE_HOLDING' ? 'ALL_ACTIVE' : 'ACTIVE_HOLDING'))
+            }
+            className={`px-2 py-1.5 text-center sm:text-left transition-colors ${
+              bucketFilter === 'ACTIVE_HOLDING'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40'
+                : 'hover:bg-slate-100/70 dark:hover:bg-slate-800/40'
+            }`}
+          >
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              Active
+            </div>
+            <div className="mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums text-emerald-700 dark:text-emerald-400 leading-tight">
+              {counts.activeHolding}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setBucketFilter((prev) => (prev === 'EXIT_ALERT' ? 'ALL_ACTIVE' : 'EXIT_ALERT'))
+            }
+            className={`px-2 py-1.5 text-center sm:text-left transition-colors ${
+              bucketFilter === 'EXIT_ALERT'
+                ? 'bg-amber-50 dark:bg-amber-950/40'
+                : 'hover:bg-slate-100/70 dark:hover:bg-slate-800/40'
+            }`}
+          >
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              Exit Alert
+            </div>
+            <div
+              className={`mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums leading-tight ${
+                counts.exitAlert > 0
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-slate-900 dark:text-white'
+              }`}
+            >
+              {counts.exitAlert}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setBucketFilter((prev) => (prev === 'SKIPPED_TRAP' ? 'ALL_ACTIVE' : 'SKIPPED_TRAP'))
+            }
+            className={`px-2 py-1.5 text-center sm:text-left transition-colors ${
+              bucketFilter === 'SKIPPED_TRAP'
+                ? 'bg-red-50 dark:bg-red-950/40'
+                : 'hover:bg-slate-100/70 dark:hover:bg-slate-800/40'
+            }`}
+          >
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
+              Avoid
+            </div>
+            <div className="mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums text-red-600 dark:text-red-400 leading-tight">
+              {counts.skippedTrap}
+            </div>
+          </button>
+        </div>
+
+        {/* Compact Market Regime + Limit + Sync Strip (Matches Long/Swing Row 3) */}
+        <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+            <ShieldCheck
+              className={`w-3.5 h-3.5 shrink-0 ${
+                config.marketRegimeBearish
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
+              }`}
+            />
+            <span
+              title={marketRegime ? marketRegime.summary : 'Market Regime & Capital Limit'}
+              className="truncate"
+            >
+              {config.marketRegimeBearish ? 'Bearish (-50%)' : 'Bullish'} · Max{' '}
+              <strong className="text-slate-900 dark:text-white">
+                {formatInr(config.maxInvestPerTrade ?? 50_000)}
+              </strong>
+            </span>
+            <span className="text-slate-300 dark:text-slate-700">·</span>
+            <button
+              type="button"
+              onClick={() => setShowCapitalControls((prev) => !prev)}
+              className="font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap"
+            >
+              {showCapitalControls ? (hi ? 'Band' : 'Done') : hi ? 'Limit' : 'Edit Limit'}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={onLoadLiveBseEvents}
+              disabled={isLoadingBseEvents}
+              className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 hover:text-blue-700 dark:hover:text-blue-400 disabled:opacity-60 whitespace-nowrap"
+            >
+              {isLoadingBseEvents ? (
+                <Loader2 className="w-3 h-3 animate-spin text-blue-600 dark:text-blue-400" />
+              ) : (
+                <Radio className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+              )}
+              <span>{isLoadingBseEvents ? 'Scanning...' : 'Feed'}</span>
+            </button>
+            <span className="text-slate-300 dark:text-slate-700">·</span>
+            <button
+              type="button"
+              onClick={onSyncLivePrices}
+              disabled={isSyncingPrices || evaluatedItems.length === 0}
+              className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400 disabled:opacity-60 whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${
+                  isSyncingPrices
+                    ? 'animate-spin text-blue-600 dark:text-blue-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+                }`}
+              />
+              <span>{isSyncingPrices ? 'Sync...' : 'Sync'}</span>
+            </button>
+            <span className="text-slate-300 dark:text-slate-700">·</span>
             <button
               type="button"
               onClick={() => {
                 setEditingItem(null);
                 setAddModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-0.5 text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Event</span>
+              <Plus className="w-3 h-3" />
+              <span>Add</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Collapsible Capital & Regime Controls */}
+        {showCapitalControls && (
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 space-y-2.5 text-xs">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between tabular-nums">
+                <span className="font-semibold text-slate-700 dark:text-slate-300">
+                  {hi ? 'Max Invest / Trade' : 'Max Invest per Trade'}
+                </span>
+                <span className="font-mono font-bold text-blue-700 dark:text-blue-400">
+                  {formatInr(config.maxInvestPerTrade ?? 50_000)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={10_000}
+                max={250_000}
+                step={5_000}
+                value={Math.min(250_000, config.maxInvestPerTrade ?? 50_000)}
+                onChange={(e) =>
+                  onUpdateConfig((prev) => ({ ...prev, maxInvestPerTrade: Number(e.target.value) }))
+                }
+                aria-label="Max Invest Per Trade"
+                className="w-full accent-blue-700 cursor-pointer"
+              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {MAX_INVEST_PRESETS.map((preset) => (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() =>
+                      onUpdateConfig((prev) => ({ ...prev, maxInvestPerTrade: preset.value }))
+                    }
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold border transition-colors ${
+                      (config.maxInvestPerTrade ?? 50_000) === preset.value
+                        ? 'border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="sm:col-span-8 space-y-1.5">
+                <div className="flex items-center justify-between tabular-nums">
+                  <span className="text-slate-600 dark:text-slate-400">Total Trading Capital</span>
+                  <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                    {formatInr(config.tradingCapital)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={50_000}
+                  max={5_000_000}
+                  step={50_000}
+                  value={Math.min(5_000_000, config.tradingCapital)}
+                  onChange={(e) =>
+                    onUpdateConfig((prev) => ({ ...prev, tradingCapital: Number(e.target.value) }))
+                  }
+                  aria-label="Trading Capital"
+                  className="w-full accent-blue-700 cursor-pointer"
+                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CAPITAL_PRESETS.map((preset) => (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      onClick={() =>
+                        onUpdateConfig((prev) => ({ ...prev, tradingCapital: preset.value }))
+                      }
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold border transition-colors ${
+                        config.tradingCapital === preset.value
+                          ? 'border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="sm:col-span-4 flex flex-col justify-center gap-2 sm:border-l border-slate-200 dark:border-slate-800 sm:pl-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Split/Bonus:</span>
+                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-[#0B0F17]">
+                    {[20, 22, 25].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() =>
+                          onUpdateConfig((prev) => ({ ...prev, splitBonusAllocationPct: pct }))
+                        }
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold transition-colors ${
+                          config.splitBonusAllocationPct === pct
+                            ? 'bg-blue-700 text-white'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <label className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400 cursor-pointer">
+                  <span>Bearish (-50% size)</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.marketRegimeBearish)}
+                    onChange={(e) =>
+                      onUpdateConfig((prev) => ({
+                        ...prev,
+                        marketRegimeBearish: e.target.checked,
+                      }))
+                    }
+                    className="rounded border-slate-300 text-amber-600"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {syncStatusMessage && (
+          <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 px-2.5 py-1.5 text-[11px] text-blue-900 dark:text-blue-200 leading-snug">
+            {syncStatusMessage}
+          </div>
+        )}
+
+        {/* Compact Live / Upcoming / Closed Sub-Tabs + Type Filter (Exact Match to Long/Swing Row 4) */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+          <div className="flex items-center gap-1.5 flex-1 sm:flex-none">
+            <button
+              type="button"
+              onClick={() => setBucketFilter('ALL_ACTIVE')}
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[32px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                bucketFilter !== 'EXITED' && bucketFilter !== 'PRE_WATCHLIST'
+                  ? 'bg-slate-900 dark:bg-blue-700 text-white'
+                  : 'bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+              <span>Live ({counts.liveConfirmed})</span>
             </button>
 
             <button
               type="button"
-              onClick={onLoadLiveBseEvents}
-              disabled={isLoadingBseEvents}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 hover:bg-blue-100/70 dark:hover:bg-blue-950/50 text-xs font-semibold text-blue-800 dark:text-blue-300 transition-colors disabled:opacity-60"
+              onClick={() => setBucketFilter('PRE_WATCHLIST')}
+              title={
+                hi
+                  ? 'Pre-screened upcoming Board Meetings — Outcome aane tak BUY locked'
+                  : 'Pre-screened upcoming Board Meetings — BUY locked until Board Outcome'
+              }
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[32px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                bucketFilter === 'PRE_WATCHLIST'
+                  ? 'bg-indigo-600 dark:bg-indigo-600 text-white'
+                  : 'bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+              }`}
             >
-              <Radio className={`w-3.5 h-3.5 ${isLoadingBseEvents ? 'animate-pulse' : ''}`} />
-              <span>{isLoadingBseEvents ? 'Scanning 4,500+...' : 'Refresh All-India Feed'}</span>
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              <span>Upcoming ({counts.preWatchlist})</span>
             </button>
 
             <button
               type="button"
-              onClick={onSyncLivePrices}
-              disabled={isSyncingPrices || evaluatedItems.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/50 text-xs font-semibold text-emerald-800 dark:text-emerald-300 transition-colors disabled:opacity-60"
+              onClick={() => setBucketFilter('EXITED')}
+              title="Closed events retained for 90 days"
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[32px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                bucketFilter === 'EXITED'
+                  ? 'bg-slate-900 dark:bg-blue-700 text-white'
+                  : 'bg-slate-100 dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+              }`}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPrices ? 'animate-spin' : ''}`} />
-              <span>{isSyncingPrices ? 'Syncing...' : 'Sync Live'}</span>
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Closed ({counts.exited})</span>
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-[#0B0F17]">
+          <div className="flex items-center gap-1.5">
+            {counts.pendingVerify > 0 && (
               <button
                 type="button"
-                onClick={() => setBucketFilter('ALL_ACTIVE')}
-                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                  bucketFilter === 'ALL_ACTIVE'
-                    ? 'bg-blue-700 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                onClick={() =>
+                  setBucketFilter((prev) =>
+                    prev === 'PENDING_VERIFICATION' ? 'ALL_ACTIVE' : 'PENDING_VERIFICATION'
+                  )
+                }
+                className={`min-h-[30px] px-2 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                  bucketFilter === 'PENDING_VERIFICATION'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900/60'
                 }`}
               >
-                All ({evaluatedItems.length - counts.exited})
+                Verify ({counts.pendingVerify})
               </button>
-              <button
-                type="button"
-                onClick={() => setBucketFilter('EXITED')}
-                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                  bucketFilter === 'EXITED'
-                    ? 'bg-blue-700 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Done ({counts.exited})
-              </button>
-            </div>
+            )}
 
             <select
               value={eventTypeFilter}
               onChange={(e) => setEventTypeFilter(e.target.value as 'ALL' | CorporateEventType)}
               aria-label="Filter Radar by Event Type"
-              className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] text-[11px] text-slate-800 dark:text-slate-200"
+              className="h-[32px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] text-[11px] font-semibold text-slate-700 dark:text-slate-200"
             >
               <option value="ALL">All Types</option>
               <option value="BUYBACK">Buyback</option>
               <option value="SPLIT">Split</option>
               <option value="BONUS">Bonus</option>
             </select>
+          </div>
+        </div>
+      </section>
 
+      {/* Events List (Compact 2-Column Square Cards — Exact Match to Long/Swing) */}
+      {isLoadingBseEvents && evaluatedItems.length === 0 ? (
+        <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-8 text-center">
+          <RefreshCw className="w-6 h-6 text-blue-600 animate-spin mx-auto" />
+          <p className="mt-3 text-sm font-medium text-slate-700 dark:text-slate-300">
+            {hi
+              ? 'All-India NSE & BSE Events load ho rahe hain...'
+              : 'Loading live NSE & BSE corporate events...'}
+          </p>
+        </div>
+      ) : visibleItems.length === 0 ? (
+        <div className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-8 text-center space-y-1.5">
+          <div className="text-base font-semibold text-slate-900 dark:text-white">
+            {bucketFilter === 'PRE_WATCHLIST'
+              ? hi
+                ? 'Abhi koi clean Upcoming Board Meeting nahi hai'
+                : 'No pre-screened Upcoming Board Meetings yet'
+              : hi
+                ? 'Is filter me koi event nahi hai'
+                : 'No events match this filter'}
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            {bucketFilter === 'PRE_WATCHLIST'
+              ? hi
+                ? 'Sirf clean pre-screened Buyback / Split / Bonus Board Meetings (Price, 15D ≤ +15%, RSI ≤ 70, ROE > 0%) yahan dikhti hain. Feed refresh karein ya + Add se jodein.'
+                : 'Only clean pre-screened Buyback, Split, and Bonus Board Meetings (Price, 15D ≤ +15%, RSI ≤ 70, ROE > 0%) appear here. Refresh Feed or add manually.'
+              : hi
+                ? 'Upar doosra tab chunein, Feed refresh karein, ya + Add se naya stock jodein.'
+                : 'Choose another filter above, refresh the feed, or add a new event.'}
+          </p>
+          {bucketFilter !== 'ALL_ACTIVE' && (
             <button
               type="button"
-              onClick={() => setShowGuide((prev) => !prev)}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors ${
-                showGuide
-                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
+              onClick={() => setBucketFilter('ALL_ACTIVE')}
+              className="mt-2 inline-flex items-center px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-700 text-white text-xs font-semibold"
             >
-              <HelpCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span>{hi ? 'Guide' : 'Guide'}</span>
+              {hi ? 'Sabhi Live Events Dikhao' : 'Show All Live Events'}
             </button>
-          </div>
-        </div>
-
-        {/* Optional V2 Quick Guide */}
-        {showGuide && (
-          <div className="rounded-lg border border-blue-200/80 dark:border-blue-900/50 bg-blue-50/60 dark:bg-blue-950/20 p-3 text-xs text-slate-700 dark:text-slate-300 space-y-1.5">
-            <div className="font-semibold text-slate-900 dark:text-white">
-              All-India 4,500+ NSE &amp; BSE V2 Engine — 4 Clear Buckets:
-            </div>
-            <p>
-              <strong className="text-emerald-700 dark:text-emerald-400">1. BUY (PASS):</strong>{' '}
-              {hi
-                ? 'Split/Bonus 5-Gate (Ratio >= 5:1, Price <= ₹300, 15D <= +15% & RSI <= 70, Vol >= 1.5x, ROE > 0%) ya Buyback 4-Gate (Tender, Premium >= 20%, Price <= ₹1,500, 15D <= +15%, RSI <= 70, Vol >= 1.3x) sabhi rules pass.'
-                : 'Passes all active backtested rules — Split/Bonus 5-Gate or Buyback 4-Gate + Dual-Exit T-1 check. Enter 9:45–10:15 AM IST above Intraday VWAP with strict Stop Loss.'}
-            </p>
-            <p>
-              <strong className="text-amber-700 dark:text-amber-400">2. VERIFY / PRE-WATCHLIST:</strong>{' '}
-              {hi
-                ? 'Agar Buyback Offer Price filing me nahi mila ya sirf Board Meeting Intimation hai, toh engine fresh buy block karta hai. Official Filing PDF dekh kar "Offer Price Daalein" ya "AI V2 Audit" se confirm karein.'
-                : 'Missing Buyback Offer Price or Intimation-only filings block fresh buys automatically. Confirm via "Set Offer Price" or "AI V2 Audit".'}
-            </p>
-            <p>
-              <strong className="text-red-700 dark:text-red-400">3. AVOID (SKIP):</strong>{' '}
-              {hi
-                ? 'Ex-Date T-1 pahunch chuka ho, ratio < 5:1, price limit se upar ho, pre-rally > +15% / RSI > 70, low volume spike, ROE <= 0%, ya Open Market buyback wale stocks turant skip.'
-                : 'Entry window closed (T-1 reached), ratio < 5:1, price above cap, pre-rally > +15% / RSI > 70, low volume confirmation, ROE <= 0%, or Open Market buybacks are hard-skipped.'}
-            </p>
-          </div>
-        )}
-      </div>
-
-      {syncStatusMessage && (
-        <div className="rounded-xl border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/25 px-3.5 py-2 text-xs text-blue-800 dark:text-blue-300">
-          {syncStatusMessage}
-        </div>
-      )}
-
-      {/* 3. Ultra-Clean Stock Cards */}
-      {visibleItems.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-7 text-center space-y-2">
-          {isLoadingBseEvents && evaluatedItems.length === 0 ? (
-            <>
-              <div className="inline-flex items-center justify-center gap-2 text-sm font-semibold text-blue-700 dark:text-blue-400">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>
-                  {hi
-                    ? 'All-India 4,500+ NSE & BSE Live Corporate Actions scan ho rahe hain...'
-                    : 'Scanning All-India 4,500+ NSE & BSE Buybacks, Splits & Bonuses...'}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {hi
-                  ? 'MCap, 5D Delivery %, 15D Return %, ASM/GSM, EMA aur RSI live fetch ho raha hai.'
-                  : 'Fetching real MCap, 5D Delivery %, 15D Return %, ASM/GSM, EMA and RSI.'}
-              </p>
-            </>
-          ) : (
-            <>
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                {hi ? 'Is filter me koi event nahi hai.' : 'No events match this filter.'}
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {hi
-                  ? 'Upar kisi doosre card par tap karein, "Refresh All-India Feed" dabayein, ya "+ Add Event" se naya stock jodein.'
-                  : 'Tap another filter tile above, click "Refresh All-India Feed", or use "+ Add Event".'}
-              </p>
-              {bucketFilter !== 'ALL_ACTIVE' && (
-                <button
-                  type="button"
-                  onClick={() => setBucketFilter('ALL_ACTIVE')}
-                  className="mt-1 inline-flex items-center px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors"
-                >
-                  {hi ? 'Sabhi Events Dikhao' : 'Show All Events'}
-                </button>
-              )}
-            </>
           )}
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           {visibleItems.map((entry) => {
             const { item, evaluated } = entry;
             const { record } = item;
@@ -539,8 +817,6 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
             const isBought = item.lifecycle === 'BOUGHT';
             const isExited = item.lifecycle === 'EXITED';
             const isBlockedWatchlist = !isPass && !isBought && !isExited;
-            const isExpanded = Boolean(expandedIds[item.id]);
-            const isAuditingThis = Boolean(aiAuditingIds[item.id]);
 
             const displayCmp =
               typeof item.liveCmp === 'number' && item.liveCmp > 0
@@ -551,10 +827,20 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
               record.eventType === 'BUYBACK'
                 ? record.buybackPrice && record.buybackPrice > 0
                   ? `BUYBACK @ ${formatPrice(record.buybackPrice)}`
-                  : 'BUYBACK'
+                  : isPreWatchlist
+                    ? 'BUYBACK (Offer TBA)'
+                    : 'BUYBACK'
                 : record.eventType === 'SPLIT'
-                  ? `SPLIT ${record.splitRatioLabel || '1:2'}`
-                  : `BONUS ${record.bonusRatioLabel || '1:1'}`;
+                  ? record.splitRatioLabel
+                    ? `SPLIT ${record.splitRatioLabel}`
+                    : isPreWatchlist
+                      ? 'SPLIT (Ratio TBA)'
+                      : 'SPLIT 1:2'
+                  : record.bonusRatioLabel
+                    ? `BONUS ${record.bonusRatioLabel}`
+                    : isPreWatchlist
+                      ? 'BONUS (Ratio TBA)'
+                      : 'BONUS 1:1';
 
             const missingBuybackOffer =
               record.eventType === 'BUYBACK' && (!record.buybackPrice || record.buybackPrice <= 0);
@@ -562,442 +848,628 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
             const displayScore =
               item.aiAuditResult?.final_decision.ai_conviction_score ?? evaluated.aiConvictionScore;
 
+            const shortExDate = formatShortIsoDate(record.recordOrExDate) || record.recordOrExDate;
+            const shortMeetingDate =
+              formatShortIsoDate(record.boardMeetingDate || record.announceDate) ||
+              record.boardMeetingDate ||
+              record.announceDate;
+            const shortSellDate = formatShortIsoDate(entry.effectiveSellDate) || entry.effectiveSellDate;
+            const shortBuyDate = formatShortIsoDate(entry.effectiveBuyDate) || entry.effectiveBuyDate;
+            const shortExitActualDate = formatShortIsoDate(item.actualExitDate || entry.effectiveSellDate);
+
+            const meetingDayTrigger =
+              record.eventType === 'BUYBACK'
+                ? 'Tender ≥ +20% · Vol ≥ 1.3×'
+                : 'Ratio ≥ 5:1 · Vol ≥ 1.5×';
+            const pre15dText =
+              typeof record.preAnnounce15dReturnPct === 'number'
+                ? `${record.preAnnounce15dReturnPct >= 0 ? '+' : ''}${record.preAnnounce15dReturnPct.toFixed(1)}%`
+                : 'Clean';
+            const preRsiText =
+              typeof record.rsi14 === 'number' && record.rsi14 > 0
+                ? `RSI ${record.rsi14.toFixed(0)}`
+                : 'RSI OK';
+            const preQualityText =
+              record.eventType === 'BUYBACK'
+                ? 'Tender · Clean'
+                : typeof record.roePct === 'number'
+                  ? `ROE ${record.roePct.toFixed(0)}% · Clean`
+                  : 'ROE Pending · Clean';
+
+            const livePnlInr = isBought
+              ? (displayCmp - entry.effectiveEntryPrice) * entry.effectiveQuantity
+              : 0;
+            const livePnlPct =
+              isBought && entry.effectiveEntryPrice > 0
+                ? ((displayCmp - entry.effectiveEntryPrice) / entry.effectiveEntryPrice) * 100
+                : 0;
+            const slHitLive = isBought && displayCmp <= evaluated.stopLossPrice;
+            const targetHitLive =
+              isBought &&
+              !slHitLive &&
+              evaluated.targetPrice > 0 &&
+              displayCmp >= evaluated.targetPrice;
+
+            const shortBlockedReason = isPreWatchlist
+              ? hi
+                ? 'Pre-Checks OK — Board Outcome ke baad BUY khulega'
+                : 'Pre-Checks Passed — BUY unlocks after Board Outcome'
+              : isPendingVerify
+                ? evaluated.missingUnverifiedFields.slice(0, 2).join(' · ')
+                : evaluated.rejectionTags.slice(0, 2).join(' · ');
+
+            const activeReturnPct = isBought ? livePnlPct : entry.expectedNetRoiPct;
+            const isPositiveReturn = activeReturnPct >= 0;
+
             return (
-              <div
+              <article
                 key={item.id}
-                className={`rounded-xl border bg-white dark:bg-[#131A26] overflow-hidden ${
-                  entry.isExitAlert
-                    ? 'border-amber-400 dark:border-amber-700'
-                    : isBought
-                      ? 'border-emerald-300 dark:border-emerald-800/80'
-                      : isPendingVerify && !isExited
-                        ? 'border-amber-300/80 dark:border-amber-800/70'
-                        : isPreWatchlist && !isExited
-                          ? 'border-indigo-300/80 dark:border-indigo-800/70'
-                          : 'border-slate-200 dark:border-slate-800'
-                }`}
+                className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 hover:border-blue-400/80 dark:hover:border-blue-700 transition-all p-2.5 sm:p-3 flex flex-col justify-between gap-2 shadow-2xs"
               >
-                {/* Clean Card Header */}
-                <div className="px-3.5 sm:px-4 py-3 flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <h3 className="text-sm sm:text-base font-display font-bold text-slate-900 dark:text-white truncate">
-                        {record.stockName}
-                      </h3>
+                {/* Clickable Stock Header — Exact Long/Swing High-Density Rhythm */}
+                <button
+                  type="button"
+                  onClick={() => setSelectedItemId(item.id)}
+                  className="w-full text-left space-y-1.5 group focus-visible:outline-2 focus-visible:outline-blue-600 rounded-lg"
+                >
+                  {/* Row 1: Symbol + Status Left | Live Price + % Right */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <h2 className="text-[16px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors leading-tight">
+                          {record.symbol}
+                        </h2>
+                        {renderEventStatusBadge(entry)}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {record.stockName} · {record.exchange}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
+                          {shortEventTag}
+                        </span>
+                        <span className="text-slate-300 dark:text-slate-700">·</span>
+                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          Score {displayScore}/100
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 text-[11px] font-mono">
-                      <span className="font-semibold text-slate-500 dark:text-slate-400">
-                        {record.symbol}
-                        {record.bseScripCode ? ` (${record.exchange} · ${record.bseScripCode})` : ` (${record.exchange})`}
+
+                    <div className="text-right shrink-0">
+                      <div className="text-[9.5px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500 leading-none">
+                        {isExited ? 'Exit' : item.liveCmpUpdatedAt ? 'LIVE' : 'CMP'}
+                      </div>
+                      <div className="mt-0.5 text-[16px] font-extrabold tracking-tight text-slate-900 dark:text-white font-display tabular-nums leading-tight">
+                        {formatPrice(
+                          isExited && item.actualExitPrice ? item.actualExitPrice : displayCmp
+                        )}
+                      </div>
+                      {!isBlockedWatchlist ? (
+                        <div
+                          className={`mt-0.5 inline-flex items-center justify-end gap-0.5 text-xs font-bold tabular-nums ${
+                            isPositiveReturn
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {isPositiveReturn ? (
+                            <TrendingUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <TrendingDown className="w-3.5 h-3.5" />
+                          )}
+                          <span>{formatPct(activeReturnPct, true)}</span>
+                          <span className="text-[10.5px] font-normal text-slate-400 dark:text-slate-500 ml-0.5">
+                            ({entry.totalHoldingTradingDays}d)
+                          </span>
+                        </div>
+                      ) : isPreWatchlist ? (
+                        <div className="mt-0.5 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-400 tabular-nums">
+                          {entry.buyCountdownLabel}
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 text-[10.5px] font-medium text-slate-400 dark:text-slate-500 tabular-nums">
+                          Ex {shortExDate}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Row 2: Compact Blue/Indigo Event Date Strip (Exact Match to Long/Swing Call Time Strip) */}
+                  <div
+                    className={`rounded-lg border px-2 py-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 ${
+                      isPreWatchlist
+                        ? 'bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-100/90 dark:border-indigo-900/50'
+                        : 'bg-blue-50/60 dark:bg-blue-950/25 border-blue-100/90 dark:border-blue-900/40'
+                    }`}
+                  >
+                    <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-800 dark:text-slate-100 tabular-nums">
+                      <Clock
+                        className={`w-3 h-3 shrink-0 ${
+                          isPreWatchlist
+                            ? 'text-indigo-600 dark:text-indigo-400'
+                            : 'text-blue-600 dark:text-blue-400'
+                        }`}
+                      />
+                      <span>
+                        {isPreWatchlist ? `Board Mtg: ${shortMeetingDate}` : `Ex-Date: ${shortExDate}`}
                       </span>
-                      <span className="text-slate-300 dark:text-slate-600">·</span>
-                      <span className="font-bold text-blue-700 dark:text-blue-400">
-                        {shortEventTag}
-                      </span>
-                      <span className="text-slate-300 dark:text-slate-600">·</span>
-                      <span className="text-slate-500 dark:text-slate-400">
-                        Score {displayScore}/100
-                      </span>
-                      {evaluated.bearishRegimeHalved && isPass && (
+                    </div>
+                    <div className="text-[10.5px] font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                      {isExited ? (
+                        <span>Closed {shortExitActualDate || ''}</span>
+                      ) : isPreWatchlist ? (
+                        <span className="text-indigo-700 dark:text-indigo-300 font-semibold">
+                          Pre-Checks OK · BUY Locked
+                        </span>
+                      ) : isBlockedWatchlist ? (
+                        <span className="text-slate-700 dark:text-slate-300 font-semibold">
+                          {isPendingVerify ? 'Verify Needed' : 'T-1 / Filter Skip'}
+                        </span>
+                      ) : (
                         <>
-                          <span className="text-slate-300 dark:text-slate-600">·</span>
-                          <span className="text-amber-700 dark:text-amber-400 font-semibold">
-                            -50% Bearish Size
+                          Exit:{' '}
+                          <span className="text-slate-900 dark:text-white font-semibold">
+                            {shortSellDate}
+                          </span>
+                          <span className="ml-1 text-blue-700 dark:text-blue-400 font-semibold">
+                            (3:15 PM)
                           </span>
                         </>
                       )}
                     </div>
                   </div>
+                </button>
 
-                  <div className="flex flex-col items-end gap-1 shrink-0">
-                    <div className="flex items-baseline gap-1.5 tabular-nums">
-                      <span className="text-sm sm:text-base font-mono font-bold text-slate-900 dark:text-white">
-                        {formatPrice(displayCmp)}
-                      </span>
-                      {item.liveCmpUpdatedAt && (
-                        <span className="text-[9px] font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                          LIVE
-                        </span>
-                      )}
+                {/* Compact 2x2 Levels Box (Exact Match to Long/Swing 2x2 Levels Grid) */}
+                {isPreWatchlist ? (
+                  <div className="rounded-lg bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-2 divide-x divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+                    <div className="px-2 py-1.5">
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                        Price Check
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums truncate">
+                        {formatPrice(displayCmp)} ≤ {record.eventType === 'BUYBACK' ? '₹1,500' : '₹300'}
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      {entry.isExitAlert && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-mono font-bold">
-                          <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-                          <span>EXIT</span>
-                        </span>
-                      )}
+                    <div className="px-2 py-1.5">
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                        15D Move &amp; RSI
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] font-bold text-slate-800 dark:text-slate-200 tabular-nums truncate">
+                        {pre15dText} · {preRsiText}
+                      </div>
+                    </div>
 
-                      {isExited ? (
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-mono font-bold">
-                          DONE
-                        </span>
-                      ) : isBought ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-mono font-bold">
-                          <ShieldCheck className="w-3 h-3" />
-                          <span>HOLDING</span>
-                        </span>
-                      ) : isPass ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-mono font-bold">
-                          <ShieldCheck className="w-3 h-3" />
-                          <span>BUY (PASS)</span>
-                        </span>
-                      ) : isPreWatchlist ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 text-[10px] font-mono font-bold">
-                          <Clock className="w-3 h-3" />
-                          <span>PRE-WATCHLIST</span>
-                        </span>
-                      ) : isPendingVerify ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-mono font-bold">
-                          <HelpCircle className="w-3 h-3" />
-                          <span>VERIFY DATA</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300 text-[10px] font-mono font-bold">
-                          <ShieldAlert className="w-3 h-3" />
-                          <span>AVOID</span>
-                        </span>
-                      )}
+                    <div className="px-2 py-1.5">
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                        Pre-Screen Quality
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums truncate">
+                        {preQualityText}
+                      </div>
+                    </div>
+
+                    <div className="px-2 py-1.5">
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                        Meeting Trigger
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] font-bold text-indigo-700 dark:text-indigo-400 tabular-nums truncate">
+                        {meetingDayTrigger}
+                      </div>
                     </div>
                   </div>
-                </div>
+                ) : isBlockedWatchlist ? (
+                  <div className="rounded-lg bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-2 divide-x divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+                    <div className="px-2 py-1.5">
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                        {record.eventType === 'BUYBACK' ? 'Offer Price' : 'Event Ratio'}
+                      </div>
+                      <div className="mt-0.5 text-[12px] font-bold text-blue-700 dark:text-blue-400 tabular-nums truncate">
+                        {record.eventType === 'BUYBACK'
+                          ? record.buybackPrice && record.buybackPrice > 0
+                            ? formatPrice(record.buybackPrice)
+                            : 'Missing'
+                          : record.splitRatioLabel || record.bonusRatioLabel || '—'}
+                      </div>
+                    </div>
 
-                {/* Optional AI V2 2-Line Hinglish Verdict Banner */}
-                {item.aiAuditResult && (
-                  <div className="mx-3.5 sm:mx-4 mb-2.5 rounded-lg border border-blue-200/80 dark:border-blue-900/50 bg-blue-50/55 dark:bg-blue-950/20 px-3 py-2 text-xs text-slate-800 dark:text-slate-200 flex items-start gap-2">
-                    <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <span className="font-mono text-[10px] font-bold uppercase text-blue-700 dark:text-blue-400 mr-1.5">
-                        AI V2 ({item.aiAuditResult.final_decision.bucket}):
-                      </span>
-                      <span>{item.aiAuditResult.final_decision.summary_hinglish}</span>
+                    <div className="px-2 py-1.5">
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                        Status
+                      </div>
+                      <div
+                        className={`mt-0.5 text-[12px] font-bold truncate ${
+                          isPendingVerify
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }`}
+                      >
+                        {isPendingVerify ? 'Verify Data' : 'Avoid / Skip'}
+                      </div>
+                    </div>
+
+                    <div className="col-span-2 px-2 py-1.5">
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                        {isPendingVerify
+                          ? 'Verify Required'
+                          : hi
+                            ? 'Kyun Avoid'
+                            : 'Why Avoid'}
+                      </div>
+                      <div
+                        className={`mt-0.5 text-[11.5px] font-semibold truncate ${
+                          isPendingVerify
+                            ? 'text-amber-800 dark:text-amber-300'
+                            : 'text-red-700 dark:text-red-400'
+                        }`}
+                      >
+                        {shortBlockedReason}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-2 divide-x divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
+                    <div className="px-2 py-1.5">
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                        {isBought ? 'Bought' : 'Entry'} ({entry.effectiveQuantity} Qty)
+                      </div>
+                      <div className="mt-0.5 text-[12px] font-bold text-blue-700 dark:text-blue-400 tabular-nums whitespace-nowrap">
+                        {formatPrice(entry.effectiveEntryPrice)} · {shortBuyDate}
+                      </div>
+                    </div>
+
+                    <div className="px-2 py-1.5">
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                        Stoploss
+                      </div>
+                      <div className="mt-0.5 flex items-baseline gap-1 tabular-nums whitespace-nowrap">
+                        <span className="text-[12px] font-bold text-red-600 dark:text-red-400">
+                          {formatPrice(evaluated.stopLossPrice)}
+                        </span>
+                        <span className="text-[10px] font-semibold text-red-500/85 dark:text-red-400/80">
+                          -{evaluated.stopLossPct}%
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="px-2 py-1.5">
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                        {isExited ? 'Realized' : 'Target / Exit'}
+                      </div>
+                      <div className="mt-0.5 text-[12px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                        {evaluated.targetPrice > 0
+                          ? formatPrice(evaluated.targetPrice)
+                          : 'T-1 Exit'}
+                      </div>
+                    </div>
+
+                    <div className="px-2 py-1.5">
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                        {isBought ? 'Live P&L' : 'Net Est'}
+                      </div>
+                      <div
+                        className={`mt-0.5 text-[12px] font-bold tabular-nums whitespace-nowrap ${
+                          (isBought ? livePnlInr : entry.expectedNetPnl) >= 0
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }`}
+                      >
+                        {slHitLive
+                          ? 'SL HIT'
+                          : targetHitLive
+                            ? 'TARGET HIT'
+                            : formatInr(isBought ? livePnlInr : entry.expectedNetPnl, true)}
+                      </div>
                     </div>
                   </div>
                 )}
 
-                {/* Event Milestone Move Tracker (Board Meeting -> Final -> Aaj Tak %) */}
-                {(record.boardMeetingDate || record.finalApprovalDate) &&
-                  (() => {
-                    const bmDateLabel = formatShortIsoDate(record.boardMeetingDate);
-                    const finDateLabel = formatShortIsoDate(record.finalApprovalDate);
-                    const bmPx =
-                      typeof record.boardMeetingPrice === 'number' && record.boardMeetingPrice > 0
-                        ? record.boardMeetingPrice
-                        : null;
-                    const finPx =
-                      typeof record.finalApprovalPrice === 'number' && record.finalApprovalPrice > 0
-                        ? record.finalApprovalPrice
-                        : null;
-                    const aToFPct =
-                      bmPx && finPx
-                        ? Math.round(((finPx - bmPx) / bmPx) * 1000) / 10
-                        : typeof record.announceToFinalPct === 'number'
-                          ? record.announceToFinalPct
-                          : null;
-                    const fToTPct =
-                      finPx && displayCmp > 0
-                        ? Math.round(((displayCmp - finPx) / finPx) * 1000) / 10
-                        : typeof record.finalToTodayPct === 'number'
-                          ? record.finalToTodayPct
-                          : null;
-                    const aToTPct =
-                      bmPx && displayCmp > 0
-                        ? Math.round(((displayCmp - bmPx) / bmPx) * 1000) / 10
-                        : typeof record.announceToTodayPct === 'number'
-                          ? record.announceToTodayPct
-                          : null;
+                {/* Compact Single-Row Action Footer (Exact Match to Long/Swing Footer) */}
+                <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedItemId(item.id)}
+                    className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-[11.5px] font-semibold transition-colors whitespace-nowrap"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>Details</span>
+                    <ChevronRight className="w-3 h-3 opacity-70" />
+                  </button>
 
-                    const pctTone = (v: number | null) =>
-                      v === null
-                        ? 'text-slate-500 dark:text-slate-400'
-                        : v > 0
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : v < 0
-                            ? 'text-red-700 dark:text-red-400'
-                            : 'text-slate-700 dark:text-slate-300';
+                  {item.lifecycle === 'WATCHLIST' && isPass ? (
+                    <button
+                      type="button"
+                      onClick={() => setBuyTarget(entry)}
+                      className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11.5px] font-semibold transition-colors shrink-0 whitespace-nowrap"
+                    >
+                      <Briefcase className="w-3.5 h-3.5" />
+                      <span>Bought</span>
+                    </button>
+                  ) : isBought ? (
+                    <button
+                      type="button"
+                      onClick={() => setExitTarget(entry)}
+                      className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11.5px] font-semibold transition-colors shrink-0 whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Mark Exited</span>
+                    </button>
+                  ) : !isExited && isPreWatchlist ? (
+                    <span
+                      title={
+                        hi
+                          ? 'Board Meeting Outcome aane tak BUY locked hai'
+                          : 'BUY is locked until Board Meeting Outcome is declared'
+                      }
+                      className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/70 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold shrink-0 whitespace-nowrap"
+                    >
+                      <Lock className="w-3 h-3" />
+                      <span>{hi ? 'Wait Outcome' : 'Wait Outcome'}</span>
+                    </span>
+                  ) : !isExited && (isPendingVerify || missingBuybackOffer) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingItem(item);
+                        setAddModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11.5px] font-semibold transition-colors shrink-0 whitespace-nowrap"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>
+                        {missingBuybackOffer
+                          ? hi
+                            ? 'Offer Price'
+                            : 'Set Offer'
+                          : 'Verify'}
+                      </span>
+                    </button>
+                  ) : onOpenDeepResearch ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenDeepResearch(record.symbol)}
+                      className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-blue-700 dark:text-blue-400 hover:underline min-h-[32px] px-1 whitespace-nowrap"
+                    >
+                      <Search className="w-3 h-3" />
+                      <span>HD Check</span>
+                    </button>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
 
-                    return (
-                      <div className="mx-3.5 sm:mx-4 mb-2.5 grid grid-cols-3 gap-1.5 tabular-nums">
-                        <div className="rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50/75 dark:bg-[#0B0F17] px-2.5 py-1.5">
-                          <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                            {hi ? 'Board Mtg → Final' : 'Board Mtg → Final'}
-                          </div>
-                          <div className={`text-xs sm:text-sm font-mono font-bold mt-0.5 ${pctTone(aToFPct)}`}>
-                            {aToFPct !== null ? formatPct(aToFPct, true) : finDateLabel ? '—' : 'Pending'}
-                          </div>
-                          <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                            {bmDateLabel || '—'} → {finDateLabel || 'TBA'}
-                          </div>
-                          {bmPx !== null && finPx !== null && (
-                            <div className="text-[9px] font-mono text-slate-400 dark:text-slate-500 truncate">
-                              {formatPrice(bmPx)} → {formatPrice(finPx)}
-                            </div>
-                          )}
-                        </div>
+      {/* Full Event Detail Sheet / Modal — Exact Long/Swing Modal Design */}
+      {selectedEntry &&
+        (() => {
+          const entry = selectedEntry;
+          const { item, evaluated } = entry;
+          const { record } = item;
+          const isPass = evaluated.status === 'PASS';
+          const isPreWatchlist = evaluated.status === 'PRE_WATCHLIST';
+          const isPendingVerify = evaluated.status === 'PENDING_VERIFICATION';
+          const isBought = item.lifecycle === 'BOUGHT';
+          const isExited = item.lifecycle === 'EXITED';
+          const isBlockedWatchlist = !isPass && !isBought && !isExited;
+          const isAuditingThis = Boolean(aiAuditingIds[item.id]);
 
-                        <div className="rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50/75 dark:bg-[#0B0F17] px-2.5 py-1.5">
-                          <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                            {hi ? 'Final Day → Aaj Tak' : 'Final Day → Today'}
-                          </div>
-                          <div className={`text-xs sm:text-sm font-mono font-bold mt-0.5 ${pctTone(fToTPct)}`}>
-                            {fToTPct !== null ? formatPct(fToTPct, true) : finDateLabel ? '—' : 'Pending'}
-                          </div>
-                          <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                            Final: {finDateLabel || 'TBA'}
-                          </div>
-                          {finPx !== null && (
-                            <div className="text-[9px] font-mono text-slate-400 dark:text-slate-500 truncate">
-                              {formatPrice(finPx)} → {formatPrice(displayCmp)}
-                            </div>
-                          )}
-                        </div>
+          const displayCmp =
+            typeof item.liveCmp === 'number' && item.liveCmp > 0
+              ? item.liveCmp
+              : entry.effectiveEntryPrice;
 
-                        <div className="rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50/75 dark:bg-[#0B0F17] px-2.5 py-1.5">
-                          <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                            {hi ? 'Announce → Aaj Tak' : 'Announce → Today'}
-                          </div>
-                          <div className={`text-xs sm:text-sm font-mono font-bold mt-0.5 ${pctTone(aToTPct)}`}>
-                            {aToTPct !== null ? formatPct(aToTPct, true) : '—'}
-                          </div>
-                          <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                            {bmDateLabel ? `${bmDateLabel} → Today` : 'Date N/A'}
-                          </div>
-                          {bmPx !== null && (
-                            <div className="text-[9px] font-mono text-slate-400 dark:text-slate-500 truncate">
-                              {formatPrice(bmPx)} → {formatPrice(displayCmp)}
-                            </div>
-                          )}
-                        </div>
+          const shortEventTag =
+            record.eventType === 'BUYBACK'
+              ? record.buybackPrice && record.buybackPrice > 0
+                ? `BUYBACK @ ${formatPrice(record.buybackPrice)}`
+                : isPreWatchlist
+                  ? 'BUYBACK (Offer TBA)'
+                  : 'BUYBACK'
+              : record.eventType === 'SPLIT'
+                ? record.splitRatioLabel
+                  ? `SPLIT ${record.splitRatioLabel}`
+                  : isPreWatchlist
+                    ? 'SPLIT (Ratio TBA)'
+                    : 'SPLIT 1:2'
+                : record.bonusRatioLabel
+                  ? `BONUS ${record.bonusRatioLabel}`
+                  : isPreWatchlist
+                    ? 'BONUS (Ratio TBA)'
+                    : 'BONUS 1:1';
+
+          const missingBuybackOffer =
+            record.eventType === 'BUYBACK' && (!record.buybackPrice || record.buybackPrice <= 0);
+
+          const displayScore =
+            item.aiAuditResult?.final_decision.ai_conviction_score ?? evaluated.aiConvictionScore;
+
+          const livePnlInr = isBought
+            ? (displayCmp - entry.effectiveEntryPrice) * entry.effectiveQuantity
+            : 0;
+          const livePnlPct =
+            isBought && entry.effectiveEntryPrice > 0
+              ? ((displayCmp - entry.effectiveEntryPrice) / entry.effectiveEntryPrice) * 100
+              : 0;
+          const slHitLive = isBought && displayCmp <= evaluated.stopLossPrice;
+          const targetHitLive =
+            isBought &&
+            !slHitLive &&
+            evaluated.targetPrice > 0 &&
+            displayCmp >= evaluated.targetPrice;
+          const slBufferPct =
+            isBought && evaluated.stopLossPrice > 0
+              ? ((displayCmp - evaluated.stopLossPrice) / evaluated.stopLossPrice) * 100
+              : 0;
+          const nearSlLive = isBought && !slHitLive && slBufferPct <= 1.5;
+          const hitTimeLabel = slHitLive
+            ? formatHitTimeIst(item.slHitAt || item.liveCmpUpdatedAt || new Date().toISOString())
+            : targetHitLive || item.targetHitAt
+              ? formatHitTimeIst(item.targetHitAt || item.liveCmpUpdatedAt || new Date().toISOString())
+              : null;
+
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-contain"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${record.symbol} Full Event Details`}
+            >
+              {/* Backdrop */}
+              <button
+                type="button"
+                aria-label="Close details"
+                onClick={() => setSelectedItemId(null)}
+                className="fixed inset-0 bg-slate-900/50 dark:bg-black/70 backdrop-blur-[2px] touch-none"
+              />
+
+              {/* Modal Sheet Container */}
+              <div className="relative z-10 w-full sm:max-w-2xl max-h-[90vh] bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden overscroll-contain">
+                <div className="flex-1 overflow-y-auto overscroll-contain">
+                  {/* Sticky Modal Header */}
+                  <div className="sticky top-0 z-10 bg-white/95 dark:bg-[#131A26]/95 backdrop-blur-sm px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white font-display">
+                          {record.symbol}
+                        </h2>
+                        {renderEventStatusBadge(entry)}
+                        <span className="text-xs font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
+                          {shortEventTag}
+                        </span>
+                        <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          Score {displayScore}/100
+                        </span>
                       </div>
-                    );
-                  })()}
+                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                        {record.stockName} · {record.exchange}
+                        {record.bseScripCode ? ` · ${record.bseScripCode}` : ''}
+                      </div>
+                      <div className="pt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                          <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                          <span>
+                            {isPreWatchlist
+                              ? `Board Meeting: ${record.boardMeetingDate || record.announceDate}`
+                              : `Ex-Date: ${record.recordOrExDate}`}
+                          </span>
+                        </span>
+                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                          {isExited
+                            ? `Exited ${item.actualExitDate || entry.effectiveSellDate}`
+                            : entry.isExitAlert
+                              ? entry.sellCountdownLabel
+                              : entry.buyCountdownLabel}
+                        </span>
+                      </div>
+                    </div>
 
-                {/* CASE A: BLOCKED WATCHLIST (PRE_WATCHLIST / PENDING_VERIFICATION / AVOID SKIP) */}
-                {isBlockedWatchlist ? (
-                  <div className="px-3.5 sm:px-4 pb-3 space-y-2.5">
-                    {isPreWatchlist ? (
-                      <div className="rounded-lg border border-indigo-200/80 dark:border-indigo-900/50 bg-indigo-50/55 dark:bg-indigo-950/20 px-3 py-2 text-xs text-indigo-900 dark:text-indigo-200 flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          <strong className="font-semibold">Board Intimation Only: </strong>
-                          {hi
-                            ? 'Proposal abhi approve nahi hua — Board Approved Outcome / Record Date tak fresh buy blocked hai.'
-                            : 'Proposal not yet board-approved — fresh buy blocked until Board Outcome / Record Date.'}
-                        </span>
-                        <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400 shrink-0 tabular-nums">
-                          Date {record.recordOrExDate}
-                        </span>
-                      </div>
-                    ) : isPendingVerify ? (
-                      <div className="rounded-lg border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          <strong className="font-semibold">
-                            {hi ? 'Verify Karna Zaroori Hai: ' : 'Pending V2 Verification: '}
-                          </strong>
-                          {evaluated.missingUnverifiedFields.join(' · ')}
-                        </span>
-                        <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400 shrink-0 tabular-nums">
-                          Ex-Date {record.recordOrExDate}
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="rounded-lg border border-red-200/80 dark:border-red-900/50 bg-red-50/55 dark:bg-red-950/20 px-3 py-2 text-xs text-red-800 dark:text-red-300 flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          <strong className="font-semibold">
-                            {hi ? 'Kyun Avoid karein: ' : 'Why Avoid: '}
-                          </strong>
-                          {evaluated.rejectionTags.join(' · ')}
-                        </span>
-                        <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400 shrink-0 tabular-nums">
-                          Ex-Date {record.recordOrExDate}
-                        </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedItemId(null)}
+                      aria-label="Close"
+                      className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  {/* Scrollable Modal Body */}
+                  <div className="px-4 sm:px-5 py-4 space-y-3.5">
+                    {/* AI V2 Hinglish Verdict Banner (if audited) */}
+                    {item.aiAuditResult && (
+                      <div className="rounded-2xl bg-blue-50/60 dark:bg-blue-950/25 border border-blue-200/80 dark:border-blue-900/50 p-3.5 space-y-1">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>AI V2 Audit ({item.aiAuditResult.final_decision.bucket})</span>
+                        </div>
+                        <p className="text-[12.5px] text-slate-800 dark:text-slate-200 leading-relaxed">
+                          {item.aiAuditResult.final_decision.summary_hinglish}
+                        </p>
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {(isPendingVerify || isPreWatchlist || missingBuybackOffer) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingItem(item);
-                              setAddModalOpen(true);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-xs font-semibold hover:bg-amber-100 dark:hover:bg-amber-950/50 transition-colors"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>
-                              {missingBuybackOffer
-                                ? hi
-                                  ? 'Offer Price Daalein'
-                                  : 'Set Offer Price'
-                                : isPreWatchlist
-                                  ? 'Update Stage'
-                                  : 'Verify Data'}
-                            </span>
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => setAiAuditTarget(item)}
-                          disabled={isAuditingThis}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100/70 dark:hover:bg-blue-950/50 transition-colors disabled:opacity-60"
-                        >
-                          {isAuditingThis ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Sparkles className="w-3.5 h-3.5" />
-                          )}
-                          <span>AI V2 Audit</span>
-                        </button>
-
-                        {onOpenDeepResearch && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenDeepResearch(record.symbol)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] text-blue-700 dark:text-blue-400 text-xs font-semibold hover:bg-blue-50/70 dark:hover:bg-blue-950/30 transition-colors"
-                          >
-                            <Search className="w-3.5 h-3.5" />
-                            <span>HD Check</span>
-                          </button>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => toggleExpanded(item.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                    {/* Blocked Status / Upcoming Prep Trigger / Why Avoid / Verify Banner */}
+                    {isBlockedWatchlist && (
+                      <div
+                        className={`rounded-2xl border p-3.5 text-xs space-y-1.5 ${
+                          isPreWatchlist
+                            ? 'bg-indigo-50/70 dark:bg-indigo-950/25 border-indigo-200 dark:border-indigo-900/60 text-indigo-900 dark:text-indigo-200'
+                            : isPendingVerify
+                              ? 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-200 dark:border-amber-900/60 text-amber-900 dark:text-amber-200'
+                              : 'bg-red-50/70 dark:bg-red-950/25 border-red-200 dark:border-red-900/60 text-red-900 dark:text-red-200'
+                        }`}
                       >
-                        <span>Full Details</span>
-                        {isExpanded ? (
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  /* CASE B: PASS / ACTIVE HOLDING / COMPLETED — Clean 3-Box Core Strip */
-                  <div className="px-3.5 sm:px-4 pb-3 space-y-2.5">
-                    {/* Live Active Holding Running P&L + SL Safety Strip */}
-                    {isBought &&
-                      (() => {
-                        const livePrice = displayCmp;
-                        const livePnlInr =
-                          (livePrice - entry.effectiveEntryPrice) * entry.effectiveQuantity;
-                        const livePnlPct =
-                          entry.effectiveEntryPrice > 0
-                            ? ((livePrice - entry.effectiveEntryPrice) /
-                                entry.effectiveEntryPrice) *
-                              100
-                            : 0;
-                        const slHitLive = livePrice <= evaluated.stopLossPrice;
-                        const targetHitLive =
-                          !slHitLive &&
-                          evaluated.targetPrice > 0 &&
-                          livePrice >= evaluated.targetPrice;
-                        const slBufferPct =
-                          evaluated.stopLossPrice > 0
-                            ? ((livePrice - evaluated.stopLossPrice) / evaluated.stopLossPrice) *
-                              100
-                            : 0;
-                        const nearSlLive = !slHitLive && slBufferPct <= 1.5;
-
-                        const hitTimeLabel = slHitLive
-                          ? formatHitTimeIst(item.slHitAt || item.liveCmpUpdatedAt || new Date().toISOString())
-                          : targetHitLive || item.targetHitAt
-                            ? formatHitTimeIst(item.targetHitAt || item.liveCmpUpdatedAt || new Date().toISOString())
-                            : null;
-
-                        return (
-                          <div
-                            className={`rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums ${
-                              slHitLive
-                                ? 'bg-red-50 dark:bg-red-950/35 border-red-200 dark:border-red-900/60'
-                                : targetHitLive || item.targetHitAt
-                                  ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/50'
-                                  : 'bg-slate-50 dark:bg-[#0B0F17] border-slate-200 dark:border-slate-800'
-                            }`}
-                          >
-                            <span
-                              className={`font-mono font-bold ${
-                                livePnlInr >= 0
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : 'text-red-700 dark:text-red-400'
-                              }`}
-                            >
-                              {livePnlInr >= 0 ? 'Live P&L' : 'Live Loss'}:{' '}
-                              {formatInr(livePnlInr, true)} ({formatPct(livePnlPct, true)})
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold uppercase tracking-wider text-[11px]">
+                            {isPreWatchlist
+                              ? hi
+                                ? 'Upcoming Pre-Event Prep · BUY Locked'
+                                : 'Upcoming Pre-Event Prep · BUY Locked'
+                              : isPendingVerify
+                                ? hi
+                                  ? 'Verify Karna Zaroori Hai'
+                                  : 'Pending V2 Verification'
+                                : hi
+                                  ? 'Kyun Avoid Karein'
+                                  : 'Why Avoid'}
+                          </span>
+                          {isPreWatchlist && (
+                            <span className="inline-flex items-center gap-1 text-[10.5px] font-bold">
+                              <Lock className="w-3 h-3" />
+                              <span>Wait Outcome</span>
                             </span>
+                          )}
+                        </div>
+                        <p className="text-[12.5px] leading-relaxed">
+                          {isPreWatchlist
+                            ? hi
+                              ? `Pre-checks pass hain (Price ≤ ${record.eventType === 'BUYBACK' ? '₹1,500' : '₹300'}, 15D ≤ +15%, RSI ≤ 70, Clean). Board Meeting (${record.boardMeetingDate || record.announceDate}) ke outcome me ${record.eventType === 'BUYBACK' ? 'Tender Offer ≥ +20% + Vol ≥ 1.3×' : 'Ratio ≥ 5:1 + Vol ≥ 1.5×'} aate hi BUY unlock hoga.`
+                              : `Pre-checks passed (Price ≤ ${record.eventType === 'BUYBACK' ? '₹1,500' : '₹300'}, 15D ≤ +15%, RSI ≤ 70, Clean). BUY unlocks automatically after Board Meeting (${record.boardMeetingDate || record.announceDate}) if outcome confirms ${record.eventType === 'BUYBACK' ? 'Tender Offer ≥ +20% + Vol ≥ 1.3×' : 'Ratio ≥ 5:1 + Vol ≥ 1.5×'}.`
+                            : isPendingVerify
+                              ? evaluated.missingUnverifiedFields.join(' · ')
+                              : evaluated.rejectionTags.join(' · ')}
+                        </p>
+                      </div>
+                    )}
 
-                            <span
-                              className={`font-mono font-bold text-[11px] ${
-                                slHitLive
-                                  ? 'text-red-700 dark:text-red-400'
-                                  : targetHitLive || item.targetHitAt
-                                    ? 'text-emerald-700 dark:text-emerald-400'
-                                    : nearSlLive
-                                      ? 'text-amber-700 dark:text-amber-400'
-                                      : 'text-emerald-700 dark:text-emerald-400'
-                              }`}
-                            >
-                              {slHitLive
-                                ? `SL HIT${hitTimeLabel ? ` · ${hitTimeLabel}` : ''}`
-                                : targetHitLive || item.targetHitAt
-                                  ? `TARGET HIT${hitTimeLabel ? ` · ${hitTimeLabel}` : ''}`
-                                  : nearSlLive
-                                    ? `NEAR SL (+${slBufferPct.toFixed(1)}%)`
-                                    : `SL SAFE (+${slBufferPct.toFixed(1)}%)`}
-                            </span>
-                          </div>
-                        );
-                      })()}
-
-                    {/* SEBI ₹2L or Gap-Up Warning */}
+                    {/* Warnings & Buyback Dual-Exit Strategy */}
                     {(evaluated.sebiLimitWarning || entry.gapUpWarning) && !isExited && (
-                      <div className="space-y-1.5">
+                      <div className="space-y-2">
                         {evaluated.sebiLimitWarning && (
-                          <div className="px-2.5 py-2 rounded-lg bg-red-50/80 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 flex items-start gap-2 text-[11px] text-red-800 dark:text-red-300">
-                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <div className="rounded-xl bg-red-50/80 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 px-3 py-2.5 flex items-start gap-2 text-xs text-red-800 dark:text-red-300">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                             <span>{evaluated.sebiLimitWarning}</span>
                           </div>
                         )}
                         {entry.gapUpWarning && (
-                          <div className="px-2.5 py-2 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-300">
-                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 px-3 py-2.5 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                             <span>{entry.gapUpWarning}</span>
                           </div>
                         )}
                       </div>
                     )}
 
-                    {/* Buyback Dual-Action T-1 Strategy Verdict Badge (Passed / Active Buybacks Only) */}
                     {record.eventType === 'BUYBACK' &&
                       !isExited &&
                       (isPass || isBought) &&
                       evaluated.buybackDualExitBadge && (
                         <div
-                          className={`px-2.5 py-2 rounded-lg border flex flex-col gap-1 text-[11px] tabular-nums ${
+                          className={`rounded-2xl border p-3.5 space-y-1 text-xs tabular-nums ${
                             evaluated.buybackDualExitMode === 'HOLD_FOR_FULL_TENDER'
-                              ? 'bg-emerald-50/85 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
-                              : 'bg-amber-50/85 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/60 text-amber-900 dark:text-amber-200'
+                              ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
+                              : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/60 text-amber-900 dark:text-amber-200'
                           }`}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase ${
-                                evaluated.buybackDualExitMode === 'HOLD_FOR_FULL_TENDER'
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-amber-600 text-white'
-                              }`}
-                            >
-                              <ShieldCheck className="w-3 h-3" />
-                              <span>{evaluated.buybackDualExitBadge}</span>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold uppercase text-[11px]">
+                              {evaluated.buybackDualExitBadge}
                             </span>
                             {typeof evaluated.buybackRemainingPremiumPct === 'number' && (
-                              <span className="font-mono font-bold text-[10px]">
+                              <span className="font-mono font-bold text-[11px]">
                                 Rem. Premium:{' '}
                                 {evaluated.buybackRemainingPremiumPct >= 0 ? '+' : ''}
                                 {evaluated.buybackRemainingPremiumPct.toFixed(1)}%
@@ -1005,387 +1477,538 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                             )}
                           </div>
                           {evaluated.buybackDualExitAdvice && (
-                            <p className="text-[11px] leading-snug opacity-90">
+                            <p className="text-[12px] leading-relaxed opacity-95">
                               {evaluated.buybackDualExitAdvice}
                             </p>
                           )}
                         </div>
                       )}
 
-                    {/* 3-Box Core Strip (BUY | STOP LOSS | EXIT / TARGET) */}
-                    <div className="grid grid-cols-3 gap-2 tabular-nums">
-                      <div className="rounded-lg border border-blue-200/80 dark:border-blue-900/50 bg-blue-50/45 dark:bg-blue-950/20 px-2.5 py-2">
-                        <div className="text-[10px] font-mono font-bold uppercase text-blue-700 dark:text-blue-400">
-                          {isBought ? 'Bought' : 'Buy'}
+                    {/* Section 1: Live Price, Levels & Milestone Tracker (Matches Long/Swing Section 1) */}
+                    <div className="rounded-2xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-3">
+                      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/70 dark:border-slate-800">
+                        <div>
+                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {isExited ? 'Exit / Last Price' : item.liveCmpUpdatedAt ? 'Live Price' : 'CMP'}
+                          </div>
+                          <div className="text-xl font-extrabold text-slate-900 dark:text-white font-display tabular-nums">
+                            {formatPrice(displayCmp)}
+                          </div>
                         </div>
-                        <div className="text-xs sm:text-sm font-mono font-bold text-slate-900 dark:text-white mt-0.5">
-                          {formatPrice(entry.effectiveEntryPrice)}
-                        </div>
-                        <div className="text-[10px] font-mono text-slate-600 dark:text-slate-400 mt-0.5 truncate">
-                          {entry.effectiveBuyDate}
-                        </div>
-                      </div>
 
-                      <div className="rounded-lg border border-red-200/80 dark:border-red-900/50 bg-red-50/45 dark:bg-red-950/20 px-2.5 py-2">
-                        <div className="text-[10px] font-mono font-bold uppercase text-red-700 dark:text-red-400">
-                          Stop Loss
-                        </div>
-                        <div className="text-xs sm:text-sm font-mono font-bold text-red-700 dark:text-red-400 mt-0.5">
-                          {formatPrice(evaluated.stopLossPrice)}
-                        </div>
-                        <div className="text-[10px] font-mono text-red-600/90 dark:text-red-400/90 mt-0.5">
-                          -{evaluated.stopLossPct}%
-                        </div>
-                      </div>
-
-                      <div className="rounded-lg border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/45 dark:bg-emerald-950/20 px-2.5 py-2">
-                        <div className="text-[10px] font-mono font-bold uppercase text-emerald-700 dark:text-emerald-400">
-                          {isExited ? 'Realized' : 'Exit / Tgt'}
-                        </div>
-                        <div className="text-xs sm:text-sm font-mono font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
-                          {evaluated.targetPrice > 0
-                            ? formatPrice(evaluated.targetPrice)
-                            : 'T-1 Exit'}
-                        </div>
-                        <div className="text-[10px] font-mono text-slate-600 dark:text-slate-400 mt-0.5 truncate">
-                          {entry.effectiveSellDate} · 3:15 PM
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 1-Line Clear Summary */}
-                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] font-mono text-slate-600 dark:text-slate-400 tabular-nums">
-                      <span>
-                        <strong className="text-slate-900 dark:text-white">
-                          {entry.effectiveQuantity} Qty
-                        </strong>{' '}
-                        ({formatInr(entry.effectiveInvestedAmount)}) · {entry.totalHoldingTradingDays}d
-                        {' · '}
-                        <strong
-                          className={
-                            entry.expectedNetPnl >= 0
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-red-700 dark:text-red-400'
-                          }
-                        >
-                          Net {formatInr(entry.expectedNetPnl, true)} (
-                          {formatPct(entry.expectedNetRoiPct, true)})
-                        </strong>
-                      </span>
-
-                      <span
-                        className={`font-semibold ${
-                          entry.isExitAlert
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : entry.buyCountdownTone === 'today'
-                              ? 'text-blue-700 dark:text-blue-400'
-                              : 'text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        {isExited
-                          ? `Exited ${item.actualExitDate || entry.effectiveSellDate}`
-                          : entry.isExitAlert
-                            ? entry.sellCountdownLabel
-                            : entry.buyCountdownLabel}
-                      </span>
-                    </div>
-
-                    {/* Clean Primary Action + AI Audit + Full Details Toggle */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {item.lifecycle === 'WATCHLIST' && isPass && (
-                          <button
-                            type="button"
-                            onClick={() => setBuyTarget(entry)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Mark as Bought</span>
-                          </button>
-                        )}
-
-                        {item.lifecycle === 'BOUGHT' && (
-                          <button
-                            type="button"
-                            onClick={() => setExitTarget(entry)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-colors"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Mark as Exited</span>
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => setAiAuditTarget(item)}
-                          disabled={isAuditingThis}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/60 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100/60 transition-colors disabled:opacity-60"
-                        >
-                          {isAuditingThis ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <div className="text-right tabular-nums">
+                          {isBought ? (
+                            <>
+                              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Live P&amp;L ({slHitLive ? `SL HIT${hitTimeLabel ? ` · ${hitTimeLabel}` : ''}` : targetHitLive || item.targetHitAt ? `TARGET HIT${hitTimeLabel ? ` · ${hitTimeLabel}` : ''}` : nearSlLive ? `NEAR SL +${slBufferPct.toFixed(1)}%` : `SL SAFE +${slBufferPct.toFixed(1)}%`})
+                              </div>
+                              <div
+                                className={`text-base font-extrabold ${
+                                  livePnlInr >= 0
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-red-600 dark:text-red-400'
+                                }`}
+                              >
+                                {formatInr(livePnlInr, true)} ({formatPct(livePnlPct, true)})
+                              </div>
+                            </>
                           ) : (
-                            <Sparkles className="w-3.5 h-3.5" />
+                            <>
+                              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                {isExited ? 'Realized Net' : 'Expected Net'}
+                              </div>
+                              <div
+                                className={`text-base font-extrabold ${
+                                  entry.expectedNetPnl >= 0
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-red-600 dark:text-red-400'
+                                }`}
+                              >
+                                {formatInr(entry.expectedNetPnl, true)} ({formatPct(entry.expectedNetRoiPct, true)})
+                              </div>
+                            </>
                           )}
-                          <span>AI V2 Audit</span>
-                        </button>
-
-                        {onOpenDeepResearch && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenDeepResearch(record.symbol)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] text-blue-700 dark:text-blue-400 text-xs font-semibold hover:bg-blue-50/70 dark:hover:bg-blue-950/30 transition-colors"
-                          >
-                            <Search className="w-3.5 h-3.5" />
-                            <span>HD Check</span>
-                          </button>
-                        )}
+                        </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => toggleExpanded(item.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-                      >
-                        <span>Full Details</span>
-                        {isExpanded ? (
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Collapsible Full Details Drawer */}
-                {isExpanded && (
-                  <div className="px-3.5 sm:px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-[#0B0F17] space-y-2.5 text-xs">
-                    {/* V2 All-India Metrics Strip */}
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-slate-600 dark:text-slate-400 tabular-nums">
-                      <span>
-                        MCap:{' '}
-                        <strong className="text-slate-900 dark:text-white">
-                          {record.marketCapCr != null ? `₹${record.marketCapCr.toFixed(0)} Cr` : 'Unverified'}
-                        </strong>
-                      </span>
-                      <span>·</span>
-                      <span>
-                        5D Del:{' '}
-                        <strong className="text-slate-900 dark:text-white">
-                          {record.avgDelivery5dPct != null ? `${record.avgDelivery5dPct.toFixed(1)}%` : 'Unverified'}
-                        </strong>
-                      </span>
-                      <span>·</span>
-                      <span>
-                        Pre-15D:{' '}
-                        <strong
-                          className={
-                            record.preAnnounce15dReturnPct != null && record.preAnnounce15dReturnPct > 15
-                              ? 'text-red-700 dark:text-red-400'
-                              : 'text-slate-900 dark:text-white'
-                          }
-                        >
-                          {record.preAnnounce15dReturnPct != null
-                            ? `${record.preAnnounce15dReturnPct >= 0 ? '+' : ''}${record.preAnnounce15dReturnPct.toFixed(1)}%`
-                            : 'Unverified'}
-                        </strong>
-                      </span>
-                      <span>·</span>
-                      <span>
-                        RSI:{' '}
-                        <strong
-                          className={
-                            record.rsi14 > 70
-                              ? 'text-red-700 dark:text-red-400'
-                              : 'text-slate-900 dark:text-white'
-                          }
-                        >
-                          {record.rsi14.toFixed(1)}
-                        </strong>
-                      </span>
-                      <span>·</span>
-                      <span>
-                        20D Val:{' '}
-                        <strong className="text-slate-900 dark:text-white">
-                          ₹{record.avgDailyValueCr.toFixed(1)} Cr
-                        </strong>
-                      </span>
-                      {record.roePct != null && (
-                        <>
-                          <span>·</span>
-                          <span>
-                            ROE:{' '}
-                            <strong className="text-slate-900 dark:text-white">
-                              {record.roePct.toFixed(1)}%
-                            </strong>
-                          </span>
-                        </>
-                      )}
-                      {record.isin && (
-                        <>
-                          <span>·</span>
-                          <span>
-                            ISIN:{' '}
-                            <strong className="text-slate-700 dark:text-slate-300">
-                              {record.isin}
-                            </strong>
-                          </span>
-                        </>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 tabular-nums">
-                      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-2.5 space-y-1">
-                        <div className="text-[10px] font-mono font-bold uppercase text-slate-500 dark:text-slate-400">
-                          Entry &amp; Schedule
+                      {/* 4-Tile Price Levels */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 p-2.5">
+                          <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                            {isBought ? 'Bought Price' : 'Buy Zone'}
+                          </div>
+                          <div className="mt-0.5 text-[12.5px] font-bold text-blue-700 dark:text-blue-400">
+                            {isBought
+                              ? formatPrice(entry.effectiveEntryPrice)
+                              : `${formatPrice(entry.idealBuyMinPrice)}–${formatPrice(entry.idealBuyMaxPrice)}`}
+                          </div>
+                          <div className="text-[10px] text-slate-400 dark:text-slate-500">
+                            {entry.effectiveBuyDate}
+                          </div>
                         </div>
-                        <div className="text-slate-800 dark:text-slate-200">
-                          Buy Zone:{' '}
-                          <strong className="font-mono">
-                            {formatPrice(entry.idealBuyMinPrice)}–{formatPrice(entry.idealBuyMaxPrice)}
-                          </strong>{' '}
-                          <span className="text-[11px] text-slate-500">(9:45–10:15 AM, &gt;VWAP)</span>
+
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 p-2.5">
+                          <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                            Strict SL
+                          </div>
+                          <div className="mt-0.5 text-[12.5px] font-bold text-red-600 dark:text-red-400">
+                            {formatPrice(evaluated.stopLossPrice)}
+                          </div>
+                          <div className="text-[10px] font-semibold text-red-500/80 dark:text-red-400/80">
+                            -{evaluated.stopLossPct}%
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 p-2.5">
+                          <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                            Target / Exit
+                          </div>
+                          <div className="mt-0.5 text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400">
+                            {evaluated.targetPrice > 0
+                              ? formatPrice(evaluated.targetPrice)
+                              : 'T-1 Exit'}
+                          </div>
+                          <div className="text-[10px] text-slate-400 dark:text-slate-500">
+                            {entry.effectiveSellDate} · 3:15 PM
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 p-2.5">
+                          <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                            Position Size
+                          </div>
+                          <div className="mt-0.5 text-[12.5px] font-bold text-slate-900 dark:text-white">
+                            {entry.effectiveQuantity} Qty
+                          </div>
+                          <div className="text-[10px] text-slate-400 dark:text-slate-500">
+                            {formatInr(entry.effectiveInvestedAmount)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isBought && (
+                        <div className="space-y-1 pt-1">
+                          <div className="flex justify-between text-[11px] font-mono text-slate-600 dark:text-slate-400 tabular-nums">
+                            <span>Holding Progress</span>
+                            <span>{entry.holdingProgressPct}% elapsed</span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                entry.isExitAlert ? 'bg-amber-600' : 'bg-emerald-600'
+                              }`}
+                              style={{ width: `${entry.holdingProgressPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Event Milestone Move Tracker (Board Mtg -> Final -> Today %) */}
+                      {(record.boardMeetingDate || record.finalApprovalDate) &&
+                        (() => {
+                          const bmDateLabel = formatShortIsoDate(record.boardMeetingDate);
+                          const finDateLabel = formatShortIsoDate(record.finalApprovalDate);
+                          const bmPx =
+                            typeof record.boardMeetingPrice === 'number' && record.boardMeetingPrice > 0
+                              ? record.boardMeetingPrice
+                              : null;
+                          const finPx =
+                            typeof record.finalApprovalPrice === 'number' && record.finalApprovalPrice > 0
+                              ? record.finalApprovalPrice
+                              : null;
+                          const aToFPct =
+                            bmPx && finPx
+                              ? Math.round(((finPx - bmPx) / bmPx) * 1000) / 10
+                              : typeof record.announceToFinalPct === 'number'
+                                ? record.announceToFinalPct
+                                : null;
+                          const fToTPct =
+                            finPx && displayCmp > 0
+                              ? Math.round(((displayCmp - finPx) / finPx) * 1000) / 10
+                              : typeof record.finalToTodayPct === 'number'
+                                ? record.finalToTodayPct
+                                : null;
+                          const aToTPct =
+                            bmPx && displayCmp > 0
+                              ? Math.round(((displayCmp - bmPx) / bmPx) * 1000) / 10
+                              : typeof record.announceToTodayPct === 'number'
+                                ? record.announceToTodayPct
+                                : null;
+
+                          const pctTone = (v: number | null) =>
+                            v === null
+                              ? 'text-slate-500 dark:text-slate-400'
+                              : v > 0
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : v < 0
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : 'text-slate-700 dark:text-slate-300';
+
+                          return (
+                            <div className="grid grid-cols-3 gap-2 tabular-nums">
+                              <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                                  Board Mtg → Final
+                                </div>
+                                <div className={`mt-0.5 text-[12.5px] font-bold ${pctTone(aToFPct)}`}>
+                                  {aToFPct !== null ? formatPct(aToFPct, true) : finDateLabel ? '—' : 'Pending'}
+                                </div>
+                                <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                                  {bmDateLabel || '—'} → {finDateLabel || 'TBA'}
+                                </div>
+                                {bmPx !== null && finPx !== null && (
+                                  <div className="text-[9.5px] font-mono text-slate-400 dark:text-slate-500 truncate">
+                                    {formatPrice(bmPx)} → {formatPrice(finPx)}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                                  {hi ? 'Final → Aaj Tak' : 'Final → Today'}
+                                </div>
+                                <div className={`mt-0.5 text-[12.5px] font-bold ${pctTone(fToTPct)}`}>
+                                  {fToTPct !== null ? formatPct(fToTPct, true) : finDateLabel ? '—' : 'Pending'}
+                                </div>
+                                <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                                  Final: {finDateLabel || 'TBA'}
+                                </div>
+                                {finPx !== null && (
+                                  <div className="text-[9.5px] font-mono text-slate-400 dark:text-slate-500 truncate">
+                                    {formatPrice(finPx)} → {formatPrice(displayCmp)}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                                  {hi ? 'Announce → Aaj Tak' : 'Announce → Today'}
+                                </div>
+                                <div className={`mt-0.5 text-[12.5px] font-bold ${pctTone(aToTPct)}`}>
+                                  {aToTPct !== null ? formatPct(aToTPct, true) : '—'}
+                                </div>
+                                <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                                  {bmDateLabel ? `${bmDateLabel} → Today` : 'Date N/A'}
+                                </div>
+                                {bmPx !== null && (
+                                  <div className="text-[9.5px] font-mono text-slate-400 dark:text-slate-500 truncate">
+                                    {formatPrice(bmPx)} → {formatPrice(displayCmp)}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                    </div>
+
+                    {/* Section 2: Entry Plan & Exit/Tax Plan — 2 Clean Boxes (Matches Long/Swing) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 tabular-nums">
+                      <div className="rounded-2xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-1.5 text-xs">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                          {hi ? 'Kab Entry & Schedule' : 'Entry & Schedule'}
+                        </div>
+                        <div className="text-slate-700 dark:text-slate-300">
+                          Buy Window:{' '}
+                          <strong className="text-slate-900 dark:text-white">
+                            9:45–10:15 AM IST (&gt;VWAP)
+                          </strong>
                         </div>
                         <div className="text-slate-600 dark:text-slate-400">
-                          Ex / Record Date:{' '}
-                          <strong className="font-mono text-slate-900 dark:text-white">
-                            {record.recordOrExDate}
-                          </strong>
-                          {!item.recordDateConfirmed && !isExited && (
-                            <span className="ml-1.5 text-amber-700 dark:text-amber-400 font-semibold">
-                              (Unconfirmed)
-                            </span>
+                          {isPreWatchlist ? (
+                            <>
+                              Board Meeting:{' '}
+                              <strong className="font-mono text-indigo-700 dark:text-indigo-400">
+                                {record.boardMeetingDate || record.announceDate}
+                              </strong>{' '}
+                              <span className="text-indigo-600 dark:text-indigo-400 font-semibold">
+                                (Outcome Pending)
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              Ex / Record Date:{' '}
+                              <strong className="font-mono text-slate-900 dark:text-white">
+                                {record.recordOrExDate}
+                              </strong>
+                              {!item.recordDateConfirmed && !isExited && (
+                                <span className="ml-1 text-amber-600 dark:text-amber-400 font-semibold">
+                                  (Unconfirmed)
+                                </span>
+                              )}
+                            </>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Announced {record.announceDate} · Hold {entry.totalHoldingTradingDays}{' '}
-                          Trading / {entry.totalHoldingCalendarDays} Cal Days
+                        <div className="text-slate-500 dark:text-slate-400">
+                          {isPreWatchlist
+                            ? `Pre-Screened · Trigger: ${
+                                record.eventType === 'BUYBACK'
+                                  ? 'Tender ≥ +20% + Vol ≥ 1.3×'
+                                  : 'Ratio ≥ 5:1 + Vol ≥ 1.5×'
+                              }`
+                            : `Announced ${record.announceDate} · Hold ${entry.totalHoldingTradingDays} Trading / ${entry.totalHoldingCalendarDays} Cal Days`}
                         </div>
                       </div>
 
-                      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-2.5 space-y-1">
-                        <div className="text-[10px] font-mono font-bold uppercase text-slate-500 dark:text-slate-400">
-                          Risk, Cost &amp; Exit Plan (FY 2026-27)
+                      <div className="rounded-2xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-1.5 text-xs">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                          Risk, Cost &amp; Tax (FY 2026-27)
                         </div>
-                        <div className="text-slate-800 dark:text-slate-200">
+                        <div className="text-slate-700 dark:text-slate-300">
                           Max Risk:{' '}
-                          <strong className="font-mono text-red-700 dark:text-red-400">
+                          <strong className="font-mono text-red-600 dark:text-red-400">
                             -{formatInr(evaluated.maxRiskInr)}
                           </strong>{' '}
-                          <span className="text-[11px] text-slate-500">
+                          <span className="text-slate-500">
                             (Cap {formatInr(evaluated.allocatedCapitalCap)})
                           </span>
                         </div>
-                        <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                          Post 0.35% Cost (-{formatInr(entry.expectedCostInr)}) &amp; 20% STCG (-
-                          {formatInr(entry.expectedStcgTaxInr)})
+                        <div className="text-slate-600 dark:text-slate-400">
+                          Cost -{formatInr(entry.expectedCostInr)} (0.35%) · STCG -
+                          {formatInr(entry.expectedStcgTaxInr)} (20%)
                         </div>
                         {record.eventType === 'BUYBACK' && evaluated.targetPrice > 0 ? (
-                          <div className="text-[11px] text-slate-700 dark:text-slate-300">
+                          <div className="text-slate-700 dark:text-slate-300">
                             Tender 100% @ {formatPrice(record.buybackPrice ?? 0)} · Unacc B/E{' '}
                             <strong className="font-mono text-blue-700 dark:text-blue-400">
                               {formatPrice(evaluated.unacceptedBreakevenPrice ?? 0)}
                             </strong>
                           </div>
                         ) : (
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          <div className="text-slate-500 dark:text-slate-400">
                             {entry.trailingSlNote}
                           </div>
                         )}
                       </div>
                     </div>
 
-                    {isBought && (
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-[11px] font-mono text-slate-600 dark:text-slate-400 tabular-nums">
-                          <span>Holding Progress</span>
-                          <span>{entry.holdingProgressPct}% elapsed</span>
+                    {/* Section 3: V2 Technical & Fundamental Metrics */}
+                    <div className="rounded-2xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                          Technical &amp; Fundamental Snapshot
                         </div>
-                        <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${
-                              entry.isExitAlert ? 'bg-amber-600' : 'bg-emerald-600'
-                            }`}
-                            style={{ width: `${entry.holdingProgressPct}%` }}
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {record.notes && (
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {record.notes}
-                      </div>
-                    )}
-
-                    {/* Secondary Management Actions */}
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-800">
-                      {record.sourceFilingUrl && (
-                        <a
-                          href={record.sourceFilingUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-emerald-700 dark:text-emerald-400"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>Filing PDF</span>
-                        </a>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyV2Json(entry)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-blue-700 dark:text-blue-400"
-                      >
-                        {copiedId === item.id ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
+                        {evaluated.bearishRegimeHalved && isPass && (
+                          <span className="text-[10.5px] font-semibold text-amber-700 dark:text-amber-400">
+                            -50% Bearish Size
+                          </span>
                         )}
-                        <span>{copiedId === item.id ? 'JSON Copied' : 'Copy V2 JSON'}</span>
-                      </button>
+                      </div>
 
-                      {!isExited && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingItem(item);
-                            setAddModalOpen(true);
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>{item.recordDateConfirmed ? 'Edit / Verify' : 'Confirm Ex-Date'}</span>
-                        </button>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 tabular-nums">
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">Market Cap</div>
+                          <div className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">
+                            {record.marketCapCr != null ? `₹${record.marketCapCr.toFixed(0)} Cr` : 'Unverified'}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">5D Delivery</div>
+                          <div className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">
+                            {record.avgDelivery5dPct != null ? `${record.avgDelivery5dPct.toFixed(1)}%` : 'Unverified'}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">Pre-15D Move</div>
+                          <div
+                            className={`text-xs font-bold mt-0.5 ${
+                              record.preAnnounce15dReturnPct != null && record.preAnnounce15dReturnPct > 15
+                                ? 'text-red-600 dark:text-red-400'
+                                : 'text-slate-900 dark:text-white'
+                            }`}
+                          >
+                            {record.preAnnounce15dReturnPct != null
+                              ? `${record.preAnnounce15dReturnPct >= 0 ? '+' : ''}${record.preAnnounce15dReturnPct.toFixed(1)}%`
+                              : 'Unverified'}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">RSI (14)</div>
+                          <div
+                            className={`text-xs font-bold mt-0.5 ${
+                              record.rsi14 > 70
+                                ? 'text-red-600 dark:text-red-400'
+                                : 'text-slate-900 dark:text-white'
+                            }`}
+                          >
+                            {record.rsi14.toFixed(1)}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">20D Avg Value</div>
+                          <div className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">
+                            ₹{record.avgDailyValueCr.toFixed(1)} Cr
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {record.roePct != null ? 'ROE' : 'ISIN'}
+                          </div>
+                          <div className="text-xs font-bold text-slate-900 dark:text-white mt-0.5 truncate">
+                            {record.roePct != null
+                              ? `${record.roePct.toFixed(1)}%`
+                              : record.isin || '—'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {record.notes && (
+                        <p className="text-[11.5px] text-slate-500 dark:text-slate-400 leading-relaxed pt-1">
+                          {record.notes}
+                        </p>
                       )}
-
-                      <button
-                        type="button"
-                        onClick={() => onInspectAudit(evaluated)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Audit Rules</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => onDeleteItem(item.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-medium"
-                        title="Delete from Radar"
-                        aria-label={`Delete ${record.symbol}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete</span>
-                      </button>
                     </div>
                   </div>
-                )}
+                </div>
+
+                {/* Sticky Modal Action Bar (Exact Long/Swing Pattern) */}
+                <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0B0F17] flex flex-wrap items-center justify-between gap-2 pb-safe shrink-0 overscroll-contain">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {item.lifecycle === 'WATCHLIST' && isPass && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedItemId(null);
+                          setBuyTarget(entry);
+                        }}
+                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+                      >
+                        <Briefcase className="w-3.5 h-3.5" />
+                        <span>Mark Bought</span>
+                      </button>
+                    )}
+
+                    {isBought && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedItemId(null);
+                          setExitTarget(entry);
+                        }}
+                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Mark Exited</span>
+                      </button>
+                    )}
+
+                    {!isExited && (isPendingVerify || isPreWatchlist || missingBuybackOffer) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedItemId(null);
+                          setEditingItem(item);
+                          setAddModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>
+                          {missingBuybackOffer
+                            ? hi
+                              ? 'Offer Price Daalein'
+                              : 'Set Offer Price'
+                            : 'Verify / Update'}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setAiAuditTarget(item)}
+                      disabled={isAuditingThis}
+                      className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 text-xs font-semibold whitespace-nowrap hover:bg-blue-100/70 disabled:opacity-60"
+                    >
+                      {isAuditingThis ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      <span>AI V2 Audit</span>
+                    </button>
+
+                    {onOpenDeepResearch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedItemId(null);
+                          onOpenDeepResearch(record.symbol);
+                        }}
+                        className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] text-blue-700 dark:text-blue-400 text-xs font-semibold whitespace-nowrap hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <Search className="w-3.5 h-3.5" />
+                        <span>HD Check</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {record.sourceFilingUrl && (
+                      <a
+                        href={record.sourceFilingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] text-emerald-700 dark:text-emerald-400 text-xs font-medium whitespace-nowrap hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>PDF</span>
+                      </a>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => onInspectAudit(evaluated)}
+                      className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] text-slate-700 dark:text-slate-300 text-xs font-medium whitespace-nowrap hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Rules</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyV2Json(entry)}
+                      className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] text-slate-700 dark:text-slate-300 text-xs font-medium whitespace-nowrap hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      {copiedId === item.id ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedId === item.id ? 'Copied' : 'JSON'}</span>
+                    </button>
+
+                    {!isExited && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedItemId(null);
+                          setEditingItem(item);
+                          setAddModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] text-slate-700 dark:text-slate-300 text-xs font-medium whitespace-nowrap hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedItemId(null);
+                        onDeleteItem(item.id);
+                      }}
+                      className="inline-flex items-center justify-center min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                      title="Delete from Radar"
+                      aria-label={`Delete ${record.symbol}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
-            );
-          })}
-        </div>
-      )}
+            </div>
+          );
+        })()}
 
       {/* Modals */}
       <AddEditUpcomingEventModal

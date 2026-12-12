@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { normalizeUnadjustedExchangeBars } from './priceConsistencyGuard.ts';
 
 /**
  * Isolated All-India Corporate Events AI & Market Audit Engine (V2)
@@ -161,6 +162,8 @@ function computeRsi14(closes: number[]): number | null {
     avgGain = (avgGain * 13 + Math.max(diff, 0)) / 14;
     avgLoss = (avgLoss * 13 + Math.max(-diff, 0)) / 14;
   }
+  // Flat / suspended stock with zero movement must NOT be marked RSI 100
+  if (avgGain === 0 && avgLoss === 0) return null;
   if (avgLoss === 0) return 100;
   const rs = avgGain / avgLoss;
   return Math.round((100 - 100 / (1 + rs)) * 10) / 10;
@@ -173,6 +176,167 @@ function formatDmySlash(date: Date): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
+export interface SplitAdjustmentEvent {
+  date: string; // YYYY-MM-DD (IST)
+  numerator: number;
+  denominator: number;
+  factor: number; // numerator / denominator (e.g., 7 for 6:1 bonus, 5 for 1:5 split)
+}
+
+export interface RawDailyPriceBar {
+  date: string;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  close: number;
+  volume: number | null;
+}
+
+/**
+ * Strips synthetic suspended/flat zero-volume placeholder bars and unadjusted
+ * structural regime discontinuities (e.g., IRP capital reduction / relisting cliffs
+ * where a stock drops >75% or jumps >300% overnight with no matching split, or >50%
+ * immediately after a flat zero-volume suspension run).
+ */
+export function sanitizeHistoricalCloseSeries(
+  bars: RawDailyPriceBar[],
+  options?: { preserveSplitDiscontinuities?: boolean }
+): DailyClosePoint[] {
+  const valid = bars
+    .filter((b) => isValidIsoDate(b.date) && typeof b.close === 'number' && Number.isFinite(b.close) && b.close > 0)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  if (valid.length === 0) return [];
+
+  const isFlatZeroVol = (b: RawDailyPriceBar): boolean => {
+    const noVol = b.volume === null || b.volume === 0;
+    if (!noVol) return false;
+    const o = typeof b.open === 'number' && b.open > 0 ? b.open : b.close;
+    const h = typeof b.high === 'number' && b.high > 0 ? b.high : b.close;
+    const l = typeof b.low === 'number' && b.low > 0 ? b.low : b.close;
+    return Math.abs(o - b.close) <= 0.01 && Math.abs(h - b.close) <= 0.01 && Math.abs(l - b.close) <= 0.01;
+  };
+
+  // Walk backwards from most recent bar to find the latest structural regime cliff
+  let startIdx = 0;
+  if (!options?.preserveSplitDiscontinuities) {
+    for (let i = valid.length - 1; i >= 1; i -= 1) {
+      const curr = valid[i];
+      const prev = valid[i - 1];
+      const ratio = curr.close / prev.close;
+
+      // Extreme single-session discontinuity (>75% overnight crash or >300% overnight jump)
+      // in an already split-adjusted series indicates IRP capital reduction / relisting / stale data.
+      if (ratio < 0.25 || ratio > 4.0) {
+        startIdx = i;
+        break;
+      }
+
+      // Moderate-to-large cliff (>50% drop or >100% jump) immediately after >=3 flat zero-volume suspended bars
+      if (ratio < 0.5 || ratio > 2.0) {
+        let flatRun = 0;
+        for (let k = i - 1; k >= Math.max(0, i - 6); k -= 1) {
+          if (isFlatZeroVol(valid[k]) && Math.abs(valid[k].close - prev.close) <= 0.02) {
+            flatRun += 1;
+          } else {
+            break;
+          }
+        }
+        if (flatRun >= 3) {
+          startIdx = i;
+          break;
+        }
+      }
+    }
+  }
+
+  let trimmed = valid.slice(startIdx);
+
+  // Drop leading synthetic flat zero-volume carry-forward bars before actual trading starts
+  while (
+    trimmed.length > 1 &&
+    isFlatZeroVol(trimmed[0]) &&
+    Math.abs(trimmed[0].close - trimmed[1].close) <= 0.01
+  ) {
+    trimmed = trimmed.slice(1);
+  }
+
+  return trimmed.map((b) => ({
+    date: b.date,
+    close: Math.round(b.close * 100) / 100,
+    volume: typeof b.volume === 'number' && Number.isFinite(b.volume) && b.volume > 0 ? b.volume : null,
+  }));
+}
+
+/**
+ * Aligns a historical close series to the exact price scale of live CMP so corporate-action
+ * price comparisons (Board Mtg -> Final -> Today %) NEVER mix bonus/split-adjusted prices
+ * with unadjusted exchange LTP (e.g., 6:1 bonus / 7:1 factor causing +1666% or -85% errors).
+ */
+export function alignSeriesToCmpScale(
+  series: DailyClosePoint[],
+  cmp: number,
+  splits: SplitAdjustmentEvent[] = [],
+  expectedFactor?: number | null
+): DailyClosePoint[] {
+  if (!series.length || !Number.isFinite(cmp) || cmp <= 0) return series;
+
+  const lastClose = series[series.length - 1].close;
+  if (!Number.isFinite(lastClose) || lastClose <= 0) return series;
+
+  const rawRatio = cmp / lastClose;
+  // Within normal daily move bounds (±28% / ±38%) -> already on identical scale
+  if (rawRatio >= 0.72 && rawRatio <= 1.38) return series;
+
+  // Build candidate corporate-action scale multipliers (both directions: ×F and ÷F)
+  const candidates: number[] = [];
+  if (typeof expectedFactor === 'number' && Number.isFinite(expectedFactor) && expectedFactor > 1.1) {
+    candidates.push(expectedFactor, 1 / expectedFactor);
+  }
+  for (const sp of splits) {
+    if (Number.isFinite(sp.factor) && sp.factor > 1.05) {
+      candidates.push(sp.factor, 1 / sp.factor);
+    }
+  }
+
+  // Pick the closest verified split/bonus multiplier within ±25% of rawRatio (preserves today's intraday move)
+  let bestMultiplier: number | null = null;
+  let bestErr = Infinity;
+  for (const cand of candidates) {
+    const rel = rawRatio / cand;
+    if (rel >= 0.75 && rel <= 1.25) {
+      const err = Math.abs(1 - rel);
+      if (err < bestErr) {
+        bestErr = err;
+        bestMultiplier = cand;
+      }
+    }
+  }
+
+  // Fallback: detect clean integer split/bonus factor (e.g. 2x, 5x, 7x, 10x or 1/2, 1/5, 1/7, 1/10)
+  if (bestMultiplier === null) {
+    if (rawRatio >= 1.8) {
+      const nearestInt = Math.round(rawRatio);
+      if (nearestInt >= 2 && Math.abs(rawRatio - nearestInt) / nearestInt <= 0.18) {
+        bestMultiplier = nearestInt;
+      }
+    } else if (rawRatio <= 0.55) {
+      const inv = 1 / rawRatio;
+      const nearestInt = Math.round(inv);
+      if (nearestInt >= 2 && Math.abs(inv - nearestInt) / nearestInt <= 0.18) {
+        bestMultiplier = 1 / nearestInt;
+      }
+    }
+  }
+
+  if (bestMultiplier === null) return series;
+
+  return series.map((pt) => ({
+    ...pt,
+    close: Math.round(pt.close * bestMultiplier * 100) / 100,
+  }));
+}
+
 async function fetchYahooDailyCloses(yahooSymbol: string, range = '4mo'): Promise<number[]> {
   try {
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=${range}`;
@@ -182,11 +346,46 @@ async function fetchYahooDailyCloses(yahooSymbol: string, range = '4mo'): Promis
     });
     if (!res.ok) return [];
     const json = (await res.json()) as {
-      chart?: { result?: Array<{ indicators?: { quote?: Array<{ close?: Array<number | null> }> } }> };
+      chart?: {
+        result?: Array<{
+          timestamp?: number[];
+          indicators?: {
+            quote?: Array<{
+              open?: Array<number | null>;
+              high?: Array<number | null>;
+              low?: Array<number | null>;
+              close?: Array<number | null>;
+              volume?: Array<number | null>;
+            }>;
+          };
+        }>;
+      };
     };
-    const rawCloses = json?.chart?.result?.[0]?.indicators?.quote?.[0]?.close;
+    const r0 = json?.chart?.result?.[0];
+    const timestamps = r0?.timestamp;
+    const q = r0?.indicators?.quote?.[0];
+    const rawCloses = q?.close;
     if (!Array.isArray(rawCloses)) return [];
-    return rawCloses.filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    if (!Array.isArray(timestamps)) {
+      return rawCloses.filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    }
+    const bars: RawDailyPriceBar[] = [];
+    const len = Math.min(timestamps.length, rawCloses.length);
+    for (let i = 0; i < len; i += 1) {
+      const ts = timestamps[i];
+      const cl = rawCloses[i];
+      if (typeof ts === 'number' && typeof cl === 'number' && Number.isFinite(cl) && cl > 0) {
+        bars.push({
+          date: unixSecToIstIsoDate(ts),
+          open: Array.isArray(q?.open) ? q.open[i] : null,
+          high: Array.isArray(q?.high) ? q.high[i] : null,
+          low: Array.isArray(q?.low) ? q.low[i] : null,
+          close: cl,
+          volume: Array.isArray(q?.volume) && typeof q.volume[i] === 'number' ? q.volume[i] : null,
+        });
+      }
+    }
+    return sanitizeHistoricalCloseSeries(bars).map((pt) => pt.close);
   } catch {
     return [];
   }
@@ -452,10 +651,18 @@ export async function fetchBseFullStockV2Data(params: {
       avgDelivery5dPct =
         Math.round((top5.reduce((s, v) => s + v, 0) / top5.length) * 10) / 10;
     }
-    // Reverse to chronological (oldest -> newest) for 15D return + real EMA 20/50 & RSI 14
-    const chronoCloses = csvCloses.slice().reverse();
-    const chronoHighs = csvHighs.slice().reverse();
-    const chronoVols = csvVols.slice().reverse();
+    // Reverse to chronological (oldest -> newest) and normalize unadjusted Ex-Split/Ex-Bonus cliffs
+    const rawChronoBars = csvCloses
+      .map((close, i) => ({
+        close,
+        high: csvHighs[i],
+        vol: csvVols[i],
+      }))
+      .reverse();
+    const normChronoBars = normalizeUnadjustedExchangeBars(rawChronoBars);
+    const chronoCloses = normChronoBars.map((b) => b.close);
+    const chronoHighs = normChronoBars.map((b) => b.high);
+    const chronoVols = normChronoBars.map((b) => b.vol);
 
     if (chronoCloses.length >= 17) {
       const endIdx = chronoCloses.length - 2;
@@ -605,7 +812,7 @@ export interface EventMilestoneTimeline {
   buybackOfferType: 'TENDER' | 'OPEN_MARKET' | null;
 }
 
-interface DailyClosePoint {
+export interface DailyClosePoint {
   date: string; // YYYY-MM-DD (IST)
   close: number;
   volume: number | null;
@@ -664,55 +871,71 @@ function extractBuybackPriceFromFilingText(text: string): number | null {
 
 async function fetchLiveIndiaBuybackDirectory(): Promise<LiveBuybackDirectoryEntry[]> {
   const nowMs = Date.now();
-  if (buybackDirCache && nowMs - buybackDirCache.fetchedAtMs < BUYBACK_DIR_TTL_MS) {
+  if (
+    buybackDirCache &&
+    buybackDirCache.entries.length > 0 &&
+    nowMs - buybackDirCache.fetchedAtMs < BUYBACK_DIR_TTL_MS
+  ) {
     return buybackDirCache.entries;
   }
 
-  try {
-    const ist = new Date(nowMs + 330 * 60 * 1000);
-    const yr = ist.getUTCFullYear();
-    const mo = ist.getUTCMonth() + 1;
-    const fyStart = mo >= 4 ? yr : yr - 1;
-    const fy = `${fyStart}-${String(fyStart + 1).slice(-2)}`;
-    const url = `https://webnodejs.chittorgarh.com/cloud/report/data-read/80/1/${mo}/${yr}/${fy}/0/all/0`;
-    const res = await fetch(url, {
-      headers: { ...BROWSER_HEADERS, Accept: 'application/json' },
-      signal: AbortSignal.timeout(6500),
-    });
-    if (!res.ok) return buybackDirCache?.entries ?? [];
-    const json = (await res.json()) as {
-      reportTableData?: Array<Record<string, unknown>>;
-    };
-    const rows = Array.isArray(json?.reportTableData) ? json.reportTableData : [];
-    const entries: LiveBuybackDirectoryEntry[] = [];
-    for (const row of rows) {
-      const compName = String(row['Company Name'] || row['~compare_name'] || '').trim();
-      if (!compName) continue;
-      const slugRaw = String(row['~URLRewrite_Folder_Name'] || '')
-        .toLowerCase()
-        .replace(/-buyback.*$/, '');
-      const rawPrice = row['BuyBack price (Rs. Per Share)'];
-      const offerPrice = parseIndianNumber(rawPrice);
-      const rawType = String(row['Buyback Type'] || '').toLowerCase();
-      const offerType: 'TENDER' | 'OPEN_MARKET' | null = /open\s*market/.test(rawType)
-        ? 'OPEN_MARKET'
-        : /tender/.test(rawType)
-          ? 'TENDER'
-          : null;
-      entries.push({
-        companyName: compName,
-        normCore: normalizeCompanyCore(compName),
-        slugCore: slugRaw.replace(/[^a-z0-9]/g, ''),
-        tokens: normalizeCompanyTokens(compName),
-        offerPrice: offerPrice !== null && offerPrice > 0 ? Math.round(offerPrice * 100) / 100 : null,
-        offerType,
+  const ist = new Date(nowMs + 330 * 60 * 1000);
+  const yr = ist.getUTCFullYear();
+  const mo = ist.getUTCMonth() + 1;
+  const fyStart = mo >= 4 ? yr : yr - 1;
+  const fy = `${fyStart}-${String(fyStart + 1).slice(-2)}`;
+  const url = `https://webnodejs.chittorgarh.com/cloud/report/data-read/80/1/${mo}/${yr}/${fy}/0/all/0`;
+  const chittorgarhHeaders = {
+    ...BROWSER_HEADERS,
+    Accept: 'application/json, text/plain, */*',
+    Referer: 'https://www.chittorgarh.com/',
+    Origin: 'https://www.chittorgarh.com',
+  };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        headers: chittorgarhHeaders,
+        signal: AbortSignal.timeout(7000),
       });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        reportTableData?: Array<Record<string, unknown>>;
+      };
+      const rows = Array.isArray(json?.reportTableData) ? json.reportTableData : [];
+      const entries: LiveBuybackDirectoryEntry[] = [];
+      for (const row of rows) {
+        const compName = String(row['Company Name'] || row['~compare_name'] || '').trim();
+        if (!compName) continue;
+        const slugRaw = String(row['~URLRewrite_Folder_Name'] || '')
+          .toLowerCase()
+          .replace(/-buyback.*$/, '');
+        const rawPrice = row['BuyBack price (Rs. Per Share)'];
+        const offerPrice = parseIndianNumber(rawPrice);
+        const rawType = String(row['Buyback Type'] || '').toLowerCase();
+        const offerType: 'TENDER' | 'OPEN_MARKET' | null = /open\s*market/.test(rawType)
+          ? 'OPEN_MARKET'
+          : /tender/.test(rawType)
+            ? 'TENDER'
+            : null;
+        entries.push({
+          companyName: compName,
+          normCore: normalizeCompanyCore(compName),
+          slugCore: slugRaw.replace(/[^a-z0-9]/g, ''),
+          tokens: normalizeCompanyTokens(compName),
+          offerPrice: offerPrice !== null && offerPrice > 0 ? Math.round(offerPrice * 100) / 100 : null,
+          offerType,
+        });
+      }
+      if (entries.length > 0) {
+        buybackDirCache = { entries, fetchedAtMs: nowMs };
+        return entries;
+      }
+    } catch {
+      // Retry once on transient upstream socket drop/timeout
     }
-    buybackDirCache = { entries, fetchedAtMs: nowMs };
-    return entries;
-  } catch {
-    return buybackDirCache?.entries ?? [];
   }
+  return buybackDirCache?.entries ?? [];
 }
 
 function matchBuybackDirectoryEntry(
@@ -765,7 +988,10 @@ const bseMilestoneCache = new Map<
 >();
 const BSE_MILESTONE_TTL_MS = 6 * 60 * 60_000;
 
-const histCloseCache = new Map<string, { series: DailyClosePoint[]; fetchedAtMs: number }>();
+const histCloseCache = new Map<
+  string,
+  { series: DailyClosePoint[]; splits: SplitAdjustmentEvent[]; fetchedAtMs: number }
+>();
 const HIST_CLOSE_TTL_MS = 30 * 60_000;
 
 const MONTH_NAME_MAP: Record<string, string> = {
@@ -851,20 +1077,31 @@ function unixSecToIstIsoDate(unixSec: number): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-async function fetchYahooDailyCloseSeries(yahooSymbol: string): Promise<DailyClosePoint[]> {
+async function fetchYahooDailyCloseSeries(
+  yahooSymbol: string
+): Promise<{ series: DailyClosePoint[]; splits: SplitAdjustmentEvent[] }> {
   try {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=1y`;
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=1y&events=split`;
     const res = await fetch(url, {
       headers: { 'User-Agent': BROWSER_HEADERS['User-Agent'], Accept: 'application/json' },
       signal: AbortSignal.timeout(6500),
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { series: [], splits: [] };
     const json = (await res.json()) as {
       chart?: {
         result?: Array<{
           timestamp?: number[];
+          events?: {
+            splits?: Record<
+              string,
+              { date?: number; numerator?: number; denominator?: number; splitRatio?: string }
+            >;
+          };
           indicators?: {
             quote?: Array<{
+              open?: Array<number | null>;
+              high?: Array<number | null>;
+              low?: Array<number | null>;
               close?: Array<number | null>;
               volume?: Array<number | null>;
             }>;
@@ -874,28 +1111,52 @@ async function fetchYahooDailyCloseSeries(yahooSymbol: string): Promise<DailyClo
     };
     const r0 = json?.chart?.result?.[0];
     const timestamps = r0?.timestamp;
-    const closes = r0?.indicators?.quote?.[0]?.close;
-    const volumes = r0?.indicators?.quote?.[0]?.volume;
-    if (!Array.isArray(timestamps) || !Array.isArray(closes)) return [];
+    const q = r0?.indicators?.quote?.[0];
+    const closes = q?.close;
+    const volumes = q?.volume;
+    if (!Array.isArray(timestamps) || !Array.isArray(closes)) return { series: [], splits: [] };
 
-    const byDate = new Map<string, { close: number; volume: number | null }>();
+    const splits: SplitAdjustmentEvent[] = [];
+    const rawSplits = r0?.events?.splits;
+    if (rawSplits && typeof rawSplits === 'object') {
+      for (const sp of Object.values(rawSplits)) {
+        const num = Number(sp?.numerator);
+        const den = Number(sp?.denominator);
+        const ts = Number(sp?.date);
+        if (Number.isFinite(num) && num > 0 && Number.isFinite(den) && den > 0 && Number.isFinite(ts) && ts > 0) {
+          splits.push({
+            date: unixSecToIstIsoDate(ts),
+            numerator: num,
+            denominator: den,
+            factor: num / den,
+          });
+        }
+      }
+    }
+
+    const byDate = new Map<string, RawDailyPriceBar>();
     const len = Math.min(timestamps.length, closes.length);
     for (let i = 0; i < len; i += 1) {
       const ts = timestamps[i];
       const cl = closes[i];
       const vol = Array.isArray(volumes) ? volumes[i] : null;
       if (typeof ts === 'number' && typeof cl === 'number' && Number.isFinite(cl) && cl > 0) {
-        byDate.set(unixSecToIstIsoDate(ts), {
-          close: Math.round(cl * 100) / 100,
-          volume: typeof vol === 'number' && Number.isFinite(vol) && vol > 0 ? vol : null,
+        const dt = unixSecToIstIsoDate(ts);
+        byDate.set(dt, {
+          date: dt,
+          open: Array.isArray(q?.open) ? q.open[i] : null,
+          high: Array.isArray(q?.high) ? q.high[i] : null,
+          low: Array.isArray(q?.low) ? q.low[i] : null,
+          close: cl,
+          volume: typeof vol === 'number' && Number.isFinite(vol) ? vol : null,
         });
       }
     }
-    return Array.from(byDate.entries())
-      .map(([date, val]) => ({ date, close: val.close, volume: val.volume }))
-      .sort((a, b) => a.date.localeCompare(b.date));
+    const rawBars = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+    const series = sanitizeHistoricalCloseSeries(rawBars);
+    return { series, splits };
   } catch {
-    return [];
+    return { series: [], splits: [] };
   }
 }
 
@@ -930,9 +1191,10 @@ async function fetchBseHistoricalCloseSeries(scripCode: string): Promise<DailyCl
         });
       }
     }
-    return Array.from(byDate.entries())
+    const sorted = Array.from(byDate.entries())
       .map(([date, val]) => ({ date, close: val.close, volume: val.volume }))
       .sort((a, b) => a.date.localeCompare(b.date));
+    return normalizeUnadjustedExchangeBars(sorted);
   } catch {
     return [];
   }
@@ -942,35 +1204,42 @@ async function getHistoricalCloseSeries(params: {
   yahooSym: string;
   exchange: 'NSE' | 'BSE';
   scripCode?: string | null;
-}): Promise<DailyClosePoint[]> {
+}): Promise<{ series: DailyClosePoint[]; splits: SplitAdjustmentEvent[] }> {
   const cacheKey = `${params.yahooSym.toUpperCase()}_${params.exchange}_${params.scripCode || ''}`;
   const now = Date.now();
   const cached = histCloseCache.get(cacheKey);
   if (cached && now - cached.fetchedAtMs < HIST_CLOSE_TTL_MS) {
-    return cached.series;
+    return { series: cached.series, splits: cached.splits };
   }
 
   const primarySuffix = params.exchange === 'BSE' ? '.BO' : '.NS';
   const secondarySuffix = params.exchange === 'BSE' ? '.NS' : '.BO';
 
-  let series = await fetchYahooDailyCloseSeries(`${params.yahooSym}${primarySuffix}`);
+  let { series, splits } = await fetchYahooDailyCloseSeries(`${params.yahooSym}${primarySuffix}`);
   if (series.length < 5) {
     const alt = await fetchYahooDailyCloseSeries(`${params.yahooSym}${secondarySuffix}`);
-    if (alt.length > series.length) series = alt;
+    if (alt.series.length > series.length) {
+      series = alt.series;
+      splits = alt.splits;
+    }
   }
   if (series.length < 5 && params.scripCode && /^\d{5,7}$/.test(params.scripCode)) {
     const bseSeries = await fetchBseHistoricalCloseSeries(params.scripCode);
     if (bseSeries.length > series.length) series = bseSeries;
   }
 
-  histCloseCache.set(cacheKey, { series, fetchedAtMs: now });
-  return series;
+  histCloseCache.set(cacheKey, { series, splits, fetchedAtMs: now });
+  return { series, splits };
 }
 
-function lookupCloseForIsoDate(series: DailyClosePoint[], targetIso: string): number | null {
+export function lookupCloseForIsoDate(
+  series: DailyClosePoint[],
+  targetIso: string,
+  maxAfterDateExclusive?: string | null
+): number | null {
   if (!series.length || !isValidIsoDate(targetIso)) return null;
 
-  // 1. Exact date or most recent trading day <= targetIso within 10 calendar days
+  // 1. Exact date or most recent trading day <= targetIso within 7 calendar days
   let bestPrior: DailyClosePoint | null = null;
   for (let i = series.length - 1; i >= 0; i -= 1) {
     const pt = series[i];
@@ -979,15 +1248,19 @@ function lookupCloseForIsoDate(series: DailyClosePoint[], targetIso: string): nu
       break;
     }
   }
-  if (bestPrior && daysBetweenIsoStrings(bestPrior.date, targetIso) <= 10) {
+  if (bestPrior && daysBetweenIsoStrings(bestPrior.date, targetIso) <= 7) {
     return bestPrior.close;
   }
 
-  // 2. Fallback: nearest trading day shortly after targetIso (within 7 days)
+  // 2. Fallback for weekend/holiday announcements: nearest trading day up to 4 calendar days after targetIso,
+  //    NEVER borrowing a candle on or after a later milestone date (e.g. finalApprovalDate)
   for (let i = 0; i < series.length; i += 1) {
     const pt = series[i];
     if (pt.date >= targetIso) {
-      if (daysBetweenIsoStrings(targetIso, pt.date) <= 7) {
+      if (maxAfterDateExclusive && pt.date >= maxAfterDateExclusive) {
+        return null;
+      }
+      if (daysBetweenIsoStrings(targetIso, pt.date) <= 4) {
         return pt.close;
       }
       break;
@@ -1193,6 +1466,7 @@ export async function fetchEventMilestoneTimeline(params: {
   exchange: 'NSE' | 'BSE';
   eventType?: 'BUYBACK' | 'SPLIT' | 'BONUS';
   cmp: number;
+  corporateActionFactor?: number | null;
   overrideBoardMeetingDate?: string | null;
   overrideFinalApprovalDate?: string | null;
 }): Promise<EventMilestoneTimeline> {
@@ -1226,7 +1500,7 @@ export async function fetchEventMilestoneTimeline(params: {
       !isValidIsoDate(params.overrideBoardMeetingDate) ||
       !isValidIsoDate(params.overrideFinalApprovalDate);
 
-    const [detected, series, buybackDir] = await Promise.all([
+    const [detected, histResult, buybackDir] = await Promise.all([
       needAutoDates && resolvedScrip
         ? detectBseEventMilestoneDates({
             scripCode: resolvedScrip,
@@ -1247,11 +1521,20 @@ export async function fetchEventMilestoneTimeline(params: {
         yahooSym: (params.yahooSym || params.symbol).trim().toUpperCase(),
         exchange: params.exchange,
         scripCode: resolvedScrip,
-      }).catch(() => [] as DailyClosePoint[]),
+      }).catch(() => ({ series: [] as DailyClosePoint[], splits: [] as SplitAdjustmentEvent[] })),
       params.eventType === 'BUYBACK'
         ? fetchLiveIndiaBuybackDirectory().catch(() => [] as LiveBuybackDirectoryEntry[])
         : Promise.resolve([] as LiveBuybackDirectoryEntry[]),
     ]);
+
+    const cmp = Number.isFinite(params.cmp) && params.cmp > 0 ? params.cmp : 0;
+    // Align historical series to exact CMP scale (prevents mixing split/bonus-adjusted history with unadjusted LTP)
+    const series = alignSeriesToCmpScale(
+      histResult.series,
+      cmp,
+      histResult.splits,
+      params.corporateActionFactor ?? null
+    );
 
     const dirMatch =
       params.eventType === 'BUYBACK'
@@ -1268,18 +1551,21 @@ export async function fetchEventMilestoneTimeline(params: {
       : detected.finalApprovalDate;
 
     const todayIst = unixSecToIstIsoDate(Math.floor(Date.now() / 1000));
-    const lookupOrCmp = (iso: string | null): number | null => {
+    const lookupOrCmp = (iso: string | null, maxAfterDateExclusive?: string | null): number | null => {
       if (!iso) return null;
-      const found = lookupCloseForIsoDate(series, iso);
+      const found = lookupCloseForIsoDate(series, iso, maxAfterDateExclusive);
       if (found !== null && found > 0) return found;
-      if (iso === todayIst && params.cmp > 0) return Math.round(params.cmp * 100) / 100;
+      if (iso === todayIst && cmp > 0) return Math.round(cmp * 100) / 100;
       return null;
     };
 
-    const boardMeetingPrice = lookupOrCmp(boardMeetingDate);
+    const bmExclusiveCap =
+      boardMeetingDate && finalApprovalDate && boardMeetingDate < finalApprovalDate
+        ? finalApprovalDate
+        : null;
+    const boardMeetingPrice = lookupOrCmp(boardMeetingDate, bmExclusiveCap);
     const finalApprovalPrice = lookupOrCmp(finalApprovalDate);
 
-    const cmp = Number.isFinite(params.cmp) && params.cmp > 0 ? params.cmp : 0;
     const announceToFinalPct =
       boardMeetingPrice !== null &&
       boardMeetingPrice > 0 &&
@@ -1301,25 +1587,27 @@ export async function fetchEventMilestoneTimeline(params: {
     let preAnnounceRsi14: number | null = null;
     let postAnnounceVolumeMultiple: number | null = null;
     const noticeIso = boardMeetingDate || finalApprovalDate;
-    if (noticeIso && series.length >= 16) {
+    if (noticeIso && series.length >= 6) {
       let noticeIdx = series.findIndex((pt) => pt.date >= noticeIso);
       if (noticeIdx < 0) noticeIdx = series.length - 1;
 
-      // 15 trading days prior to announcement (ending on trading day immediately before notice)
-      const preEndIdx = Math.max(0, noticeIdx - 1);
-      const preStartIdx = Math.max(0, preEndIdx - 15);
-      if (preEndIdx > preStartIdx) {
-        const baseClose = series[preStartIdx].close;
-        const endClose = series[preEndIdx].close;
-        if (baseClose > 0 && endClose > 0) {
-          preAnnounce15dReturnPct = Math.round(((endClose - baseClose) / baseClose) * 1000) / 10;
+      // Require genuine pre-announcement trading history strictly prior to noticeIso
+      // (If stock was suspended under IRP / newly listed on or after noticeIso, noticeIdx === 0 -> return null!)
+      if (noticeIdx >= 5) {
+        const preEndIdx = noticeIdx - 1;
+        const preStartIdx = Math.max(0, preEndIdx - 15);
+        if (preEndIdx - preStartIdx >= 5) {
+          const baseClose = series[preStartIdx].close;
+          const endClose = series[preEndIdx].close;
+          if (baseClose > 0 && endClose > 0) {
+            preAnnounce15dReturnPct = Math.round(((endClose - baseClose) / baseClose) * 1000) / 10;
+          }
         }
       }
 
-      // RSI(14) anchored prior to announcement (uses all closes strictly before noticeIdx; includes noticeIdx only if needed for min 15 bars)
-      const rsiSliceEnd = noticeIdx >= 15 ? noticeIdx : Math.min(series.length, noticeIdx + 1);
-      if (rsiSliceEnd >= 15) {
-        const preCloses = series.slice(0, rsiSliceEnd).map((pt) => pt.close);
+      // RSI(14) anchored strictly prior to announcement (requires >= 15 real trading bars before noticeIso)
+      if (noticeIdx >= 15) {
+        const preCloses = series.slice(0, noticeIdx).map((pt) => pt.close);
         preAnnounceRsi14 = computeRsi14(preCloses);
       }
 

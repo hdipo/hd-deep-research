@@ -23,6 +23,12 @@ import type {
   UniverseMode,
 } from '../src/types.ts';
 import { NEWS_DESK_CONFIG } from './newsDeskConfig.ts';
+import {
+  extractYahooSplitEvents,
+  findStructuralRegimeStartIndex,
+  reconcilePrevCloseAndDayChange,
+  unixSecToIstIso,
+} from './priceConsistencyGuard.ts';
 import { getOfficialNifty500Stocks } from './nifty500Universe.ts';
 import { findBestStockSpellingMatch } from './stockSearchEngine.ts';
 import {
@@ -739,6 +745,7 @@ function calcRsi14(closes: number[]): number {
     avgGain = (avgGain * 13 + g) / 14;
     avgLoss = (avgLoss * 13 + l) / 14;
   }
+  if (avgGain === 0 && avgLoss === 0) return 50;
   if (avgLoss === 0) return 100;
   const rs = avgGain / avgLoss;
   return round2(100 - 100 / (1 + rs));
@@ -886,8 +893,12 @@ export async function fetchChartMetrics(
       fiftyTwoWeekLow?: number;
     };
     timestamp?: number[];
+    events?: {
+      splits?: Record<string, unknown>;
+    };
     indicators?: {
       quote?: Array<{
+        open?: Array<number | null>;
         high?: Array<number | null>;
         low?: Array<number | null>;
         close?: Array<number | null>;
@@ -899,7 +910,7 @@ export async function fetchChartMetrics(
   const fetchRawChart = async (sym: string): Promise<YahooChartResult | null> => {
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
       sym
-    )}?range=5y&interval=1d`;
+    )}?range=5y&interval=1d&events=split`;
     try {
       const res = await fetch(url, {
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/1.0)' },
@@ -942,30 +953,52 @@ export async function fetchChartMetrics(
       if (market === 'NSE' && metaSym.endsWith('.BO')) return null;
     }
 
-    const closes: number[] = [];
-    const highs: number[] = [];
-    const lows: number[] = [];
-    const volumes: number[] = [];
+    const rawBars: Array<{
+      dateIso: string;
+      open: number | null;
+      high: number;
+      low: number;
+      close: number;
+      volume: number;
+    }> = [];
     let lastTs = timestamps[timestamps.length - 1];
 
     for (let i = 0; i < timestamps.length; i++) {
       const c = quote.close[i];
       if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) continue;
+      const oRaw = quote.open?.[i];
       const hRaw = quote.high?.[i];
       const lRaw = quote.low?.[i];
       const h = typeof hRaw === 'number' && Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, c) : c;
       const l = typeof lRaw === 'number' && Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, c) : c;
-      closes.push(c);
-      highs.push(h);
-      lows.push(l);
-      volumes.push(typeof quote.volume?.[i] === 'number' && Number.isFinite(quote.volume[i] as number) ? (quote.volume[i] as number) : 0);
+      rawBars.push({
+        dateIso: unixSecToIstIso(timestamps[i]),
+        open: typeof oRaw === 'number' && Number.isFinite(oRaw) && oRaw > 0 ? oRaw : null,
+        high: h,
+        low: l,
+        close: c,
+        volume:
+          typeof quote.volume?.[i] === 'number' && Number.isFinite(quote.volume[i] as number)
+            ? (quote.volume[i] as number)
+            : 0,
+      });
       lastTs = timestamps[i];
     }
 
-    if (closes.length < 30) return null;
+    if (rawBars.length < 30) return null;
+
+    // Strip pre-IRP / capital-reduction / relisting structural cliffs & leading synthetic zero-volume flat bars
+    const { startIdx: regimeStartIdx, cliffTruncated } = findStructuralRegimeStartIndex(rawBars);
+    const activeBars = regimeStartIdx > 0 ? rawBars.slice(regimeStartIdx) : rawBars;
+    if (activeBars.length < (cliffTruncated ? 10 : 30)) return null;
+
+    const closes = activeBars.map((b) => b.close);
+    const highs = activeBars.map((b) => b.high);
+    const lows = activeBars.map((b) => b.low);
+    const volumes = activeBars.map((b) => b.volume);
+    const splits = extractYahooSplitEvents(result?.events?.splits);
 
     const latestClose = closes[closes.length - 1];
-    const prevBarClose = closes[closes.length - 2] || latestClose;
     const rawMarketPrice =
       typeof meta.regularMarketPrice === 'number' && Number.isFinite(meta.regularMarketPrice) && meta.regularMarketPrice > 0
         ? meta.regularMarketPrice
@@ -973,27 +1006,23 @@ export async function fetchChartMetrics(
     const currentPrice = round2(rawMarketPrice);
     if (!Number.isFinite(currentPrice) || currentPrice <= 0) return null;
 
-    const rawPrevClose =
-      typeof meta.previousClose === 'number' && Number.isFinite(meta.previousClose) && meta.previousClose > 0
-        ? meta.previousClose
-        : Math.abs(currentPrice - latestClose) > 0.01
-          ? latestClose
-          : prevBarClose;
-    const prevClose = round2(rawPrevClose > 0 ? rawPrevClose : currentPrice);
-    const dayChangePct =
-      typeof meta.regularMarketChangePercent === 'number' && Number.isFinite(meta.regularMarketChangePercent)
-        ? round2(meta.regularMarketChangePercent)
-        : prevClose > 0
-          ? round2(((currentPrice - prevClose) / prevClose) * 100)
-          : 0;
+    const todayIst = unixSecToIstIso(Math.floor(Date.now() / 1000));
+    const { prevClose, dayChangePct } = reconcilePrevCloseAndDayChange({
+      currentPrice,
+      todayIst,
+      metaPreviousClose: meta.previousClose,
+      metaRegularMarketChangePercent: meta.regularMarketChangePercent,
+      validBars: activeBars.map((b) => ({ dateIso: b.dateIso, close: b.close })),
+      splits,
+    });
 
-    const ema20Arr = calcEmaSeries(closes, 20);
-    const ema50Arr = calcEmaSeries(closes, 50);
+    const ema20Arr = calcEmaSeries(closes, Math.min(20, closes.length));
+    const ema50Arr = calcEmaSeries(closes, Math.min(50, closes.length));
     const ema200Arr = calcEmaSeries(closes, Math.min(200, closes.length));
-    const ema12Arr = calcEmaSeries(closes, 12);
-    const ema26Arr = calcEmaSeries(closes, 26);
+    const ema12Arr = calcEmaSeries(closes, Math.min(12, closes.length));
+    const ema26Arr = calcEmaSeries(closes, Math.min(26, closes.length));
     const macdLine = ema12Arr.map((v, idx) => v - ema26Arr[idx]);
-    const macdSigArr = calcEmaSeries(macdLine, 9);
+    const macdSigArr = calcEmaSeries(macdLine, Math.min(9, closes.length));
 
     const lastIdx = closes.length - 1;
     const ema20 = round2(ema20Arr[lastIdx]);
@@ -1031,12 +1060,33 @@ export async function fetchChartMetrics(
     const low120 = round2(Math.min(...lows.slice(-120)));
     const recentYearHighs = highs.slice(-252);
     const recentYearLows = lows.slice(-252);
-    const fiftyTwoWeekHigh = round2(meta.fiftyTwoWeekHigh || Math.max(...recentYearHighs));
-    const fiftyTwoWeekLow = round2(meta.fiftyTwoWeekLow || Math.min(...recentYearLows));
+    const computed52WHigh = Math.max(...recentYearHighs, currentPrice);
+    const computed52WLow = Math.min(...recentYearLows, currentPrice);
+    // Reject Yahoo meta.fiftyTwoWeekHigh/Low if IRP-truncated or wildly inconsistent with split-adjusted bars
+    const meta52WH =
+      !cliffTruncated &&
+      typeof meta.fiftyTwoWeekHigh === 'number' &&
+      Number.isFinite(meta.fiftyTwoWeekHigh) &&
+      meta.fiftyTwoWeekHigh > 0 &&
+      meta.fiftyTwoWeekHigh / computed52WHigh >= 0.7 &&
+      meta.fiftyTwoWeekHigh / computed52WHigh <= 1.4
+        ? Math.max(meta.fiftyTwoWeekHigh, currentPrice)
+        : computed52WHigh;
+    const meta52WL =
+      !cliffTruncated &&
+      typeof meta.fiftyTwoWeekLow === 'number' &&
+      Number.isFinite(meta.fiftyTwoWeekLow) &&
+      meta.fiftyTwoWeekLow > 0 &&
+      meta.fiftyTwoWeekLow / computed52WLow >= 0.7 &&
+      meta.fiftyTwoWeekLow / computed52WLow <= 1.4
+        ? Math.min(meta.fiftyTwoWeekLow, currentPrice)
+        : computed52WLow;
+    const fiftyTwoWeekHigh = round2(meta52WH);
+    const fiftyTwoWeekLow = round2(meta52WL);
     const multiYearLookback = Math.min(highs.length, 756);
-    const multiYearHigh = round2(Math.max(...highs.slice(-multiYearLookback), fiftyTwoWeekHigh));
+    const multiYearHigh = round2(Math.max(...highs.slice(-multiYearLookback), fiftyTwoWeekHigh, currentPrice));
     const drawdownFromHighPct =
-      multiYearHigh > 0 ? round2(((currentPrice - multiYearHigh) / multiYearHigh) * 100) : 0;
+      multiYearHigh > 0 ? Math.min(0, round2(((currentPrice - multiYearHigh) / multiYearHigh) * 100)) : 0;
 
     const ema200PrevIdx = Math.max(0, lastIdx - 60);
     const ema200Prev = ema200Arr[ema200PrevIdx] || ema200;
@@ -1157,32 +1207,28 @@ export async function resolveSymbolQuery(
     };
   }
 
-  // Unified NSE + BSE local catalog lookup (still preserving strict single-exchange .NS or .BO feed per stock!)
+  // Pass 1: Exact ticker match in local NSE + BSE catalogs (prevents "LT" matching "TRENT LTD." or "SBI" matching "SBILIFE")
   if (explicitExchange === 'BSE') {
-    const localBse = BSE_LIQUID_UNIVERSE.find(
-      (s) => s.symbol === upper || s.name.toUpperCase().includes(upper)
-    );
-    if (localBse) {
-      return { symbol: localBse.symbol, companyName: localBse.name, sector: localBse.sector, market: 'BSE' };
+    const exactBse = BSE_LIQUID_UNIVERSE.find((s) => s.symbol === upper);
+    if (exactBse) {
+      return { symbol: exactBse.symbol, companyName: exactBse.name, sector: exactBse.sector, market: 'BSE' };
     }
   } else {
-    const localNse = [...NIFTY_500_UNIVERSE, ...NIFTY_1000_HIGH_BETA_UNIVERSE].find(
-      (s) => s.symbol === upper || s.name.toUpperCase().includes(upper)
+    const exactNse = [...NIFTY_500_UNIVERSE, ...NIFTY_1000_HIGH_BETA_UNIVERSE].find(
+      (s) => s.symbol === upper
     );
-    if (localNse) {
-      return { symbol: localNse.symbol, companyName: localNse.name, sector: localNse.sector, market: 'NSE' };
+    if (exactNse) {
+      return { symbol: exactNse.symbol, companyName: exactNse.name, sector: exactNse.sector, market: 'NSE' };
     }
     if (!explicitExchange) {
-      const localBse = BSE_LIQUID_UNIVERSE.find(
-        (s) => s.symbol === upper || s.name.toUpperCase().includes(upper)
-      );
-      if (localBse) {
-        return { symbol: localBse.symbol, companyName: localBse.name, sector: localBse.sector, market: 'BSE' };
+      const exactBse = BSE_LIQUID_UNIVERSE.find((s) => s.symbol === upper);
+      if (exactBse) {
+        return { symbol: exactBse.symbol, companyName: exactBse.name, sector: exactBse.sector, market: 'BSE' };
       }
     }
   }
 
-  // Total All-India NSE + BSE Directory Spelling Correction (~5,100+ active equities)
+  // Pass 2: Total All-India NSE + BSE Directory (5,150+ equities: exact symbol, BSE code, flagship brand aliases, & spelling correction)
   let spellMatch: Awaited<ReturnType<typeof findBestStockSpellingMatch>> = null;
   try {
     spellMatch = await findBestStockSpellingMatch(clean);
@@ -1206,6 +1252,29 @@ export async function resolveSymbolQuery(
         sector: spellMatch.sector || 'Equities',
         market: 'NSE',
       };
+    }
+  }
+
+  // Pass 3: Local catalog name substring fallback (only for 4+ char queries so short symbols aren't misrouted)
+  if (upper.length >= 4) {
+    if (explicitExchange === 'BSE') {
+      const localBse = BSE_LIQUID_UNIVERSE.find((s) => s.name.toUpperCase().includes(upper));
+      if (localBse) {
+        return { symbol: localBse.symbol, companyName: localBse.name, sector: localBse.sector, market: 'BSE' };
+      }
+    } else {
+      const localNse = [...NIFTY_500_UNIVERSE, ...NIFTY_1000_HIGH_BETA_UNIVERSE].find((s) =>
+        s.name.toUpperCase().includes(upper)
+      );
+      if (localNse) {
+        return { symbol: localNse.symbol, companyName: localNse.name, sector: localNse.sector, market: 'NSE' };
+      }
+      if (!explicitExchange) {
+        const localBse = BSE_LIQUID_UNIVERSE.find((s) => s.name.toUpperCase().includes(upper));
+        if (localBse) {
+          return { symbol: localBse.symbol, companyName: localBse.name, sector: localBse.sector, market: 'BSE' };
+        }
+      }
     }
   }
 

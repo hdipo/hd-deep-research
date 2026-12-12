@@ -293,6 +293,8 @@ export function evaluateCorporateEvent(
   const rules: RuleCheckItem[] = [];
   const missingUnverifiedFields: string[] = [];
 
+  const isIntimationStage = record.eventStage === 'INTIMATION_ONLY';
+
   // =========================================================================
   // B. STRATEGY 1: BUYBACK (Exact 4 Backtested Rules + Dual-Action T-1 Verdict)
   // =========================================================================
@@ -317,14 +319,21 @@ export function evaluateCorporateEvent(
       factor: 'Event',
       label: '1 · Buyback Route Filter (Tender Offer Only)',
       required: 'Tender Offer (Reject Open Market)',
-      actual: offerType === 'TENDER' ? 'Tender Offer' : 'Open Market',
+      actual:
+        isIntimationStage && offerType !== 'OPEN_MARKET'
+          ? 'Meeting Pending (Trigger: Tender Offer)'
+          : offerType === 'TENDER'
+            ? 'Tender Offer'
+            : 'Open Market',
       passed: offerType === 'TENDER',
       rejectionTag: 'Open Market Buyback',
     });
 
     // 2. Offer Premium Filter: Buyback Offer Price MUST be >= 20% higher than CMP
+    //    (Held until Board Meeting Outcome during INTIMATION_ONLY stage)
     const hasOfferPrice = buybackPrice > 0;
-    if (!hasOfferPrice && strictV2) missingUnverifiedFields.push('buyback_offer_price');
+    const holdOfferForMeeting = isIntimationStage && !hasOfferPrice;
+    if (!hasOfferPrice && strictV2 && !isIntimationStage) missingUnverifiedFields.push('buyback_offer_price');
     rules.push({
       id: 'bb_spread',
       factor: 'Event',
@@ -332,9 +341,11 @@ export function evaluateCorporateEvent(
       required: `Offer Price >= ${BUYBACK_MIN_PREMIUM_PCT}% above CMP`,
       actual: hasOfferPrice
         ? `${premiumPct.toFixed(1)}% (${formatPrice(buybackPrice)} vs ${formatPrice(entryPrice)})`
-        : 'Offer Price Missing — Enter Offer Price or Run AI Audit',
+        : isIntimationStage
+          ? `Board Meeting Pending — Trigger: Tender >= ${BUYBACK_MIN_PREMIUM_PCT}% Premium`
+          : 'Offer Price Missing — Enter Offer Price or Run AI Audit',
       passed: hasOfferPrice && premiumPct >= BUYBACK_MIN_PREMIUM_PCT,
-      unverified: !hasOfferPrice && strictV2,
+      unverified: holdOfferForMeeting || (!hasOfferPrice && strictV2),
       rejectionTag: hasOfferPrice
         ? `Offer Premium < ${BUYBACK_MIN_PREMIUM_PCT}%`
         : 'Buyback Offer Price Missing',
@@ -352,27 +363,47 @@ export function evaluateCorporateEvent(
     });
 
     // 4. Pre-Rally & Volume Filter: 15D Gain <= +15%, RSI(14) <= 70, Post-Notice Vol >= 1.3x 20D Avg
+    //    During INTIMATION_ONLY: enforce 15D Gain <= +15% & RSI <= 70 now (reject already pumped stocks!),
+    //    and hold Post-Notice Vol >= 1.3x until after Board Outcome.
     const pre15Ok = ret15 !== null && ret15 <= BUYBACK_MAX_PRE_15D_GAIN_PCT;
     const rsiOk = rsiVal !== null && rsiVal <= BUYBACK_MAX_RSI_14;
     const volOk = hasVol && volMult >= BUYBACK_MIN_VOLUME_MULT;
-    const preRallyVolPassed = pre15Ok && rsiOk && volOk;
+    const preRallyVolPassed = isIntimationStage ? pre15Ok && rsiOk : pre15Ok && rsiOk && volOk;
     const preRallyVolReasons: string[] = [];
     if (ret15 === null) preRallyVolReasons.push('15D Pre-Gain N/A');
     else if (!pre15Ok) preRallyVolReasons.push(`15D Pre-Gain > +${BUYBACK_MAX_PRE_15D_GAIN_PCT}%`);
     if (rsiVal === null) preRallyVolReasons.push('RSI(14) N/A');
     else if (!rsiOk) preRallyVolReasons.push(`RSI(14) > ${BUYBACK_MAX_RSI_14}`);
-    if (!hasVol) preRallyVolReasons.push('Post-Notice Vol N/A');
-    else if (!volOk) preRallyVolReasons.push(`Volume < ${BUYBACK_MIN_VOLUME_MULT}x 20D Avg`);
+    if (!isIntimationStage) {
+      if (!hasVol) preRallyVolReasons.push('Post-Notice Vol N/A');
+      else if (!volOk) preRallyVolReasons.push(`Volume < ${BUYBACK_MIN_VOLUME_MULT}x 20D Avg`);
+    }
 
     rules.push({
       id: 'bb_pre_rally_vol',
       factor: 'Technical',
-      label: '4 · Pre-Rally & Volume Filter (15D, RSI & Vol)',
-      required: `15D <= +${BUYBACK_MAX_PRE_15D_GAIN_PCT}% · RSI <= ${BUYBACK_MAX_RSI_14} · Vol >= ${BUYBACK_MIN_VOLUME_MULT}x`,
-      actual: `${ret15 !== null ? `15D ${ret15 >= 0 ? '+' : ''}${ret15.toFixed(1)}%` : '15D N/A'} · ${rsiVal !== null ? `RSI ${rsiVal.toFixed(1)}` : 'RSI N/A'} · ${hasVol ? `Vol ${volMult.toFixed(2)}x` : 'Vol N/A'}`,
+      label: isIntimationStage
+        ? '4 · Pre-Meeting Rally & RSI Check (Vol on Outcome)'
+        : '4 · Pre-Rally & Volume Filter (15D, RSI & Vol)',
+      required: isIntimationStage
+        ? `15D <= +${BUYBACK_MAX_PRE_15D_GAIN_PCT}% · RSI <= ${BUYBACK_MAX_RSI_14} (Outcome Vol >= ${BUYBACK_MIN_VOLUME_MULT}x)`
+        : `15D <= +${BUYBACK_MAX_PRE_15D_GAIN_PCT}% · RSI <= ${BUYBACK_MAX_RSI_14} · Vol >= ${BUYBACK_MIN_VOLUME_MULT}x`,
+      actual: `${ret15 !== null ? `15D ${ret15 >= 0 ? '+' : ''}${ret15.toFixed(1)}%` : '15D N/A'} · ${rsiVal !== null ? `RSI ${rsiVal.toFixed(1)}` : 'RSI N/A'}${isIntimationStage ? ' · Vol check on Outcome' : ` · ${hasVol ? `Vol ${volMult.toFixed(2)}x` : 'Vol N/A'}`}`,
       passed: preRallyVolPassed,
       rejectionTag: preRallyVolReasons.join(' · ') || 'Pre-Rally / Volume Filter Failed',
     });
+
+    if (isIntimationStage && record.asmGsmFlag === true) {
+      rules.push({
+        id: 'pre_asm_gsm',
+        factor: 'Fundamental',
+        label: 'Pre-Check · ASM / GSM Clean',
+        required: 'No SEBI ASM Stage 2–4 / GSM surveillance',
+        actual: 'ASM / GSM Flagged',
+        passed: false,
+        rejectionTag: 'ASM / GSM Surveillance Trap',
+      });
+    }
 
     const allocatedCapitalCap = Math.min(capital, BUYBACK_MAX_INVESTMENT_CAP, maxInvestCap);
     const rawQuantityBeforeTrim = Math.floor(allocatedCapitalCap / entryPrice);
@@ -591,14 +622,19 @@ export function evaluateCorporateEvent(
     const hasRoe = typeof record.roePct === 'number' && Number.isFinite(record.roePct);
     const roeVal = hasRoe ? Number(record.roePct) : null;
 
-    // 1. Ratio Filter: Split ratio MUST be >= 5:1 (e.g., 5:1, 10:1)
+    // 1. Ratio Filter: Split ratio MUST be >= 5:1 (held until Board Outcome during INTIMATION_ONLY if ratio TBA)
+    const hasExplicitSplitRatio = Boolean(record.splitRatioLabel && record.splitRatioLabel.trim()) || (typeof record.splitFactor === 'number' && record.splitFactor > 0);
+    const holdSplitRatioForMeeting = isIntimationStage && !hasExplicitSplitRatio;
     rules.push({
       id: 'sp_ratio',
       factor: 'Event',
       label: '1 · Ratio Filter (>= 5:1)',
       required: '>= 5:1 (e.g., 5:1, 10:1)',
-      actual: record.splitRatioLabel || `${splitFactor}:1`,
-      passed: splitFactor >= SPLIT_MIN_FACTOR,
+      actual: holdSplitRatioForMeeting
+        ? 'Board Meeting Pending — Trigger: Split >= 5:1'
+        : record.splitRatioLabel || `${splitFactor}:1`,
+      passed: !holdSplitRatioForMeeting && splitFactor >= SPLIT_MIN_FACTOR,
+      unverified: holdSplitRatioForMeeting,
       rejectionTag: 'Split Ratio < 5:1',
     });
 
@@ -639,14 +675,19 @@ export function evaluateCorporateEvent(
       rejectionTag: preRallyRejection,
     });
 
-    // 4. Volume Confirmation Filter: Post-announcement volume spike >= 1.5x vs 20D avg (1–3 days of notice)
+    // 4. Volume Confirmation Filter: Post-announcement volume spike >= 1.5x vs 20D avg (held until Board Outcome during INTIMATION_ONLY)
     rules.push({
       id: 'sb_volume_spike',
       factor: 'Price Action',
       label: '4 · Volume Confirmation Filter (1–3D Post-Notice)',
       required: `>= ${BONUS_SPLIT_MIN_VOLUME_MULT}x 20-Day Avg Volume`,
-      actual: hasVol ? `${volMult.toFixed(2)}x 20D Avg Vol` : 'Volume Spike N/A',
-      passed: hasVol && volMult >= BONUS_SPLIT_MIN_VOLUME_MULT,
+      actual: isIntimationStage
+        ? `Outcome ke baad check hoga (Trigger >= ${BONUS_SPLIT_MIN_VOLUME_MULT}x)`
+        : hasVol
+          ? `${volMult.toFixed(2)}x 20D Avg Vol`
+          : 'Volume Spike N/A',
+      passed: !isIntimationStage && hasVol && volMult >= BONUS_SPLIT_MIN_VOLUME_MULT,
+      unverified: isIntimationStage,
       rejectionTag: hasVol
         ? `Volume Spike < ${BONUS_SPLIT_MIN_VOLUME_MULT}x 20D Avg`
         : 'Volume Data N/A',
@@ -660,8 +701,21 @@ export function evaluateCorporateEvent(
       required: 'ROE > 0%',
       actual: roeVal !== null ? `ROE ${roeVal.toFixed(1)}%` : 'ROE N/A',
       passed: roeVal !== null && roeVal > BONUS_MIN_ROE_PCT,
+      unverified: isIntimationStage && roeVal === null,
       rejectionTag: roeVal !== null ? 'ROE <= 0%' : 'ROE Data N/A',
     });
+
+    if (isIntimationStage && record.asmGsmFlag === true) {
+      rules.push({
+        id: 'pre_asm_gsm',
+        factor: 'Fundamental',
+        label: 'Pre-Check · ASM / GSM Clean',
+        required: 'No SEBI ASM Stage 2–4 / GSM surveillance',
+        actual: 'ASM / GSM Flagged',
+        passed: false,
+        rejectionTag: 'ASM / GSM Surveillance Trap',
+      });
+    }
 
     const baseCap = Math.min(capital, round2(capital * (allocPct / 100)), maxInvestCap);
     const allocatedCapitalCap = bearishRegime ? round2(baseCap * 0.5) : baseCap;
@@ -834,14 +888,19 @@ export function evaluateCorporateEvent(
   const hasRoe = typeof record.roePct === 'number' && Number.isFinite(record.roePct);
   const roeVal = hasRoe ? Number(record.roePct) : null;
 
-  // 1. Ratio Filter: Bonus ratio MUST be >= 5:1 (e.g., 5:1, 10:1)
+  // 1. Ratio Filter: Bonus ratio MUST be >= 5:1 (held until Board Outcome during INTIMATION_ONLY if ratio TBA)
+  const hasExplicitBonusRatio = Boolean(record.bonusRatioLabel && record.bonusRatioLabel.trim()) || (typeof record.bonusRatioValue === 'number' && record.bonusRatioValue > 0);
+  const holdBonusRatioForMeeting = isIntimationStage && !hasExplicitBonusRatio;
   rules.push({
     id: 'bn_ratio',
     factor: 'Event',
     label: '1 · Ratio Filter (>= 5:1)',
     required: '>= 5:1 (e.g., 5:1, 10:1)',
-    actual: record.bonusRatioLabel || `${bonusVal}:1`,
-    passed: bonusVal >= BONUS_MIN_RATIO_VALUE,
+    actual: holdBonusRatioForMeeting
+      ? 'Board Meeting Pending — Trigger: Bonus >= 5:1'
+      : record.bonusRatioLabel || `${bonusVal}:1`,
+    passed: !holdBonusRatioForMeeting && bonusVal >= BONUS_MIN_RATIO_VALUE,
+    unverified: holdBonusRatioForMeeting,
     rejectionTag: 'Bonus Ratio < 5:1',
   });
 
@@ -882,14 +941,19 @@ export function evaluateCorporateEvent(
     rejectionTag: preRallyRejection,
   });
 
-  // 4. Volume Confirmation Filter: Post-announcement volume spike >= 1.5x vs 20D avg (1–3 days of notice)
+  // 4. Volume Confirmation Filter: Post-announcement volume spike >= 1.5x vs 20D avg (held until Board Outcome during INTIMATION_ONLY)
   rules.push({
     id: 'sb_volume_spike',
     factor: 'Price Action',
     label: '4 · Volume Confirmation Filter (1–3D Post-Notice)',
     required: `>= ${BONUS_SPLIT_MIN_VOLUME_MULT}x 20-Day Avg Volume`,
-    actual: hasVol ? `${volMult.toFixed(2)}x 20D Avg Vol` : 'Volume Spike N/A',
-    passed: hasVol && volMult >= BONUS_SPLIT_MIN_VOLUME_MULT,
+    actual: isIntimationStage
+      ? `Outcome ke baad check hoga (Trigger >= ${BONUS_SPLIT_MIN_VOLUME_MULT}x)`
+      : hasVol
+        ? `${volMult.toFixed(2)}x 20D Avg Vol`
+        : 'Volume Spike N/A',
+    passed: !isIntimationStage && hasVol && volMult >= BONUS_SPLIT_MIN_VOLUME_MULT,
+    unverified: isIntimationStage,
     rejectionTag: hasVol
       ? `Volume Spike < ${BONUS_SPLIT_MIN_VOLUME_MULT}x 20D Avg`
       : 'Volume Data N/A',
@@ -903,8 +967,21 @@ export function evaluateCorporateEvent(
     required: 'ROE > 0%',
     actual: roeVal !== null ? `ROE ${roeVal.toFixed(1)}%` : 'ROE N/A',
     passed: roeVal !== null && roeVal > BONUS_MIN_ROE_PCT,
+    unverified: isIntimationStage && roeVal === null,
     rejectionTag: roeVal !== null ? 'ROE <= 0%' : 'ROE Data N/A',
   });
+
+  if (isIntimationStage && record.asmGsmFlag === true) {
+    rules.push({
+      id: 'pre_asm_gsm',
+      factor: 'Fundamental',
+      label: 'Pre-Check · ASM / GSM Clean',
+      required: 'No SEBI ASM Stage 2–4 / GSM surveillance',
+      actual: 'ASM / GSM Flagged',
+      passed: false,
+      rejectionTag: 'ASM / GSM Surveillance Trap',
+    });
+  }
 
   const baseCap = Math.min(capital, round2(capital * (allocPct / 100)), maxInvestCap);
   const allocatedCapitalCap = bearishRegime ? round2(baseCap * 0.5) : baseCap;

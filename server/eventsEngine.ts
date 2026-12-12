@@ -329,7 +329,7 @@ async function fetchBseV2Filings(params: {
 
     const resolved = resolveSymbolInfo('', longName || rawSub.split(' - ')[0] || '', params.niftySet);
     const title = cleanBseSubject(rawSub, resolved.companyName);
-    const dateIso =
+    const filingDateIso =
       parseExchangeDateToIso(row.NEWS_DT) ||
       parseExchangeDateToIso(row.DT_TM) ||
       params.todayIstIso;
@@ -338,6 +338,11 @@ async function fetchBseV2Filings(params: {
     const isIntimationOnly =
       params.strCat === 'Board Meeting' &&
       !/\b(outcome|approved|recommend|record\s+date|ex[-\s]?date)\b/i.test(`${title} ${detailRaw}`);
+
+    const scheduledMeetingIso = isIntimationOnly
+      ? extractScheduledBoardMeetingDateIso(`${title} ${detailRaw}`, filingDateIso)
+      : null;
+    const dateIso = scheduledMeetingIso || filingDateIso;
 
     const finalCategory: MarketEventCategory = isIntimationOnly ? 'BOARD_MEETING' : matched.category;
 
@@ -366,6 +371,83 @@ async function fetchBseV2Filings(params: {
     });
   }
   return items;
+}
+
+const LONG_MONTH_MAP: Record<string, string> = {
+  jan: '01', january: '01',
+  feb: '02', february: '02',
+  mar: '03', march: '03',
+  apr: '04', april: '04',
+  may: '05',
+  jun: '06', june: '06',
+  jul: '07', july: '07',
+  aug: '08', august: '08',
+  sep: '09', sept: '09', september: '09',
+  oct: '10', october: '10',
+  nov: '11', november: '11',
+  dec: '12', december: '12',
+};
+
+/**
+ * Extracts the exact scheduled Board Meeting Date from BSE intimation text
+ * (e.g. "scheduled on 12/12/2026" or "To Be Held On December 12, 2026").
+ */
+export function extractScheduledBoardMeetingDateIso(
+  text: string,
+  filingDateIso: string
+): string | null {
+  const raw = String(text || '');
+  if (!raw) return null;
+
+  const isPlausibleMeetingDate = (iso: string): boolean => {
+    const mMs = Date.parse(`${iso}T00:00:00Z`);
+    const fMs = Date.parse(`${filingDateIso}T00:00:00Z`);
+    if (Number.isNaN(mMs) || Number.isNaN(fMs)) return false;
+    const diffDays = (mMs - fMs) / 86_400_000;
+    return diffDays >= -2 && diffDays <= 45;
+  };
+
+  // Pattern 1: "scheduled on DD/MM/YYYY" or "held on DD-MM-YYYY"
+  const dmyMatch = raw.match(
+    /(?:scheduled\s+(?:to\s+be\s+held\s+)?on|held\s+on|meeting\s+(?:is\s+)?on)\s+(\d{1,2})[/.-](\d{1,2})[/.-](20\d{2})/i
+  );
+  if (dmyMatch) {
+    const dd = Number(dmyMatch[1]);
+    const mm = Number(dmyMatch[2]);
+    const yyyy = dmyMatch[3];
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      const iso = `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+      if (isPlausibleMeetingDate(iso)) return iso;
+    }
+  }
+
+  // Pattern 2: "December 12, 2026" / "Dec 12 2026"
+  const mdyMatch = raw.match(
+    /(?:scheduled\s+(?:to\s+be\s+held\s+)?on|held\s+on|meeting\s+(?:is\s+)?on)\s+(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})/i
+  );
+  if (mdyMatch) {
+    const mm = LONG_MONTH_MAP[mdyMatch[1].toLowerCase()];
+    const dd = Number(mdyMatch[2]);
+    if (mm && dd >= 1 && dd <= 31) {
+      const iso = `${mdyMatch[3]}-${mm}-${String(dd).padStart(2, '0')}`;
+      if (isPlausibleMeetingDate(iso)) return iso;
+    }
+  }
+
+  // Pattern 3: "12 December 2026" / "12th Dec, 2026"
+  const dMonYMatch = raw.match(
+    /(?:scheduled\s+(?:to\s+be\s+held\s+)?on|held\s+on|meeting\s+(?:is\s+)?on)\s+(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9}),?\s+(20\d{2})/i
+  );
+  if (dMonYMatch) {
+    const dd = Number(dMonYMatch[1]);
+    const mm = LONG_MONTH_MAP[dMonYMatch[2].toLowerCase()];
+    if (mm && dd >= 1 && dd <= 31) {
+      const iso = `${dMonYMatch[3]}-${mm}-${String(dd).padStart(2, '0')}`;
+      if (isPlausibleMeetingDate(iso)) return iso;
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -459,7 +541,7 @@ export async function fetchMarketEventsCalendar(options?: {
   inflightFetch = (async () => {
     const ist = getIstClock(nowMs);
     const todayIstIso = ist.dateIso;
-    const from7dIso = addDaysIstIso(todayIstIso, -7);
+    const from12dIso = addDaysIstIso(todayIstIso, -12);
     const from10dIso = addDaysIstIso(todayIstIso, -10);
 
     const niftyUniverse = getOfficialNifty500Stocks();
@@ -478,7 +560,7 @@ export async function fetchMarketEventsCalendar(options?: {
       }),
       fetchBseV2Filings({
         strCat: 'Board Meeting',
-        fromIso: from7dIso,
+        fromIso: from12dIso,
         toIso: todayIstIso,
         todayIstIso,
         niftySet,

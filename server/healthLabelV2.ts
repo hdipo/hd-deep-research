@@ -367,9 +367,10 @@ export function applyManualExitToCallV2(params: {
     closedAt: nowIso,
     closedDateLabel: formatShortDateIst(nowIso),
     closedPrice: exitPrice,
-    closedReason: `Manual exit ₹${exitPrice.toLocaleString('en-IN', { maximumFractionDigits: 2 })} par record hua (accuracy me count nahi hoga).`,
+    closedReason: `Aapne manually close kiya (₹${exitPrice.toLocaleString('en-IN', { maximumFractionDigits: 2 })}) — jab tak original SL / Target ya Expiry complete nahi hoti, yeh stock dobara list me nahi aayega (accuracy me count nahi hoga).`,
     liveReturnPct,
     lastCheckedAt: nowIso,
+    manualCloseRuleLockActive: true,
   };
 }
 

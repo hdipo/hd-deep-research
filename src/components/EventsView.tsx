@@ -1,14 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Radar } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import type {
   CorporateEventStage,
   EvaluatedEventTrade,
   EventV2DecisionJson,
   StrategyConfig,
 } from '../events/types';
-import { formatInr } from '../events/engine';
 import {
   applyLiveQuoteToRadarItem,
+  archiveAndPruneClosedRadarItems,
   computeRealizedExitOutcome,
   dedupeWatchlistRadarItems,
   evaluateRadarItem,
@@ -35,41 +35,13 @@ interface EventsViewProps {
 
 type EventSubView = 'radar' | 'rules';
 
-const CAPITAL_PRESETS = [
-  { label: '₹50K', value: 50_000 },
-  { label: '₹1L', value: 100_000 },
-  { label: '₹2.5L', value: 250_000 },
-  { label: '₹5L', value: 500_000 },
-  { label: '₹10L', value: 1_000_000 },
-  { label: '₹25L', value: 2_500_000 },
-];
-
-const MAX_INVEST_PRESETS = [
-  { label: '₹25K', value: 25_000 },
-  { label: '₹50K', value: 50_000 },
-  { label: '₹1L', value: 100_000 },
-  { label: '₹1.85L', value: 185_000 },
-  { label: '₹2.5L', value: 250_000 },
-];
-
 function mergeLiveBseItems(prev: FutureRadarItem[], liveItems: FutureRadarItem[]): {
   merged: FutureRadarItem[];
   addedCount: number;
 } {
   const todayIso = getTodayIso();
-  // Prune any expired WATCHLIST items (keep BOUGHT & EXITED) and strip any stale demo cards
-  const activePrev = prev.filter((p) => {
-    if (p.isSample || p.id.startsWith('radar_sample_')) return false;
-    if (
-      p.lifecycle === 'WATCHLIST' &&
-      p.recordDateConfirmed &&
-      p.record.recordOrExDate &&
-      p.record.recordOrExDate < todayIso
-    ) {
-      return false;
-    }
-    return true;
-  });
+  // Auto-archive expired WATCHLIST events into Done (EXITED) and keep all closed events for 90 days
+  const activePrev = archiveAndPruneClosedRadarItems(prev, todayIso);
 
   const existingKeys = new Set(
     activePrev.map((p) => `${p.record.symbol}_${p.record.eventType}_${p.record.recordOrExDate}`)
@@ -194,7 +166,6 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
     initialPersisted.radarItems.length === 0
   );
   const [syncStatusMessage, setSyncStatusMessage] = useState<string | null>(null);
-  const [showCapitalControls, setShowCapitalControls] = useState(false);
   const [marketRegime, setMarketRegime] = useState<EventMarketRegimeSnapshot | null>(null);
   const [aiAuditingIds, setAiAuditingIds] = useState<Record<string, boolean>>({});
   const [selectedAuditTrade, setSelectedAuditTrade] = useState<EvaluatedEventTrade | null>(null);
@@ -215,16 +186,29 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
     setIsSyncingPrices(true);
     try {
       const { quotes, marketRegime: fetchedRegime } = await fetchLiveQuotesWithRegime(
-        targetItems.map((it) => ({
-          symbol: it.record.symbol,
-          stockName: it.record.stockName,
-          exchange: it.record.exchange,
-          scripCode: it.record.bseScripCode,
-          eventType: it.record.eventType,
-          boardMeetingDate: it.record.boardMeetingDate || undefined,
-          finalApprovalDate: it.record.finalApprovalDate || undefined,
-          fallbackPrice: it.record.entryPrice,
-        })),
+        targetItems.map((it) => {
+          let corporateActionFactor: number | undefined;
+          if (it.record.eventType === 'SPLIT' && it.record.splitFactor && it.record.splitFactor > 1.05) {
+            corporateActionFactor = it.record.splitFactor;
+          } else if (
+            it.record.eventType === 'BONUS' &&
+            it.record.bonusRatioValue &&
+            it.record.bonusRatioValue > 0
+          ) {
+            corporateActionFactor = it.record.bonusRatioValue + 1;
+          }
+          return {
+            symbol: it.record.symbol,
+            stockName: it.record.stockName,
+            exchange: it.record.exchange,
+            scripCode: it.record.bseScripCode,
+            eventType: it.record.eventType,
+            corporateActionFactor,
+            boardMeetingDate: it.record.boardMeetingDate || undefined,
+            finalApprovalDate: it.record.finalApprovalDate || undefined,
+            fallbackPrice: it.record.entryPrice,
+          };
+        }),
         remoteApiBaseUrl
       );
       if (fetchedRegime) {
@@ -344,12 +328,6 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const radarAlertCount = useMemo(() => {
-    const today = getTodayIso();
-    return radarItems.filter((it) => !it.isSample && evaluateRadarItem(it, config, today).isExitAlert)
-      .length;
-  }, [radarItems, config]);
 
   // === Radar Handlers ===
   const handleAddOrUpdateRadarItem = (item: FutureRadarItem) => {
@@ -521,322 +499,18 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
     }
   };
 
-  const navItems: Array<{
-    id: EventSubView;
-    label: string;
-    icon: React.ReactNode;
-    badge?: number;
-  }> = [
-    {
-      id: 'radar',
-      label: 'Live Radar',
-      icon: <Radar className="w-3.5 h-3.5" />,
-      badge: radarAlertCount > 0 ? radarAlertCount : undefined,
-    },
-    {
-      id: 'rules',
-      label: 'Rules & Tax',
-      icon: <BookOpen className="w-3.5 h-3.5" />,
-    },
-  ];
-
   return (
-    <div className="space-y-3.5">
-      {/* Compact Header, Clean 2-Tab Navigation & Collapsible Capital Bar */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-3.5 sm:p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h1 className="text-lg sm:text-xl font-display font-bold tracking-tight text-slate-900 dark:text-white">
-                {lang === 'hinglish' ? 'Event Trade Radar (V2)' : 'Corporate Event Radar (V2)'}
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                All-India 4,500+ NSE &amp; BSE · Buyback · Stock Split · Bonus Issue
-              </p>
-            </div>
-
-            {/* Compact Hinglish / EN Toggle */}
-            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-[#0B0F17] shrink-0 sm:hidden">
-              <button
-                type="button"
-                onClick={() => setLang('hinglish')}
-                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                  lang === 'hinglish'
-                    ? 'bg-blue-700 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Hinglish
-              </button>
-              <button
-                type="button"
-                onClick={() => setLang('english')}
-                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                  lang === 'english'
-                    ? 'bg-blue-700 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                EN
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {/* Clean 2-Tab Sub-Navigation */}
-            <nav
-              aria-label="Event Tab Sub-Views"
-              className="grid grid-cols-2 sm:inline-flex flex-1 sm:flex-none rounded-xl border border-slate-200 dark:border-slate-800 p-1 bg-slate-50 dark:bg-[#0B0F17] gap-1"
-            >
-              {navItems.map((item) => {
-                const active = subView === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSubView(item.id)}
-                    className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                      active
-                        ? 'bg-blue-700 text-white'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    {item.icon}
-                    <span className="truncate">{item.label}</span>
-                    {item.badge !== undefined && (
-                      <span
-                        className={`px-1 py-0.2 rounded text-[10px] font-mono font-bold ${
-                          active
-                            ? 'bg-amber-400 text-slate-950'
-                            : 'bg-amber-500 text-white'
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-
-            <div className="hidden sm:inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-[#0B0F17] shrink-0">
-              <button
-                type="button"
-                onClick={() => setLang('hinglish')}
-                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                  lang === 'hinglish'
-                    ? 'bg-blue-700 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Hinglish
-              </button>
-              <button
-                type="button"
-                onClick={() => setLang('english')}
-                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                  lang === 'english'
-                    ? 'bg-blue-700 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                EN
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* One-line Capital & Market Regime Bar */}
-        <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-600 dark:text-slate-400">
-              <span>
-                Max Invest:{' '}
-                <strong className="font-mono text-blue-700 dark:text-blue-400">
-                  {formatInr(config.maxInvestPerTrade ?? 50_000)}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Capital:{' '}
-                <strong className="font-mono text-slate-900 dark:text-white">
-                  {formatInr(config.tradingCapital)}
-                </strong>
-              </span>
-              <span aria-hidden="true" className="hidden sm:inline">·</span>
-              <span className="hidden sm:inline text-slate-500 dark:text-slate-400">
-                Per Trade:{' '}
-                {formatInr(
-                  Math.min(
-                    (config.tradingCapital * config.splitBonusAllocationPct) / 100,
-                    config.maxInvestPerTrade ?? 50_000
-                  ) * (config.marketRegimeBearish ? 0.5 : 1)
-                )}{' '}
-                ({config.splitBonusAllocationPct}%)
-              </span>
-              <span aria-hidden="true">·</span>
-              <span
-                className={`font-mono font-semibold ${
-                  config.marketRegimeBearish
-                    ? 'text-amber-700 dark:text-amber-400'
-                    : 'text-emerald-700 dark:text-emerald-400'
-                }`}
-                title={
-                  marketRegime
-                    ? marketRegime.summary
-                    : 'Market Regime (Nifty 50 & Smallcap vs 50-EMA)'
-                }
-              >
-                {config.marketRegimeBearish ? 'Bearish (-50% Split/Bonus)' : 'Bullish Regime'}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowCapitalControls((prev) => !prev)}
-              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold text-blue-700 dark:text-blue-400 transition-colors"
-            >
-              {showCapitalControls
-                ? lang === 'hinglish'
-                  ? 'Band Karein'
-                  : 'Done'
-                : lang === 'hinglish'
-                  ? 'Limit Badlein'
-                  : 'Edit Limit'}
-            </button>
-          </div>
-
-          {showCapitalControls && (
-            <div className="space-y-3 pt-1">
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between text-xs tabular-nums">
-                  <span className="font-semibold text-slate-700 dark:text-slate-300">
-                    {lang === 'hinglish' ? 'Max Invest / Trade (Limit)' : 'Max Invest per Trade'}
-                  </span>
-                  <span className="font-mono font-bold text-blue-700 dark:text-blue-400">
-                    {formatInr(config.maxInvestPerTrade ?? 50_000)}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={10_000}
-                  max={250_000}
-                  step={5_000}
-                  value={Math.min(250_000, config.maxInvestPerTrade ?? 50_000)}
-                  onChange={(e) =>
-                    setConfig((prev) => ({ ...prev, maxInvestPerTrade: Number(e.target.value) }))
-                  }
-                  aria-label="Max Invest Per Trade"
-                  className="w-full accent-blue-700 cursor-pointer"
-                />
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {MAX_INVEST_PRESETS.map((preset) => (
-                    <button
-                      key={preset.value}
-                      type="button"
-                      onClick={() =>
-                        setConfig((prev) => ({ ...prev, maxInvestPerTrade: preset.value }))
-                      }
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold border transition-colors ${
-                        (config.maxInvestPerTrade ?? 50_000) === preset.value
-                          ? 'border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-300'
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center pt-2 border-t border-slate-200/80 dark:border-slate-800">
-                <div className="lg:col-span-8 flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs tabular-nums">
-                    <span className="text-slate-600 dark:text-slate-400">Total Trading Capital</span>
-                    <span className="font-mono font-semibold text-slate-900 dark:text-white">
-                      {formatInr(config.tradingCapital)}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={50_000}
-                    max={5_000_000}
-                    step={50_000}
-                    value={Math.min(5_000_000, config.tradingCapital)}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, tradingCapital: Number(e.target.value) }))
-                    }
-                    aria-label="Trading Capital"
-                    className="w-full accent-blue-700 cursor-pointer"
-                  />
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {CAPITAL_PRESETS.map((preset) => (
-                      <button
-                        key={preset.value}
-                        type="button"
-                        onClick={() =>
-                          setConfig((prev) => ({ ...prev, tradingCapital: preset.value }))
-                        }
-                        className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold border transition-colors ${
-                          config.tradingCapital === preset.value
-                            ? 'border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-300'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="lg:col-span-4 flex flex-col gap-2 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 pt-2.5 lg:pt-0 lg:pl-4">
-                  <div className="flex items-center justify-between lg:justify-end gap-2.5">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Split / Bonus %:
-                    </span>
-                    <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-[#0B0F17]">
-                      {[20, 22, 25].map((pct) => (
-                        <button
-                          key={pct}
-                          type="button"
-                          onClick={() =>
-                            setConfig((prev) => ({ ...prev, splitBonusAllocationPct: pct }))
-                          }
-                          className={`px-2.5 py-1 rounded-md text-xs font-mono font-semibold transition-colors ${
-                            config.splitBonusAllocationPct === pct
-                              ? 'bg-blue-700 text-white'
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                          }`}
-                        >
-                          {pct}%
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <label className="flex items-center justify-between lg:justify-end gap-2 text-[11px] text-slate-600 dark:text-slate-400 cursor-pointer">
-                    <span>Bearish Regime (-50% Split/Bonus)</span>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(config.marketRegimeBearish)}
-                      onChange={(e) =>
-                        setConfig((prev) => ({ ...prev, marketRegimeBearish: e.target.checked }))
-                      }
-                      className="rounded border-slate-300 text-amber-600"
-                    />
-                  </label>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* SUB-VIEW 1: Live All-India Event Trade Radar */}
+    <div className="max-w-5xl mx-auto px-3 sm:px-5 lg:px-8 py-2.5 sm:py-4 space-y-2.5">
+      {/* SUB-VIEW 1: Live All-India Event Trade Radar (Matches Long/Swing Desk Layout) */}
       {subView === 'radar' && (
         <FutureTradeRadar
           items={radarItems}
           config={config}
           lang={lang}
+          marketRegime={marketRegime}
+          onChangeLang={setLang}
+          onUpdateConfig={setConfig}
+          onOpenRules={() => setSubView('rules')}
           onAddOrUpdateItem={handleAddOrUpdateRadarItem}
           onMarkBought={handleMarkBought}
           onMarkExited={handleMarkExited}
@@ -855,7 +529,22 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
 
       {/* SUB-VIEW 2: V2 All-India Rulebook & FY 2026-27 Tax Formula */}
       {subView === 'rules' && (
-        <StrategyRulebook lang={lang} onChangeLang={setLang} />
+        <div className="space-y-2.5">
+          <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 px-3 py-2.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setSubView('radar')}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{lang === 'hinglish' ? 'Wapas Event Radar' : 'Back to Event Radar'}</span>
+            </button>
+            <span className="text-xs font-bold text-slate-900 dark:text-white">
+              Rules &amp; FY 2026-27 Tax
+            </span>
+          </div>
+          <StrategyRulebook lang={lang} onChangeLang={setLang} />
+        </div>
       )}
 
       {/* Shared Trade Audit Drawer (7 Universal Filters + Strategy Rules Breakdown) */}

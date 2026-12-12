@@ -26,9 +26,10 @@ export interface FutureRadarItem {
   actualBuyPrice?: number;
   actualBuyDate?: string;
   actualQuantity?: number;
-  /** Filled when user clicks "Mark as Exited" */
+  /** Filled when user clicks "Mark as Exited" or auto-archived after Ex/Record Date passes (90-day retention) */
   actualExitPrice?: number;
   actualExitDate?: string;
+  autoClosedPastEvent?: boolean;
   realizedNetPnl?: number;
   realizedNetRoiPct?: number;
   realizedCost?: number;

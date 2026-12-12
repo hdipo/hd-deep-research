@@ -377,6 +377,11 @@ export function recordNewsPipelineTelemetryV1(patch: {
   schedulePersistNewsStoreToDisk();
 }
 
+export function hasIngestedForTradeDateV3(tradeDate: string): boolean {
+  hydrateNewsStoreFromDiskOnce();
+  return pipelineTelemetry.tradeDate === tradeDate && Boolean(pipelineTelemetry.lastIngestAtIso);
+}
+
 export function getPipelineStatusSnapshotV3(params?: {
   nowUtcMs?: number;
   cronSecretRaw?: string | undefined;

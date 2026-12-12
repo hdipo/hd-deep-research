@@ -44,6 +44,13 @@ import { listAllCallsV3 } from './newsCallsStore.ts';
 import { maybeRefreshOfficialNifty500InBackground } from './nifty500Universe.ts';
 import { getLockedCallsConfig } from './lockedCallsConfig.ts';
 import {
+  adjustLockedCallLevelsForSplits,
+  extractYahooSplitEvents,
+  findStructuralRegimeStartIndex,
+  reconcilePrevCloseAndDayChange,
+  type PriceSplitEvent,
+} from './priceConsistencyGuard.ts';
+import {
   applyStickyScanMergeV2,
   computeStickyLiveCountV2,
   evaluateStickyCloseOnCandlesV2,
@@ -535,11 +542,16 @@ interface YahooDailyChartPayload {
     regularMarketDayLow?: number;
   };
   timestamp?: number[];
+  events?: {
+    splits?: Record<string, unknown>;
+  };
   indicators?: {
     quote?: Array<{
+      open?: Array<number | null>;
       high?: Array<number | null>;
       low?: Array<number | null>;
       close?: Array<number | null>;
+      volume?: Array<number | null>;
     }>;
   };
 }
@@ -576,46 +588,16 @@ export function computePrevCloseAndDayChangePct(params: {
   metaPreviousClose?: number;
   metaRegularMarketChangePercent?: number;
   validBars: Array<{ dateIso: string; close: number }>;
+  splits?: PriceSplitEvent[];
 }): { prevClose: number; dayChangePct: number } {
-  const {
-    currentPrice,
-    todayIst,
-    metaPreviousClose,
-    metaRegularMarketChangePercent,
-    validBars,
-  } = params;
-
-  let lastBeforeTodayClose = 0;
-  let lastBarClose = 0;
-  let prevBarClose = 0;
-
-  for (const bar of validBars) {
-    if (!Number.isFinite(bar.close) || bar.close <= 0) continue;
-    prevBarClose = lastBarClose || bar.close;
-    lastBarClose = bar.close;
-    if (bar.dateIso < todayIst) {
-      lastBeforeTodayClose = bar.close;
-    }
-  }
-
-  let prevClose = currentPrice;
-  if (typeof metaPreviousClose === 'number' && Number.isFinite(metaPreviousClose) && metaPreviousClose > 0) {
-    prevClose = round2(metaPreviousClose);
-  } else if (lastBeforeTodayClose > 0) {
-    prevClose = round2(lastBeforeTodayClose);
-  } else if (prevBarClose > 0) {
-    prevClose = round2(prevBarClose);
-  }
-
-  const dayChangePct =
-    typeof metaRegularMarketChangePercent === 'number' &&
-    Number.isFinite(metaRegularMarketChangePercent)
-      ? round2(metaRegularMarketChangePercent)
-      : prevClose > 0
-        ? round2(((currentPrice - prevClose) / prevClose) * 100)
-        : 0;
-
-  return { prevClose, dayChangePct };
+  return reconcilePrevCloseAndDayChange({
+    currentPrice: params.currentPrice,
+    todayIst: params.todayIst,
+    metaPreviousClose: params.metaPreviousClose,
+    metaRegularMarketChangePercent: params.metaRegularMarketChangePercent,
+    validBars: params.validBars,
+    splits: params.splits,
+  });
 }
 
 /**
@@ -634,12 +616,13 @@ export function mergeYahooChartDailyCandles(params: {
   prevClose: number;
   dayChangePct: number;
   hadMissingPrimaryBars: boolean;
+  splits: PriceSplitEvent[];
 } | null {
   const active = params.primary || params.alternate;
   if (!active) return null;
 
   const extractBars = (payload: YahooDailyChartPayload | null | undefined) => {
-    const validAll: DailyCandle[] = [];
+    const validAll: Array<DailyCandle & { open?: number | null; volume?: number | null }> = [];
     const nullDatesAfterSince = new Set<string>();
     const timestamps = payload?.timestamp || [];
     const quote = payload?.indicators?.quote?.[0];
@@ -656,16 +639,20 @@ export function mergeYahooChartDailyCandles(params: {
         }
         continue;
       }
+      const rawO = quote.open?.[i];
       const rawH = quote.high?.[i];
       const rawL = quote.low?.[i];
+      const rawV = quote.volume?.[i];
       const h = typeof rawH === 'number' && Number.isFinite(rawH) && rawH > 0 ? rawH : c;
       const l = typeof rawL === 'number' && Number.isFinite(rawL) && rawL > 0 ? rawL : c;
       validAll.push({
         dateIso,
         tsMs,
+        open: typeof rawO === 'number' && Number.isFinite(rawO) && rawO > 0 ? rawO : null,
         high: round2(Math.max(h, c)),
         low: round2(Math.min(l, c)),
         close: round2(c),
+        volume: typeof rawV === 'number' && Number.isFinite(rawV) ? rawV : null,
       });
     }
     return { validAll, nullDatesAfterSince };
@@ -674,7 +661,7 @@ export function mergeYahooChartDailyCandles(params: {
   const prim = extractBars(params.primary);
   const alt = extractBars(params.alternate);
 
-  const byDateAll = new Map<string, DailyCandle>();
+  const byDateAll = new Map<string, DailyCandle & { open?: number | null; volume?: number | null }>();
   for (const bar of prim.validAll) {
     byDateAll.set(bar.dateIso, bar);
   }
@@ -684,9 +671,11 @@ export function mergeYahooChartDailyCandles(params: {
     }
   }
 
-  const allSorted = Array.from(byDateAll.values()).sort((a, b) =>
+  const allSortedRaw = Array.from(byDateAll.values()).sort((a, b) =>
     a.dateIso.localeCompare(b.dateIso)
   );
+  const { startIdx } = findStructuralRegimeStartIndex(allSortedRaw);
+  const allSorted = startIdx > 0 ? allSortedRaw.slice(startIdx) : allSortedRaw;
   const lastValidClose = allSorted.length > 0 ? allSorted[allSorted.length - 1].close : 0;
 
   const meta = params.primary?.meta || params.alternate?.meta || {};
@@ -698,6 +687,17 @@ export function mergeYahooChartDailyCandles(params: {
       : lastValidClose
   );
   if (currentPrice <= 0) return null;
+
+  const cleanByDate = new Map<string, DailyCandle>();
+  for (const bar of allSorted) {
+    cleanByDate.set(bar.dateIso, {
+      dateIso: bar.dateIso,
+      tsMs: bar.tsMs,
+      high: bar.high,
+      low: bar.low,
+      close: bar.close,
+    });
+  }
 
   // Include live intraday high/low for today when today is strictly after the call date
   if (params.todayIst > params.sinceDateStr) {
@@ -714,16 +714,16 @@ export function mergeYahooChartDailyCandles(params: {
         ? meta.regularMarketDayLow
         : currentPrice;
 
-    const existingToday = byDateAll.get(params.todayIst);
+    const existingToday = cleanByDate.get(params.todayIst);
     if (existingToday) {
-      byDateAll.set(params.todayIst, {
+      cleanByDate.set(params.todayIst, {
         ...existingToday,
         high: round2(Math.max(existingToday.high, dayH, currentPrice)),
         low: round2(Math.min(existingToday.low, dayL, currentPrice)),
         close: currentPrice,
       });
     } else if (dayH > 0 && dayL > 0 && params.primary?.meta?.regularMarketDayHigh) {
-      byDateAll.set(params.todayIst, {
+      cleanByDate.set(params.todayIst, {
         dateIso: params.todayIst,
         tsMs: Date.now(),
         high: round2(Math.max(dayH, currentPrice)),
@@ -733,11 +733,17 @@ export function mergeYahooChartDailyCandles(params: {
     }
   }
 
-  const mergedSorted = Array.from(byDateAll.values()).sort((a, b) =>
+  const mergedSorted = Array.from(cleanByDate.values()).sort((a, b) =>
     a.dateIso.localeCompare(b.dateIso)
   );
   // Only inspect candles strictly AFTER the IST call issuance date to check first-hit SL/Target cleanly
   const candles = mergedSorted.filter((b) => b.dateIso > params.sinceDateStr);
+
+  const primarySplits = extractYahooSplitEvents(params.primary?.events?.splits);
+  const splits =
+    primarySplits.length > 0
+      ? primarySplits
+      : extractYahooSplitEvents(params.alternate?.events?.splits);
 
   const { prevClose, dayChangePct } = computePrevCloseAndDayChangePct({
     currentPrice,
@@ -745,6 +751,7 @@ export function mergeYahooChartDailyCandles(params: {
     metaPreviousClose: meta.previousClose,
     metaRegularMarketChangePercent: meta.regularMarketChangePercent,
     validBars: mergedSorted,
+    splits,
   });
 
   return {
@@ -753,6 +760,7 @@ export function mergeYahooChartDailyCandles(params: {
     prevClose,
     dayChangePct,
     hadMissingPrimaryBars: prim.nullDatesAfterSince.size > 0,
+    splits,
   };
 }
 
@@ -762,7 +770,7 @@ async function fetchYahooDailyChartRaw(
 ): Promise<YahooDailyChartPayload | null> {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
     yahooSymbol
-  )}?range=${range}&interval=1d`;
+  )}?range=${range}&interval=1d&events=split`;
   try {
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/1.0)' },
@@ -787,6 +795,7 @@ async function fetchDailyCandlesSince(
   currentPrice: number;
   prevClose: number;
   dayChangePct: number;
+  splits: PriceSplitEvent[];
 } | null> {
   const cleanSym = symbol.trim().toUpperCase().replace(/\.(NS|BO)$/i, '');
   const primaryYahoo = market === 'BSE' ? `${cleanSym}.BO` : `${cleanSym}.NS`;
@@ -824,6 +833,7 @@ async function fetchDailyCandlesSince(
         currentPrice: merged.currentPrice,
         prevClose: merged.prevClose,
         dayChangePct: merged.dayChangePct,
+        splits: merged.splits,
       };
     }
 
@@ -832,6 +842,7 @@ async function fetchDailyCandlesSince(
       currentPrice: initialMerge.currentPrice,
       prevClose: initialMerge.prevClose,
       dayChangePct: initialMerge.dayChangePct,
+      splits: initialMerge.splits,
     };
   } catch {
     return null;
@@ -854,6 +865,16 @@ async function refreshActiveCallStatus(
     fetchDailyCandlesSince(call.symbol, call.market, call.calledAt),
     fetchChartMetrics(call.symbol, call.market, false),
   ]);
+
+  // If the stock underwent a verified Split or Bonus strictly AFTER call issuance,
+  // rescale Entry/SL/Target/High/Low onto the post-split scale so Yahoo's split-adjusted
+  // candles never trigger a false SL_HIT or -80% fake loss.
+  if (feed && feed.currentPrice > 0 && feed.splits.length > 0) {
+    const splitRes = adjustLockedCallLevelsForSplits(call, feed.currentPrice, feed.splits);
+    if (splitRes.adjusted) {
+      call = splitRes.call;
+    }
+  }
 
   const computeHealthLabelV2Fields = (closePrice: number, marketSessionNow: ReturnType<typeof getIndianMarketSessionState>) => {
     if (!isHealthLabelEnabled()) return {};
@@ -1675,27 +1696,29 @@ async function discoverNewHighConvictionCalls(params: {
     const above200 = m.currentPrice >= m.ema200;
 
     if (section === 'swing') {
-      // Ultra-strict Swing (1W–2M) pre-filter: clean uptrend, strict RSI 45–65 & within 3% of 20 EMA, positive momentum
+      // Ultra-strict Swing (1W–2M) pre-filter: clean bullish EMA stack, near 52W high (<=15% DD), RSI 45–65, above 20 EMA, no red breakdown
       if (!above20 || !above50 || !above200) return null;
-      if (m.ema200SlopePct < 0) return null;
+      if (m.ema20 < m.ema50 * 0.995 || m.ema50 < m.ema200 * 0.995) return null;
+      if (m.ema200SlopePct <= 0) return null;
+      if (m.drawdownFromHighPct < -15) return null;
       if (m.rsi14 < 45 || m.rsi14 > 65) return null;
       if (m.macdHist <= 0) return null;
       if (m.atrPct < 1.0 || m.atrPct > 4.6) return null;
-      if (m.ret1M < benchRet1M) return null;
-      const dist20 = m.ema20 > 0 ? Math.abs((m.currentPrice - m.ema20) / m.ema20) * 100 : 100;
-      if (dist20 > 3.0) return null;
+      if (m.ret1M < benchRet1M || m.ret3M < benchRet3M - 2) return null;
+      if (m.dayChangePct < -0.4 || m.volumeRatio < 0.85) return null;
+      const dist20 = m.ema20 > 0 ? ((m.currentPrice - m.ema20) / m.ema20) * 100 : 100;
+      if (dist20 < -0.5 || dist20 > 3.0) return null;
     } else {
-      // Ultra-strict Long Term (6M–5Y) pre-filter: proven compounder above rising 200 DMA, RSI 45–65 within 3% of 20 EMA
-      if (!above200 || m.ema200SlopePct <= 0) return null;
+      // Ultra-strict Long Term (6M–5Y) pre-filter: proven compounder in clean uptrend above 20/50/200 EMA, MACD bullish, <=16% from 52W high
+      if (!above20 || !above50 || !above200) return null;
+      if (m.ema50 < m.ema200 * 0.99 || m.ema200SlopePct <= 0) return null;
+      if (m.macdHist <= 0) return null;
       if (m.ret1Y < 8 || m.ret3Y < 20) return null;
-      if (m.drawdownFromHighPct < -22) return null;
+      if (m.drawdownFromHighPct < -16) return null;
       if (m.rsi14 < 45 || m.rsi14 > 65) return null;
-      const dist20 = m.ema20 > 0 ? Math.abs((m.currentPrice - m.ema20) / m.ema20) * 100 : 100;
-      if (dist20 > 3.0) return null;
-      // Feature-flagged V2 alignment: enforce same health flags (MACD bullish, 20/50 EMA) at call creation
-      if (isLockedHealthGuardV2Enabled()) {
-        if (!above20 || !above50 || m.macdHist <= 0) return null;
-      }
+      if (m.dayChangePct < -0.6 || m.volumeRatio < 0.75) return null;
+      const dist20 = m.ema20 > 0 ? ((m.currentPrice - m.ema20) / m.ema20) * 100 : 100;
+      if (dist20 < -0.5 || dist20 > 3.0) return null;
     }
 
     const preScore =
@@ -1997,11 +2020,18 @@ async function runLockedDeskCore(params: {
     )
   );
 
+  // Check shadow rule-completion (SL / Target / Expiry) on any MANUAL_EXIT calls still locked from re-entry
+  const refreshedClosedBucket = await mapWithConcurrency(alreadyClosedBucket, 3, (c) =>
+    isManualCloseReentryLocked(c) ? refreshManualExitRuleCooldown(c) : Promise.resolve(c)
+  );
+
   // 2. Strict 90d (Swing) / 365d (Long Term) never-disappear retention — NEVER drop any live call!
   const nowMs = Date.now();
   const cutoffMs = nowMs - retentionDays * 24 * 60 * 60 * 1000;
-  const allBucketAfterRefresh = [...refreshedActive, ...alreadyClosedBucket].filter((c) => {
+  const allBucketAfterRefresh = [...refreshedActive, ...refreshedClosedBucket].filter((c) => {
     if (!c.isClosed) return true;
+    // Never expire a MANUAL_EXIT record while its shadow rule lock is still active
+    if (isManualCloseReentryLocked(c)) return true;
     const retentionMs = c.retentionUntil ? Date.parse(c.retentionUntil) : NaN;
     if (!Number.isNaN(retentionMs) && nowMs < retentionMs) return true;
     const closedMs = Date.parse(c.closedAt || c.calledAt);
@@ -2076,8 +2106,15 @@ async function runLockedDeskCore(params: {
         }
       }
       for (const c of closedCalls) {
+        const sym = normalizeLockedSymbol(c.symbol);
+        if (!sym) continue;
+        if (c.status === 'MANUAL_EXIT') {
+          // User-closed stock stays blocked until original SL / Target / Expiry completes; once completed, immediately unlocked!
+          if (isManualCloseReentryLocked(c)) excluded.add(sym);
+          continue;
+        }
         const cms = Date.parse(c.closedAt || c.calledAt) || 0;
-        if (cms >= recentCooldownMs) excluded.add(normalizeLockedSymbol(c.symbol));
+        if (cms >= recentCooldownMs) excluded.add(sym);
       }
 
       let newlyLocked: LockedSystemCall[] = [];
@@ -2130,6 +2167,8 @@ async function runLockedDeskCore(params: {
           if (!c.isClosed) {
             latestLiveCount += 1;
             latestExcluded.add(sym);
+          } else if (c.status === 'MANUAL_EXIT') {
+            if (isManualCloseReentryLocked(c)) latestExcluded.add(sym);
           } else {
             const cms = Date.parse(c.closedAt || c.calledAt) || 0;
             if (cms >= recentCooldownMs) latestExcluded.add(sym);
@@ -2874,6 +2913,134 @@ export async function reconcileLockedCallsOnServer(params: {
 }
 
 /**
+ * Returns true when a user-closed (MANUAL_EXIT) call is still locked from re-entry
+ * because its original SL, Target, or Expiry has NOT completed yet.
+ */
+export function isManualCloseReentryLocked(call: Pick<LockedSystemCall, 'status' | 'manualCloseRuleLockActive' | 'manualCloseRuleResolvedAt'>): boolean {
+  if (call.status !== 'MANUAL_EXIT') return false;
+  if (call.manualCloseRuleResolvedAt) return false;
+  if (call.manualCloseRuleLockActive === false) return false;
+  return true;
+}
+
+/**
+ * Pure shadow evaluator for a manually closed call: checks whether the original call's
+ * SL, Target 1, Target 2, or Expiry has now completed on real daily candles / time.
+ * Once any original rule completes, `manualCloseRuleLockActive` flips to `false` so
+ * the stock becomes eligible for future scans again.
+ */
+export function evaluateManualExitRuleCooldown(params: {
+  call: LockedSystemCall;
+  candles: Array<{ dateIso: string; high: number; low: number; close: number }>;
+  currentPrice?: number;
+  splits?: PriceSplitEvent[];
+  nowMs?: number;
+}): LockedSystemCall {
+  let { call } = params;
+  if (!isManualCloseReentryLocked(call)) return call;
+
+  const nowMs = params.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  if (
+    typeof params.currentPrice === 'number' &&
+    params.currentPrice > 0 &&
+    params.splits &&
+    params.splits.length > 0
+  ) {
+    const splitRes = adjustLockedCallLevelsForSplits(call, params.currentPrice, params.splits);
+    if (splitRes.adjusted) {
+      call = splitRes.call;
+    }
+  }
+
+  let resolvedOutcome: 'SL_HIT' | 'TARGET_1_HIT' | 'TARGET_2_HIT' | 'EXPIRED' | undefined;
+  let resolvedAt: string | undefined;
+
+  for (const bar of params.candles) {
+    if (bar.low <= call.stopLoss) {
+      resolvedOutcome = 'SL_HIT';
+      resolvedAt = `${bar.dateIso}T15:30:00.000Z`;
+      break;
+    }
+    if (bar.high >= call.target2) {
+      resolvedOutcome = 'TARGET_2_HIT';
+      resolvedAt = `${bar.dateIso}T15:30:00.000Z`;
+      break;
+    }
+    if (bar.high >= call.target1) {
+      resolvedOutcome = 'TARGET_1_HIT';
+      resolvedAt = `${bar.dateIso}T15:30:00.000Z`;
+      break;
+    }
+  }
+
+  if (!resolvedOutcome && typeof params.currentPrice === 'number' && params.currentPrice > 0) {
+    if (params.currentPrice <= call.stopLoss) {
+      resolvedOutcome = 'SL_HIT';
+      resolvedAt = nowIso;
+    } else if (params.currentPrice >= call.target2) {
+      resolvedOutcome = 'TARGET_2_HIT';
+      resolvedAt = nowIso;
+    } else if (params.currentPrice >= call.target1) {
+      resolvedOutcome = 'TARGET_1_HIT';
+      resolvedAt = nowIso;
+    }
+  }
+
+  if (!resolvedOutcome) {
+    const expiryMs = Date.parse(call.expiryAt);
+    if (!Number.isNaN(expiryMs) && nowMs >= expiryMs) {
+      resolvedOutcome = 'EXPIRED';
+      resolvedAt = nowIso;
+    }
+  }
+
+  if (!resolvedOutcome) {
+    return {
+      ...call,
+      manualCloseRuleLockActive: true,
+      lastCheckedAt: nowIso,
+    };
+  }
+
+  const labelMap: Record<NonNullable<typeof resolvedOutcome>, string> = {
+    SL_HIT: 'Original SL hit',
+    TARGET_1_HIT: 'Original Target 1 hit',
+    TARGET_2_HIT: 'Original Target 2 hit',
+    EXPIRED: 'Original Expiry complete',
+  };
+
+  return {
+    ...call,
+    manualCloseRuleLockActive: false,
+    manualCloseRuleResolvedAt: resolvedAt || nowIso,
+    manualCloseRuleOutcome: resolvedOutcome,
+    closedReason: `Aapne manually close kiya tha · ${labelMap[resolvedOutcome]} (${formatShortDate(resolvedAt || nowIso)}) — ab yeh stock naye setup par dobara list me aa sakta hai.`,
+    lastCheckedAt: nowIso,
+  };
+}
+
+async function refreshManualExitRuleCooldown(call: LockedSystemCall): Promise<LockedSystemCall> {
+  if (!isManualCloseReentryLocked(call)) return call;
+  const nowMs = Date.now();
+  // Fast-path expiry check without network call if already expired
+  const expiryMs = Date.parse(call.expiryAt);
+  if (!Number.isNaN(expiryMs) && nowMs >= expiryMs) {
+    return evaluateManualExitRuleCooldown({ call, candles: [], nowMs });
+  }
+  const calledDateIso = call.calledAt.slice(0, 10);
+  const feed = await fetchDailyCandlesSince(call.symbol, call.market, calledDateIso).catch(() => null);
+  return evaluateManualExitRuleCooldown({
+    call,
+    candles: feed?.candles || [],
+    currentPrice: feed?.currentPrice,
+    splits: feed?.splits,
+    nowMs,
+  });
+}
+
+/**
  * PART 6: Persists a user-initiated MANUAL_EXIT on an OPEN call without touching any other call
  * or counting toward system accuracy win-rate.
  */
@@ -3038,9 +3205,11 @@ async function fetchCorporateActionsHistory(
     timestamp?: number[];
     indicators?: {
       quote?: Array<{
+        open?: Array<number | null>;
         high?: Array<number | null>;
         low?: Array<number | null>;
         close?: Array<number | null>;
+        volume?: Array<number | null>;
       }>;
     };
     events?: {
@@ -3081,26 +3250,40 @@ async function fetchCorporateActionsHistory(
 
     const tsList = r.timestamp || [];
     const q = r.indicators?.quote?.[0] || {};
+    const opens = q.open || [];
     const highs = q.high || [];
     const lows = q.low || [];
     const closes = q.close || [];
+    const vols = q.volume || [];
 
-    const bars: HistoricalBar[] = [];
+    const rawBars: Array<HistoricalBar & { open?: number | null; volume?: number | null }> = [];
     for (let i = 0; i < tsList.length; i++) {
       const ts = tsList[i];
       const close = closes[i];
       if (!ts || close === null || close === undefined || !Number.isFinite(close) || close <= 0) {
         continue;
       }
+      const open = opens[i] && Number.isFinite(opens[i]) ? Number(opens[i]) : null;
       const high = highs[i] && Number.isFinite(highs[i]) ? Number(highs[i]) : close;
       const low = lows[i] && Number.isFinite(lows[i]) ? Number(lows[i]) : close;
-      bars.push({
+      const volume = vols[i] !== null && vols[i] !== undefined && Number.isFinite(vols[i]) ? Number(vols[i]) : null;
+      rawBars.push({
         dateIso: new Date(ts * 1000).toISOString().slice(0, 10),
+        open,
         high,
         low,
         close,
+        volume,
       });
     }
+    // Strip pre-IRP suspended flat zero-volume cliffs so Portfolio price-match never picks stale pre-IRP prices
+    const { startIdx: corpStartIdx } = findStructuralRegimeStartIndex(rawBars);
+    const bars: HistoricalBar[] = (corpStartIdx > 0 ? rawBars.slice(corpStartIdx) : rawBars).map((b) => ({
+      dateIso: b.dateIso,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+    }));
 
     const dividends: CorporateDividendEvent[] = Object.values(r.events?.dividends || {})
       .filter((d) => d && typeof d.date === 'number' && typeof d.amount === 'number' && d.amount > 0)
@@ -3390,10 +3573,11 @@ export async function analyzePortfolioHoldings(
       const swingTrailSl = round2(
         Math.max(effectiveEntryPrice * 1.005, Math.min(m.ema20 * 0.99, p - m.atr14 * 1.4))
       );
-      const hardSwingSl = round2(
+      const rawHardSwingSl = round2(
         Math.min(effectiveEntryPrice * 0.94, Math.max(effectiveEntryPrice * 0.9, m.ema50 * 0.985))
       );
-      supportSl = pnlPct >= 5 ? swingTrailSl : hardSwingSl;
+      const hardSwingSl = round2(Math.min(rawHardSwingSl, p * 0.97));
+      supportSl = pnlPct >= 5 ? round2(Math.min(swingTrailSl, p * 0.99)) : hardSwingSl;
 
       if (
         pnlPct <= -7.5 ||
@@ -3462,7 +3646,8 @@ export async function analyzePortfolioHoldings(
       // ============================================================
       // LONG TERM (1Y+) PURPOSE LOGIC — Fundamentals + Valuation + 200 DMA
       // ============================================================
-      supportSl = round2(Math.min(m.ema200 * 0.96, risk.stopLoss));
+      const ema200Floor = m.ema200 > 0 ? m.ema200 * 0.96 : risk.stopLoss;
+      supportSl = round2(Math.min(ema200Floor, risk.stopLoss, p * 0.97));
       targetOrFairValue = valuation.fairValue;
 
       const fundamentalsBroken =

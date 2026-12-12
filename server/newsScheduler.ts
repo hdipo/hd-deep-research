@@ -8,6 +8,12 @@ import {
   resolveNewsTradeDate,
 } from './newsDeskConfig.ts';
 import {
+  extractYahooSplitEvents,
+  findStructuralRegimeStartIndex,
+  reconcilePrevCloseAndDayChange,
+  type PriceSplitEvent,
+} from './priceConsistencyGuard.ts';
+import {
   SKIP_NEWS_STATUSES_V32,
   apply0920DayRiskCapsV32,
   buildStoryHash,
@@ -29,6 +35,7 @@ import {
   computeExpiresAt90Days,
   getCallByIdV3,
   getMarketRegimeSnapshotV3,
+  hasIngestedForTradeDateV3,
   listAllCallsV3,
   listCallsForTradeDateV3,
   logRejectV3,
@@ -372,6 +379,7 @@ function resolveTrendAligned(
 type YahooChartParsed = {
   meta?: Record<string, unknown>;
   timestamp?: number[];
+  splits?: PriceSplitEvent[];
   quote?: {
     open?: Array<number | null>;
     high?: Array<number | null>;
@@ -394,9 +402,10 @@ async function fetchYahooChartRaw(
     return cached.data;
   }
 
+  const eventsParam = interval === '1d' ? '&events=split' : '';
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
     yahooSymbol
-  )}?range=${encodeURIComponent(range)}&interval=${encodeURIComponent(interval)}`;
+  )}?range=${encodeURIComponent(range)}&interval=${encodeURIComponent(interval)}${eventsParam}`;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -417,6 +426,7 @@ async function fetchYahooChartRaw(
           result?: Array<{
             meta?: Record<string, unknown>;
             timestamp?: number[];
+            events?: { splits?: Record<string, unknown> };
             indicators?: {
               quote?: Array<{
                 open?: Array<number | null>;
@@ -434,6 +444,7 @@ async function fetchYahooChartRaw(
       const parsed: YahooChartParsed = {
         meta: r.meta,
         timestamp: r.timestamp,
+        splits: extractYahooSplitEvents(r.events?.splits),
         quote: r.indicators?.quote?.[0],
       };
       yahooChartCache.set(cacheKey, { expiresAtMs: Date.now() + 30_000, data: parsed });
@@ -669,27 +680,38 @@ async function fetchLiveQuoteSnapshot(
       });
     }
   }
-  if (validDays.length < 16) return null;
+  const { startIdx: regimeStart } = findStructuralRegimeStartIndex(
+    validDays.map((d) => ({
+      dateIso: d.dateIst,
+      open: d.o,
+      high: d.h,
+      low: d.l,
+      close: d.c,
+      volume: d.v,
+    }))
+  );
+  const cleanDays = regimeStart > 0 ? validDays.slice(regimeStart) : validDays;
+  if (cleanDays.length < 16) return null;
 
-  const lastDay = validDays[validDays.length - 1];
   // Correctly distinguish pre-open (last bar = yesterday) vs live session (last bar = today)
   const prevDayIdx = resolveCompletedPrevDayIndex(
-    validDays.map((d) => d.dateIst),
+    cleanDays.map((d) => d.dateIst),
     todayIst
   );
   // CRITICAL IMMUTABILITY FIX: Compute ATR14 strictly from COMPLETED prior trading days ONLY
   // (exclude today's still-forming live intraday candle so SL/Target NEVER drift mid-session!)
-  const completedDaysForAtr = validDays.slice(0, prevDayIdx + 1);
+  const completedDaysForAtr = cleanDays.slice(0, prevDayIdx + 1);
   const atr14 = computeAtr14FromDaily(
     completedDaysForAtr.map((d) => d.h),
     completedDaysForAtr.map((d) => d.l),
     completedDaysForAtr.map((d) => d.c)
   );
-  const prevDay = validDays[Math.max(0, prevDayIdx)];
+  const lastDay = cleanDays[cleanDays.length - 1];
+  const prevDay = cleanDays[Math.max(0, prevDayIdx)];
   const tenDayIdx = Math.max(0, prevDayIdx - 10);
-  const tenDayAgoClose = validDays[tenDayIdx]?.c ?? null;
+  const tenDayAgoClose = cleanDays[tenDayIdx]?.c ?? null;
 
-  const turnovers = validDays
+  const turnovers = cleanDays
     .slice(Math.max(0, prevDayIdx - 19), prevDayIdx + 1)
     .map((d) => (d.c * d.v) / 1e7)
     .filter((t) => Number.isFinite(t) && t > 0)
@@ -703,12 +725,25 @@ async function fetchLiveQuoteSnapshot(
   const regularPrice = Number(meta.regularMarketPrice);
   const ltp = Number.isFinite(regularPrice) && regularPrice > 0 ? regularPrice : null;
 
-  const chartPrevClose = Number(meta.chartPreviousClose ?? meta.previousClose);
+  // NEVER fall back to daily.meta.chartPreviousClose (which is 2 MONTHS ago, not yesterday!)
+  const safeMetaPrevClose =
+    intraday?.meta && Number.isFinite(Number(intraday.meta.chartPreviousClose)) && Number(intraday.meta.chartPreviousClose) > 0
+      ? Number(intraday.meta.chartPreviousClose)
+      : Number.isFinite(Number(meta.previousClose)) && Number(meta.previousClose) > 0
+        ? Number(meta.previousClose)
+        : null;
+  const reconciled = reconcilePrevCloseAndDayChange({
+    currentPrice: ltp ?? prevDay.c,
+    todayIst,
+    metaPreviousClose: safeMetaPrevClose,
+    validBars: cleanDays.map((d) => ({ dateIso: d.dateIst, close: d.c })),
+    splits: daily.splits || [],
+  });
   const prevClose =
     preOpenRes?.prevClose && preOpenRes.prevClose > 0
       ? preOpenRes.prevClose
-      : Number.isFinite(chartPrevClose) && chartPrevClose > 0
-        ? chartPrevClose
+      : reconciled.prevClose > 0
+        ? reconciled.prevClose
         : prevDay.c;
 
   // NEVER fake NSE pre-open equilibrium price with yesterday's Yahoo close during 09:12-09:14!
@@ -759,7 +794,7 @@ async function fetchLiveQuoteSnapshot(
     }
   }
 
-  const avgVolSlice = validDays.slice(Math.max(0, prevDayIdx - 20), prevDayIdx);
+  const avgVolSlice = cleanDays.slice(Math.max(0, prevDayIdx - 20), prevDayIdx);
   const avgVol20 =
     avgVolSlice.reduce((acc, d) => acc + d.v, 0) / Math.max(1, avgVolSlice.length);
   const volumeSurgeRatio =
@@ -770,11 +805,11 @@ async function fetchLiveQuoteSnapshot(
   const asmSet = options?.asmGsmSymbols ?? asmRes?.symbols ?? new Set<string>();
 
   // Real Yahoo technical trend & 5-day momentum (zero extra API calls — uses existing 2mo daily bars)
-  const completedCloses = validDays.slice(0, prevDayIdx + 1).map((d) => d.c);
+  const completedCloses = cleanDays.slice(0, prevDayIdx + 1).map((d) => d.c);
   const ema20 = computeEmaFromCloses(completedCloses, 20);
   const ema50 = computeEmaFromCloses(completedCloses, Math.min(50, completedCloses.length >= 30 ? 30 : 50));
   const fiveDayAgoClose =
-    prevDayIdx >= 5 ? validDays[prevDayIdx - 5]?.c ?? null : null;
+    prevDayIdx >= 5 ? cleanDays[prevDayIdx - 5]?.c ?? null : null;
   const ret5dPct =
     typeof fiveDayAgoClose === 'number' && fiveDayAgoClose > 0 && prevDay.c > 0
       ? Number((((prevDay.c - fiveDayAgoClose) / fiveDayAgoClose) * 100).toFixed(2))
@@ -1367,6 +1402,34 @@ function tryLockSingleCandidate(params: {
   }
 
   const trendAligned = resolveTrendAligned(call.side, quote.prevClose, quote.ema20, quote.ema50);
+  const gapPctVal = typeof safety.preOpenGapPct === 'number' ? safety.preOpenGapPct : 0;
+  const dirGapPct = call.side === 'BUY' ? gapPctVal : -gapPctVal;
+  const tenDayAtrVal = typeof safety.tenDayMoveAtr === 'number' ? safety.tenDayMoveAtr : 0;
+  const slRiskPct = levels.entry > 0 ? (levels.risk / levels.entry) * 100 : 0;
+
+  // Anti-chase guard 1: Block buying stocks that ALREADY rallied >= 0.8x ATR over 10d AND gapped up >= 1.5% (exhaustion top trap)
+  if (dirGapPct >= 1.5 && tenDayAtrVal >= 0.8) {
+    return {
+      passed: false,
+      reason: `PRICED_IN: Exhaustion chase block (10D move ${tenDayAtrVal.toFixed(2)}×ATR + gap ${gapPctVal >= 0 ? '+' : ''}${gapPctVal.toFixed(2)}%)`,
+    };
+  }
+
+  // Anti-whipsaw guard 2: Block ultra-tight SL (< 1.15%) on a meaningful gap (>= 1.2%) where opening 10-min pullback sweeps SL
+  if (Math.abs(gapPctVal) >= 1.2 && slRiskPct < 1.15) {
+    return {
+      passed: false,
+      reason: `SL_TOO_TIGHT: Gap ${gapPctVal >= 0 ? '+' : ''}${gapPctVal.toFixed(2)}% par SL sirf ${slRiskPct.toFixed(2)}% hai (opening noise whipsaw risk)`,
+    };
+  }
+
+  // Anti-counter-trend guard 3: Avoid weak counter-trend gap-up spikes unless news conviction is top-tier (>= 8.0)
+  if (trendAligned === false && dirGapPct >= 1.0 && call.score < 8.0) {
+    return {
+      passed: false,
+      reason: `WEAK_TREND_TRAP: Downtrend stock me +${dirGapPct.toFixed(2)}% gap-up bounce par fade risk (score ${call.score.toFixed(1)} < 8.0)`,
+    };
+  }
 
   const rankScore = computeRankScoreV3({
     newsScore: call.score,
@@ -2039,6 +2102,18 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
     const tradeDate = ist.dateIso;
     const nowIso = new Date(nowUtcMs).toISOString();
     const m = ist.minutesOfDay;
+
+    // Cold-start overnight backfill: if server slept through 15:30–08:45 IST and zero ingest ran
+    // for today's tradeDate yet, run NIGHT_INGEST once (strictly bounded to prevDay 15:30 -> today 08:45 IST).
+    if (!params.injectedNews && !params.injectedQuotes && !hasIngestedForTradeDateV3(tradeDate)) {
+      const backfill = await runNewsTickV3({ mode: 'NIGHT_INGEST', nowUtcMs });
+      summary.ingested += backfill.summary.ingested;
+      summary.rejected += backfill.summary.rejected;
+      notes.push(
+        `Cold-start overnight backfill (PRE_OPEN): ingested ${backfill.summary.ingested} morning candidate(s) for ${tradeDate}.`
+      );
+    }
+
     const morningCalls = listCallsForTradeDateV3(tradeDate, 'MORNING');
 
     // Stage 1 (08:45–09:10): Shortlist top 15 -> DRAFT (UI hidden). Levels MUST stay null before 09:12!
@@ -2555,6 +2630,23 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
     const tradeDate = ist.dateIso;
     const nowIso = new Date(nowUtcMs).toISOString();
     const m = ist.minutesOfDay;
+
+    // Cold-start overnight backfill: if server slept through 15:30–09:14 IST and zero overnight ingest
+    // ran for today's tradeDate yet, backfill the strict overnight window (prevDay 15:30 -> today 08:45 IST)
+    // once before running the fixed-09:15-open recovery lock below.
+    if (
+      !params.injectedNews &&
+      !params.injectedQuotes &&
+      m < NEWS_DESK_CONFIG.HARD_EXIT_MIN - 5 &&
+      !hasIngestedForTradeDateV3(tradeDate)
+    ) {
+      const backfill = await runNewsTickV3({ mode: 'NIGHT_INGEST', nowUtcMs });
+      summary.ingested += backfill.summary.ingested;
+      summary.rejected += backfill.summary.rejected;
+      notes.push(
+        `Cold-start overnight backfill (MARKET): ingested ${backfill.summary.ingested} morning candidate(s) for ${tradeDate}.`
+      );
+    }
 
     // Cold-start / 09:15 confirmed-open fallback recovery:
     // If any overnight/deferred WATCHLIST or DRAFT candidates remain during live market hours

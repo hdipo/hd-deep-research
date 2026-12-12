@@ -73,6 +73,10 @@ import {
   searchIndiaStocksWithSpellCheck,
   warmUpAllIndiaStockDirectory,
 } from './server/stockSearchEngine.ts';
+import {
+  runSqglpBacktestLive,
+  runSqglpFutureScanLive,
+} from './server/sqglpBacktestEngine.ts';
 import type { NewsIntradayCall, PortfolioHolding } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -731,13 +735,22 @@ async function startServer() {
     const filePath = String(req.query.path || '').trim();
     const ref = String(req.query.ref || 'main').trim();
 
-    if (!owner || !repo || !filePath) {
-      res.status(400).json({ error: 'owner, repo, and path are required.' });
+    const safeGhIdent = (v: string) =>
+      /^[A-Za-z0-9._-]{1,100}$/.test(v) && v !== '.' && v !== '..';
+    const rawSegments = filePath.split('/').filter((s) => s.length > 0);
+    const hasUnsafeSegment =
+      rawSegments.length === 0 ||
+      filePath.includes('\\') ||
+      filePath.includes('\0') ||
+      rawSegments.some((s) => s === '.' || s === '..');
+
+    if (!owner || !repo || !filePath || !safeGhIdent(owner) || !safeGhIdent(repo) || hasUnsafeSegment) {
+      res.status(400).json({ error: 'Valid owner, repo, and repository file path are required.' });
       return;
     }
 
     try {
-      const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+      const encodedPath = rawSegments.map(encodeURIComponent).join('/');
       const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`;
       const fileRes = await fetch(url, {
         headers: {
@@ -784,8 +797,10 @@ async function startServer() {
     const repo = String(req.query.repo || '').trim();
     const branch = String(req.query.branch || 'main').trim();
 
-    if (!owner || !repo) {
-      res.status(400).json({ error: 'owner and repo are required.' });
+    const isSafeGhIdent = (v: string) =>
+      /^[A-Za-z0-9._-]{1,100}$/.test(v) && v !== '.' && v !== '..';
+    if (!owner || !repo || !isSafeGhIdent(owner) || !isSafeGhIdent(repo)) {
+      res.status(400).json({ error: 'Valid owner and repo are required.' });
       return;
     }
 
@@ -1233,6 +1248,46 @@ async function startServer() {
         sendSse(res, 'error', { message: formatGeminiError(err) });
         res.end();
       }
+    }
+  });
+
+  // SQGLP (Size, Quality, Growth, Longevity, Price) 10-Year Point-in-Time Historical Backtest
+  app.post('/api/research/sqglp-backtest', async (req, res) => {
+    try {
+      const body =
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+          ? (req.body as Record<string, unknown>)
+          : {};
+      const filterPayload =
+        body.filters && typeof body.filters === 'object' && !Array.isArray(body.filters)
+          ? body.filters
+          : body;
+      const result = await runSqglpBacktestLive(filterPayload);
+      res.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to run SQGLP 10-year historical backtest.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  // SQGLP Live Forward Scanner — Future Multibagger Picks (11/11) & Near-Miss Watchlist (9-10/11)
+  app.post('/api/research/sqglp-future-scan', async (req, res) => {
+    try {
+      const body =
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+          ? (req.body as Record<string, unknown>)
+          : {};
+      const filterPayload =
+        body.filters && typeof body.filters === 'object' && !Array.isArray(body.filters)
+          ? body.filters
+          : body;
+      const result = await runSqglpFutureScanLive(filterPayload);
+      res.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to run SQGLP live future multibagger scan.';
+      res.status(500).json({ error: message });
     }
   });
 
@@ -2532,6 +2587,7 @@ ${notes}`,
         exchange: 'NSE' | 'BSE';
         scripCode?: string;
         eventType?: 'BUYBACK' | 'SPLIT' | 'BONUS';
+        corporateActionFactor?: number;
         boardMeetingDate?: string;
         finalApprovalDate?: string;
       }> = [];
@@ -2554,6 +2610,14 @@ ${notes}`,
         const eventType =
           rawType === 'BUYBACK' || rawType === 'SPLIT' || rawType === 'BONUS'
             ? (rawType as 'BUYBACK' | 'SPLIT' | 'BONUS')
+            : undefined;
+        const rawFactor =
+          typeof entry === 'object' && entry?.corporateActionFactor != null
+            ? Number(entry.corporateActionFactor)
+            : NaN;
+        const corporateActionFactor =
+          Number.isFinite(rawFactor) && rawFactor > 1.05 && rawFactor <= 100
+            ? rawFactor
             : undefined;
         const rawBoardDate =
           typeof entry === 'object' && typeof entry?.boardMeetingDate === 'string'
@@ -2583,6 +2647,7 @@ ${notes}`,
           exchange: exch,
           scripCode,
           eventType,
+          corporateActionFactor,
           boardMeetingDate,
           finalApprovalDate,
         });
@@ -2670,6 +2735,7 @@ ${notes}`,
                   exchange: resolvedExchange,
                   eventType: t.eventType,
                   cmp,
+                  corporateActionFactor: t.corporateActionFactor ?? null,
                   overrideBoardMeetingDate: t.boardMeetingDate ?? null,
                   overrideFinalApprovalDate: t.finalApprovalDate ?? null,
                 }).catch(() => null),
@@ -2758,12 +2824,15 @@ ${notes}`,
 
               const useMilestoneMetrics =
                 t.eventType === 'SPLIT' || t.eventType === 'BONUS' || t.eventType === 'BUYBACK';
+              const hasMilestoneNoticeDate = Boolean(
+                milestone?.boardMeetingDate || milestone?.finalApprovalDate
+              );
               const avgDelivery5dPct = bseData?.avgDelivery5dPct ?? yahooExtra.avgDelivery5dPct;
-              const preAnnounce15dReturnPct =
-                (useMilestoneMetrics ? milestone?.preAnnounce15dReturnPct : null) ??
-                yahooExtra.preAnnounce15dReturnPct ??
-                bseData?.preAnnounce15dReturnPct ??
-                null;
+              const preAnnounce15dReturnPct = useMilestoneMetrics
+                ? hasMilestoneNoticeDate
+                  ? (milestone?.preAnnounce15dReturnPct ?? null)
+                  : (yahooExtra.preAnnounce15dReturnPct ?? bseData?.preAnnounce15dReturnPct ?? null)
+                : (yahooExtra.preAnnounce15dReturnPct ?? bseData?.preAnnounce15dReturnPct ?? null);
               const rsi14 =
                 (useMilestoneMetrics && typeof milestone?.preAnnounceRsi14 === 'number'
                   ? milestone.preAnnounceRsi14
@@ -2908,12 +2977,8 @@ ${notes}`,
     }
   });
 
-  // PART 6 (flag HEALTH_LABEL_ENABLED, default OFF): User-initiated MANUAL_EXIT (excluded from accuracy)
+  // User-initiated MANUAL_EXIT (excluded from accuracy; re-entry stays locked until original SL/Target/Expiry completes)
   app.post('/api/locked-calls/manual-exit', async (req, res) => {
-    if (!isHealthLabelEnabled()) {
-      res.status(403).json({ error: 'Health Label manual exit is disabled (HEALTH_LABEL_ENABLED=false).' });
-      return;
-    }
     const body = (req.body || {}) as {
       section?: string;
       market?: string;
@@ -2957,7 +3022,7 @@ ${notes}`,
 
   // Personal Portfolio Advisor (Purpose-Based: Swing 1W–2M vs Long Term 1Y+)
   app.post('/api/portfolio/analyze', async (req, res) => {
-    const body = req.body as {
+    const body = (req.body || {}) as {
       language?: 'auto' | 'en' | 'hi' | 'hinglish';
       holdings?: Array<Partial<PortfolioHolding>>;
     };

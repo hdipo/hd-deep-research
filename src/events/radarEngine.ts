@@ -22,16 +22,29 @@ import type {
 } from './radarTypes';
 
 export const EVENT_FUTURE_RADAR_STORAGE_KEY_V3 = 'event_future_radar_v3';
+export const EVENT_CLOSED_RETENTION_DAYS = 90;
 
 function round2(n: number): number {
   return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
 }
 
-/** Local system date YYYY-MM-DD */
+/** Current Indian Market (IST / Asia/Kolkata) calendar date YYYY-MM-DD */
 export function getTodayIso(now: Date = new Date()): string {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(parts)) return parts;
+  } catch {
+    // fallback below
+  }
+  const ist = new Date(now.getTime() + 330 * 60 * 1000);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(ist.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 
@@ -270,15 +283,38 @@ export function evaluateRadarItem(
     evaluated.rejectionTags = [timingRule.rejectionTag, ...evaluated.rejectionTags];
   }
 
-  // Buy Countdown Label
+  // Buy / Meeting Countdown Label
+  const isIntimationOnly = item.record.eventStage === 'INTIMATION_ONLY';
+  const meetingDateIso = item.record.boardMeetingDate || item.record.announceDate;
+  const daysUntilMeeting = meetingDateIso ? signedCalendarDays(todayIso, meetingDateIso) : null;
+
   let buyCountdownLabel: string;
   let buyCountdownTone: EvaluatedRadarItem['buyCountdownTone'];
   if (item.lifecycle === 'BOUGHT') {
     buyCountdownLabel = `BOUGHT on ${effectiveBuyDate}`;
     buyCountdownTone = 'active';
   } else if (item.lifecycle === 'EXITED') {
-    buyCountdownLabel = `EXITED on ${item.actualExitDate || effectiveSellDate}`;
+    buyCountdownLabel = item.autoClosedPastEvent
+      ? `EVENT CLOSED on ${item.actualExitDate || item.record.recordOrExDate}`
+      : `EXITED on ${item.actualExitDate || effectiveSellDate}`;
     buyCountdownTone = 'past';
+  } else if (isIntimationOnly) {
+    if (daysUntilMeeting === 0) {
+      buyCountdownLabel = 'Meeting Today — Wait Outcome';
+      buyCountdownTone = 'today';
+    } else if (daysUntilMeeting === 1) {
+      buyCountdownLabel = 'Meeting Tomorrow';
+      buyCountdownTone = 'soon';
+    } else if (typeof daysUntilMeeting === 'number' && daysUntilMeeting > 1) {
+      buyCountdownLabel = `Meeting in ${daysUntilMeeting}d`;
+      buyCountdownTone = 'soon';
+    } else if (typeof daysUntilMeeting === 'number' && daysUntilMeeting < 0) {
+      buyCountdownLabel = `Outcome Awaited (+${Math.abs(daysUntilMeeting)}d)`;
+      buyCountdownTone = 'wait';
+    } else {
+      buyCountdownLabel = 'Board Meeting Pending';
+      buyCountdownTone = 'wait';
+    }
   } else if (isEntryWindowClosed) {
     buyCountdownLabel = 'ENTRY CLOSED (Ex-Date Tomorrow / Too Late)';
     buyCountdownTone = 'past';
@@ -303,7 +339,12 @@ export function evaluateRadarItem(
   let sellCountdownLabel: string;
   let sellCountdownTone: EvaluatedRadarItem['sellCountdownTone'];
   if (item.lifecycle === 'EXITED') {
-    sellCountdownLabel = `Closed @ ${formatPrice(item.actualExitPrice ?? evaluated.effectiveExitPrice)}`;
+    const closeDateIso = item.actualExitDate || item.record.recordOrExDate || item.createdAt;
+    const daysClosed = Math.max(0, signedCalendarDays(closeDateIso, todayIso));
+    const daysLeft = Math.max(0, EVENT_CLOSED_RETENTION_DAYS - daysClosed);
+    sellCountdownLabel = item.autoClosedPastEvent
+      ? `Closed · ${daysLeft}d left in 90d list`
+      : `Closed @ ${formatPrice(item.actualExitPrice ?? evaluated.effectiveExitPrice)} · ${daysLeft}d left`;
     sellCountdownTone = 'normal';
   } else if (isEntryWindowClosed) {
     sellCountdownLabel = 'T-1 Reached (Only Existing Holders Exit @ 3:15 PM)';
@@ -1041,7 +1082,98 @@ export function applyLiveQuoteToRadarItem(
   const price = round2(livePrice);
   const ts = checkedAt || new Date().toISOString();
 
-  // For BOUGHT or EXITED trades, preserve user's actual entry price and store liveCmp for MTM tracking
+  // Helper to apply fresh milestone timeline fields (including explicit null resets to clear stale corrupted cache)
+  const applyMilestoneFields = (
+    targetRec: CorporateEventRecord,
+    tech: LiveTechnicalPatch,
+    cmpForPct: number
+  ) => {
+    if (typeof tech.boardMeetingDate === 'string' && tech.boardMeetingDate.trim()) {
+      targetRec.boardMeetingDate = tech.boardMeetingDate.trim();
+    }
+    if (typeof tech.finalApprovalDate === 'string' && tech.finalApprovalDate.trim()) {
+      targetRec.finalApprovalDate = tech.finalApprovalDate.trim();
+    }
+    if ('boardMeetingPrice' in tech) {
+      if (typeof tech.boardMeetingPrice === 'number' && tech.boardMeetingPrice > 0) {
+        targetRec.boardMeetingPrice = round2(tech.boardMeetingPrice);
+      } else if (tech.boardMeetingPrice === null) {
+        targetRec.boardMeetingPrice = null;
+      }
+    }
+    if ('finalApprovalPrice' in tech) {
+      if (typeof tech.finalApprovalPrice === 'number' && tech.finalApprovalPrice > 0) {
+        targetRec.finalApprovalPrice = round2(tech.finalApprovalPrice);
+      } else if (tech.finalApprovalPrice === null) {
+        targetRec.finalApprovalPrice = null;
+      }
+    }
+    if ('preAnnounce15dReturnPct' in tech) {
+      if (
+        typeof tech.preAnnounce15dReturnPct === 'number' &&
+        Number.isFinite(tech.preAnnounce15dReturnPct)
+      ) {
+        targetRec.preAnnounce15dReturnPct = round2(tech.preAnnounce15dReturnPct);
+      } else if (tech.preAnnounce15dReturnPct === null) {
+        targetRec.preAnnounce15dReturnPct = null;
+      }
+    }
+    if ('announceToFinalPct' in tech) {
+      if (typeof tech.announceToFinalPct === 'number' && Number.isFinite(tech.announceToFinalPct)) {
+        targetRec.announceToFinalPct = Math.round(tech.announceToFinalPct * 10) / 10;
+      } else if (tech.announceToFinalPct === null) {
+        targetRec.announceToFinalPct = null;
+      }
+    }
+    if ('finalToTodayPct' in tech) {
+      if (typeof tech.finalToTodayPct === 'number' && Number.isFinite(tech.finalToTodayPct)) {
+        targetRec.finalToTodayPct = Math.round(tech.finalToTodayPct * 10) / 10;
+      } else if (tech.finalToTodayPct === null) {
+        targetRec.finalToTodayPct = null;
+      }
+    }
+    if ('announceToTodayPct' in tech) {
+      if (typeof tech.announceToTodayPct === 'number' && Number.isFinite(tech.announceToTodayPct)) {
+        targetRec.announceToTodayPct = Math.round(tech.announceToTodayPct * 10) / 10;
+      } else if (tech.announceToTodayPct === null) {
+        targetRec.announceToTodayPct = null;
+      }
+    }
+
+    // Recompute milestone percentages consistently with cmpForPct and clear percentages when anchor price is null
+    if (typeof targetRec.finalApprovalPrice === 'number' && targetRec.finalApprovalPrice > 0) {
+      targetRec.finalToTodayPct =
+        Math.round(((cmpForPct - targetRec.finalApprovalPrice) / targetRec.finalApprovalPrice) * 1000) /
+        10;
+    } else {
+      targetRec.finalToTodayPct = null;
+    }
+    if (typeof targetRec.boardMeetingPrice === 'number' && targetRec.boardMeetingPrice > 0) {
+      targetRec.announceToTodayPct =
+        Math.round(((cmpForPct - targetRec.boardMeetingPrice) / targetRec.boardMeetingPrice) * 1000) /
+        10;
+    } else {
+      targetRec.announceToTodayPct = null;
+    }
+    if (
+      typeof targetRec.boardMeetingPrice === 'number' &&
+      targetRec.boardMeetingPrice > 0 &&
+      typeof targetRec.finalApprovalPrice === 'number' &&
+      targetRec.finalApprovalPrice > 0
+    ) {
+      targetRec.announceToFinalPct =
+        Math.round(
+          ((targetRec.finalApprovalPrice - targetRec.boardMeetingPrice) /
+            targetRec.boardMeetingPrice) *
+            1000
+        ) / 10;
+    } else {
+      targetRec.announceToFinalPct = null;
+    }
+  };
+
+  // For BOUGHT or EXITED trades, preserve user's actual entry/exit prices and store liveCmp for MTM tracking,
+  // while still refreshing historical milestone prices/percentages so corporate-action scale adjustments stay accurate
   if (item.lifecycle === 'BOUGHT' || item.lifecycle === 'EXITED') {
     let targetHitAt = item.targetHitAt;
     let slHitAt = item.slHitAt;
@@ -1063,12 +1195,32 @@ export function applyLiveQuoteToRadarItem(
         targetHitAt = ts;
       }
     }
+
+    let nextRecord = item.record;
+    if (technicals && !item.isSample) {
+      nextRecord = { ...item.record };
+      if (typeof technicals.high52W === 'number' && technicals.high52W > 0) {
+        nextRecord.high52W = round2(technicals.high52W);
+      }
+      if (
+        typeof technicals.distanceFrom52WHighPct === 'number' &&
+        Number.isFinite(technicals.distanceFrom52WHighPct)
+      ) {
+        nextRecord.distanceFrom52WHighPct = technicals.distanceFrom52WHighPct;
+      }
+      if (typeof technicals.rsi14 === 'number' && Number.isFinite(technicals.rsi14)) {
+        nextRecord.rsi14 = technicals.rsi14;
+      }
+      applyMilestoneFields(nextRecord, technicals, price);
+    }
+
     return {
       ...item,
       liveCmp: price,
       liveCmpUpdatedAt: ts,
       targetHitAt,
       slHitAt,
+      record: nextRecord,
     };
   }
 
@@ -1150,12 +1302,6 @@ export function applyLiveQuoteToRadarItem(
       if (typeof technicals.avgDelivery5dPct === 'number' && Number.isFinite(technicals.avgDelivery5dPct)) {
         nextRecord.avgDelivery5dPct = round2(technicals.avgDelivery5dPct);
       }
-      if (
-        typeof technicals.preAnnounce15dReturnPct === 'number' &&
-        Number.isFinite(technicals.preAnnounce15dReturnPct)
-      ) {
-        nextRecord.preAnnounce15dReturnPct = round2(technicals.preAnnounce15dReturnPct);
-      }
       if (typeof technicals.asmGsmFlag === 'boolean') {
         nextRecord.asmGsmFlag = technicals.asmGsmFlag;
       }
@@ -1171,27 +1317,7 @@ export function applyLiveQuoteToRadarItem(
       if (typeof technicals.healthyFreeReserves === 'boolean') {
         nextRecord.healthyFreeReserves = technicals.healthyFreeReserves;
       }
-      if (typeof technicals.boardMeetingDate === 'string' && technicals.boardMeetingDate.trim()) {
-        nextRecord.boardMeetingDate = technicals.boardMeetingDate.trim();
-      }
-      if (typeof technicals.finalApprovalDate === 'string' && technicals.finalApprovalDate.trim()) {
-        nextRecord.finalApprovalDate = technicals.finalApprovalDate.trim();
-      }
-      if (typeof technicals.boardMeetingPrice === 'number' && technicals.boardMeetingPrice > 0) {
-        nextRecord.boardMeetingPrice = round2(technicals.boardMeetingPrice);
-      }
-      if (typeof technicals.finalApprovalPrice === 'number' && technicals.finalApprovalPrice > 0) {
-        nextRecord.finalApprovalPrice = round2(technicals.finalApprovalPrice);
-      }
-      if (typeof technicals.announceToFinalPct === 'number' && Number.isFinite(technicals.announceToFinalPct)) {
-        nextRecord.announceToFinalPct = Math.round(technicals.announceToFinalPct * 10) / 10;
-      }
-      if (typeof technicals.finalToTodayPct === 'number' && Number.isFinite(technicals.finalToTodayPct)) {
-        nextRecord.finalToTodayPct = Math.round(technicals.finalToTodayPct * 10) / 10;
-      }
-      if (typeof technicals.announceToTodayPct === 'number' && Number.isFinite(technicals.announceToTodayPct)) {
-        nextRecord.announceToTodayPct = Math.round(technicals.announceToTodayPct * 10) / 10;
-      }
+      applyMilestoneFields(nextRecord, technicals, price);
       if (nextRecord.eventType === 'BUYBACK') {
         if (
           typeof technicals.buybackOfferPrice === 'number' &&
@@ -1207,33 +1333,36 @@ export function applyLiveQuoteToRadarItem(
           nextRecord.sebiRetailQuotaApplicable = technicals.buybackOfferType === 'TENDER';
         }
       }
-    } else if (nextRecord.eventType === 'BONUS' && nextRecord.high52W && nextRecord.high52W > 0) {
-      nextRecord.distanceFrom52WHighPct = round2(
-        Math.max(0, ((nextRecord.high52W - price) / nextRecord.high52W) * 100)
-      );
-    }
-
-    // Always keep Final -> Today % and Announcement -> Today % fresh with the latest live CMP
-    if (typeof nextRecord.finalApprovalPrice === 'number' && nextRecord.finalApprovalPrice > 0) {
-      nextRecord.finalToTodayPct =
-        Math.round(((price - nextRecord.finalApprovalPrice) / nextRecord.finalApprovalPrice) * 1000) / 10;
-    }
-    if (typeof nextRecord.boardMeetingPrice === 'number' && nextRecord.boardMeetingPrice > 0) {
-      nextRecord.announceToTodayPct =
-        Math.round(((price - nextRecord.boardMeetingPrice) / nextRecord.boardMeetingPrice) * 1000) / 10;
-    }
-    if (
-      typeof nextRecord.boardMeetingPrice === 'number' &&
-      nextRecord.boardMeetingPrice > 0 &&
-      typeof nextRecord.finalApprovalPrice === 'number' &&
-      nextRecord.finalApprovalPrice > 0
-    ) {
-      nextRecord.announceToFinalPct =
-        Math.round(
-          ((nextRecord.finalApprovalPrice - nextRecord.boardMeetingPrice) /
-            nextRecord.boardMeetingPrice) *
-            1000
-        ) / 10;
+    } else {
+      if (nextRecord.eventType === 'BONUS' && nextRecord.high52W && nextRecord.high52W > 0) {
+        nextRecord.distanceFrom52WHighPct = round2(
+          Math.max(0, ((nextRecord.high52W - price) / nextRecord.high52W) * 100)
+        );
+      }
+      // Keep Final -> Today % and Announcement -> Today % fresh when quote-only refresh runs without technicals
+      if (typeof nextRecord.finalApprovalPrice === 'number' && nextRecord.finalApprovalPrice > 0) {
+        nextRecord.finalToTodayPct =
+          Math.round(((price - nextRecord.finalApprovalPrice) / nextRecord.finalApprovalPrice) * 1000) /
+          10;
+      }
+      if (typeof nextRecord.boardMeetingPrice === 'number' && nextRecord.boardMeetingPrice > 0) {
+        nextRecord.announceToTodayPct =
+          Math.round(((price - nextRecord.boardMeetingPrice) / nextRecord.boardMeetingPrice) * 1000) /
+          10;
+      }
+      if (
+        typeof nextRecord.boardMeetingPrice === 'number' &&
+        nextRecord.boardMeetingPrice > 0 &&
+        typeof nextRecord.finalApprovalPrice === 'number' &&
+        nextRecord.finalApprovalPrice > 0
+      ) {
+        nextRecord.announceToFinalPct =
+          Math.round(
+            ((nextRecord.finalApprovalPrice - nextRecord.boardMeetingPrice) /
+              nextRecord.boardMeetingPrice) *
+              1000
+          ) / 10;
+      }
     }
   }
 
@@ -1255,15 +1384,21 @@ export function applyLiveQuoteToRadarItem(
 export function dedupeWatchlistRadarItems(items: FutureRadarItem[]): FutureRadarItem[] {
   const confirmedBySymType = new Map<string, FutureRadarItem>();
   const confirmedByScripType = new Map<string, FutureRadarItem>();
+  const approvedBySymType = new Map<string, FutureRadarItem>();
+  const approvedByScripType = new Map<string, FutureRadarItem>();
 
   for (const it of items) {
-    if (it.lifecycle !== 'WATCHLIST' || !it.recordDateConfirmed) continue;
+    if (it.lifecycle !== 'WATCHLIST') continue;
     const symKey = `${it.record.symbol.toUpperCase()}::${it.record.eventType}`;
-    if (!confirmedBySymType.has(symKey)) confirmedBySymType.set(symKey, it);
     const scrip = it.record.bseScripCode?.trim();
-    if (scrip) {
-      const scKey = `${scrip}::${it.record.eventType}`;
-      if (!confirmedByScripType.has(scKey)) confirmedByScripType.set(scKey, it);
+    const scKey = scrip ? `${scrip}::${it.record.eventType}` : '';
+    if (it.recordDateConfirmed) {
+      if (!confirmedBySymType.has(symKey)) confirmedBySymType.set(symKey, it);
+      if (scKey && !confirmedByScripType.has(scKey)) confirmedByScripType.set(scKey, it);
+    }
+    if (it.record.eventStage && it.record.eventStage !== 'INTIMATION_ONLY') {
+      if (!approvedBySymType.has(symKey)) approvedBySymType.set(symKey, it);
+      if (scKey && !approvedByScripType.has(scKey)) approvedByScripType.set(scKey, it);
     }
   }
 
@@ -1283,6 +1418,18 @@ export function dedupeWatchlistRadarItems(items: FutureRadarItem[]): FutureRadar
     const scrip = it.record.bseScripCode?.trim();
     const scKey = scrip ? `${scrip}::${it.record.eventType}` : '';
     const isAutoSyncedBse = it.id.startsWith('radar_bse_');
+
+    // Auto-promote: if an INTIMATION_ONLY item now has a BOARD_APPROVED or RECORD_DATE_DECLARED item, drop the old intimation!
+    if (it.record.eventStage === 'INTIMATION_ONLY' && isAutoSyncedBse) {
+      const promotedMatch =
+        (scKey ? approvedByScripType.get(scKey) : undefined) || approvedBySymType.get(symKey);
+      if (promotedMatch && promotedMatch.id !== it.id) {
+        if (it.record.sourceFilingUrl && !promotedMatch.record.sourceFilingUrl) {
+          extraPdfByTargetId.set(promotedMatch.id, it.record.sourceFilingUrl);
+        }
+        continue;
+      }
+    }
 
     if (!it.recordDateConfirmed && isAutoSyncedBse) {
       const confirmedMatch =
@@ -1331,7 +1478,76 @@ export function dedupeWatchlistRadarItems(items: FutureRadarItem[]): FutureRadar
   });
 }
 
-/** Load V3 isolated localStorage state (real live/user trades only — auto-strips old demo samples & expired watchlists) */
+/**
+ * Auto-archives past WATCHLIST events (confirmed Ex/Record Date < today) into EXITED (Done list)
+ * and retains all closed/EXITED items for 90 calendar days before pruning.
+ * Never removes active BOUGHT trades.
+ */
+export function archiveAndPruneClosedRadarItems(
+  items: FutureRadarItem[],
+  todayIso: string = getTodayIso()
+): FutureRadarItem[] {
+  const out: FutureRadarItem[] = [];
+  for (const item of items) {
+    if (!item || !item.id || !item.record) continue;
+    // Permanently strip legacy fake Demo Sample cards
+    if (item.isSample || item.id.startsWith('radar_sample_')) continue;
+
+    let nextItem = item;
+
+    // Auto-remove stale unapproved Board Meeting Intimations (> 3 calendar days past scheduled meeting date without approval)
+    if (
+      nextItem.lifecycle === 'WATCHLIST' &&
+      nextItem.record.eventStage === 'INTIMATION_ONLY' &&
+      !nextItem.recordDateConfirmed
+    ) {
+      const meetingRefIso = nextItem.record.boardMeetingDate || nextItem.record.announceDate;
+      if (meetingRefIso && /^\d{4}-\d{2}-\d{2}$/.test(meetingRefIso)) {
+        const daysPastMeeting = signedCalendarDays(meetingRefIso, todayIso);
+        if (daysPastMeeting > 3) {
+          continue;
+        }
+      }
+    }
+
+    // Move expired WATCHLIST events into EXITED (Closed/Done list) instead of deleting immediately
+    if (
+      nextItem.lifecycle === 'WATCHLIST' &&
+      nextItem.recordDateConfirmed &&
+      nextItem.record.recordOrExDate &&
+      nextItem.record.recordOrExDate < todayIso
+    ) {
+      const closedPrice =
+        typeof nextItem.liveCmp === 'number' && nextItem.liveCmp > 0
+          ? nextItem.liveCmp
+          : nextItem.record.entryPrice;
+      nextItem = {
+        ...nextItem,
+        lifecycle: 'EXITED',
+        autoClosedPastEvent: true,
+        actualExitDate: nextItem.actualExitDate || nextItem.record.recordOrExDate,
+        actualExitPrice: nextItem.actualExitPrice ?? closedPrice,
+      };
+    }
+
+    // Keep all EXITED (Closed) items for 90 calendar days from close date, then prune
+    if (nextItem.lifecycle === 'EXITED') {
+      const closeDateIso =
+        nextItem.actualExitDate || nextItem.record.recordOrExDate || nextItem.createdAt;
+      if (closeDateIso && /^\d{4}-\d{2}-\d{2}$/.test(closeDateIso)) {
+        const ageDays = signedCalendarDays(closeDateIso, todayIso);
+        if (ageDays > EVENT_CLOSED_RETENTION_DAYS) {
+          continue;
+        }
+      }
+    }
+
+    out.push(nextItem);
+  }
+  return out;
+}
+
+/** Load V3 isolated localStorage state (real live/user trades only — keeps closed events for 90 days) */
 export function loadPersistedFutureRadarState(): PersistedFutureRadarStateV3 {
   const today = getTodayIso();
   try {
@@ -1356,23 +1572,7 @@ export function loadPersistedFutureRadarState(): PersistedFutureRadarStateV3 {
             : DEFAULT_STRATEGY_CONFIG.maxInvestPerTrade,
       };
       const filteredItems = Array.isArray(parsed.radarItems)
-        ? parsed.radarItems
-            .filter((item) => {
-              if (!item || !item.id || !item.record) return false;
-              // Permanently strip legacy fake Demo Sample cards
-              if (item.isSample || item.id.startsWith('radar_sample_')) return false;
-              // Auto-prune expired watchlist items whose Ex/Record date has already passed (keep BOUGHT & EXITED)
-              if (
-                item.lifecycle === 'WATCHLIST' &&
-                item.recordDateConfirmed &&
-                item.record.recordOrExDate &&
-                item.record.recordOrExDate < today
-              ) {
-                return false;
-              }
-              return true;
-            })
-            .map((item) => {
+        ? archiveAndPruneClosedRadarItems(parsed.radarItems, today).map((item) => {
               // Auto-heal ONLY legacy pre-V2 cached BSE buybacks (never touch strictAllIndiaV2 or user-entered Offer Prices!)
               if (
                 !item.record.strictAllIndiaV2 &&

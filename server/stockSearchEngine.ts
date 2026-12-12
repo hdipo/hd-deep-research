@@ -247,6 +247,19 @@ function allowedEditDistance(len: number): number {
   return 3;
 }
 
+const FLAGSHIP_BRAND_SHORTCUTS: Record<string, string[]> = {
+  HDFCBANK: ['HDFC', 'HDFC BANK'],
+  ICICIBANK: ['ICICI', 'ICICI BANK'],
+  SBIN: ['SBI', 'STATE BANK', 'STATE BANK OF INDIA'],
+  LT: ['L&T', 'LNT', 'LARSEN', 'LARSEN AND TOUBRO'],
+  KOTAKBANK: ['KOTAK', 'KOTAK BANK'],
+  AXISBANK: ['AXIS', 'AXIS BANK'],
+  TMPV: ['TATA MOTORS', 'TATAMOTORS'],
+  ETERNAL: ['ZOMATO'],
+  BAJFINANCE: ['BAJAJ FINANCE'],
+  BAJAJFINSV: ['BAJAJ FINSERV'],
+};
+
 function buildIndexedEntries(stocks: StockDirectoryEntry[]): IndexedStockEntry[] {
   return stocks.map((stock) => {
     const symUpper = stock.symbol.toUpperCase();
@@ -257,7 +270,10 @@ function buildIndexedEntries(stocks: StockDirectoryEntry[]): IndexedStockEntry[]
     const nameWords = nameNorm
       .split(' ')
       .filter((w) => w.length >= 2 && !CORPORATE_STOP_WORDS.has(w));
-    const aliasNorms = (stock.aliases || [])
+    const mergedRawAliases = Array.from(
+      new Set([...(stock.aliases || []), ...(FLAGSHIP_BRAND_SHORTCUTS[symUpper] || [])])
+    );
+    const aliasNorms = mergedRawAliases
       .map((raw) => {
         const norm = normalizeText(raw);
         const compact = normalizeCompact(raw);
@@ -629,7 +645,7 @@ function scoreEntryAgainstQuery(
   // 2. Prefix matches (symbol, BSE code, alias, company name)
   if (entry.symNorm.startsWith(qCompact)) {
     const closeness = qCompact.length / Math.max(1, entry.symNorm.length);
-    updateBest(860 + closeness * 60, 'prefix');
+    updateBest(860 + closeness * 24, 'prefix');
   } else if (entry.bseCode && entry.bseCode.startsWith(qCompact) && /^\d+$/.test(qCompact)) {
     updateBest(850, 'prefix', `BSE ${entry.bseCode}`);
   } else if (entry.bseSymNorm && entry.bseSymNorm.startsWith(qCompact)) {

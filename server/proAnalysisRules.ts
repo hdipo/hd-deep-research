@@ -190,12 +190,23 @@ export function computeProRiskLevels(
   const swingPivot = m.pivotLows.length > 0 ? m.pivotLows[0] : m.low10;
   const preliminarySl = r2(Math.min(swingPivot, m.ema20) - 0.5 * atrRs);
   const swingLowSl = r2(m.low10 * 0.985);
-  const stopLoss = r2(Math.min(preliminarySl, swingLowSl));
+  const baseStopLoss = r2(Math.min(preliminarySl, swingLowSl));
+
+  // Long Term (6M–5Y) compounders must NOT receive ultra-tight 3–5% short-term swing SLs;
+  // anchor to 50 EMA support with at least an 8% structural cushion so normal weekly noise doesn't shake out winners.
+  const ltEma50Sl = m.ema50 > 0 ? r2(m.ema50 * 0.98 - 0.5 * atrRs) : baseStopLoss;
+  const ltMinCushionSl = r2(entryMid * 0.92);
+  const stopLoss =
+    section === 'long_term'
+      ? r2(Math.min(baseStopLoss, ltEma50Sl, ltMinCushionSl))
+      : baseStopLoss;
 
   const slLogic =
-    stopLoss <= swingLowSl && swingLowSl < preliminarySl
-      ? `10D Swing Low (${fmtCurr(m.low10, m.currency)}) × 0.985 (min 1.5% below 10D low; ATR ${fmtCurr(atrRs, m.currency)})`
-      : `min(Pivot ${fmtCurr(swingPivot, m.currency)}, 20 EMA ${fmtCurr(m.ema20, m.currency)}) − 0.5×ATR (${fmtCurr(atrRs, m.currency)})`;
+    section === 'long_term' && stopLoss < baseStopLoss
+      ? `Long Term Structural Support: min(50 EMA ${fmtCurr(m.ema50, m.currency)} − 0.5×ATR, −8% Compounder Cushion; ATR ${fmtCurr(atrRs, m.currency)})`
+      : stopLoss <= swingLowSl && swingLowSl < preliminarySl
+        ? `10D Swing Low (${fmtCurr(m.low10, m.currency)}) × 0.985 (min 1.5% below 10D low; ATR ${fmtCurr(atrRs, m.currency)})`
+        : `min(Pivot ${fmtCurr(swingPivot, m.currency)}, 20 EMA ${fmtCurr(m.ema20, m.currency)}) − 0.5×ATR (${fmtCurr(atrRs, m.currency)})`;
 
   // STEP 4: Exact Dynamic Targets from Entry_Mid & Risk
   const risk = r2(entryMid - stopLoss);

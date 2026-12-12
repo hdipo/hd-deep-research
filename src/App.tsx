@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Briefcase,
   CalendarDays,
+  Gem,
   Landmark,
   Loader2,
   Menu,
@@ -25,6 +26,7 @@ import { LockedDeskView } from './components/LockedDeskView';
 import { PortfolioPrefill, PortfolioView } from './components/PortfolioView';
 import { NewsDeskView } from './components/NewsDeskView';
 import { EventsView } from './components/EventsView';
+import { MultibaggerView } from './components/MultibaggerView';
 import { SectionIsolationBoundary } from './components/SectionIsolationBoundary';
 import { AppMenuDrawer } from './components/AppMenuDrawer';
 import { PasswordGateScreen, SessionRole } from './components/PasswordGateScreen';
@@ -58,6 +60,7 @@ const NAV_ITEMS: Array<{
   { id: 'deep_research', label: 'HD Check', shortLabel: 'Check', icon: Search },
   { id: 'swing', label: 'Swing', shortLabel: 'Swing', icon: TrendingUp },
   { id: 'long_term', label: 'Long Term', shortLabel: 'Long', icon: Landmark },
+  { id: 'multibagger', label: 'Multibagger', shortLabel: 'Multi', icon: Gem },
   { id: 'portfolio', label: 'Portfolio', shortLabel: 'Portfolio', icon: Briefcase },
   { id: 'news_desk', label: 'News', shortLabel: 'News', icon: Newspaper },
   { id: 'events', label: 'Event', shortLabel: 'Event', icon: CalendarDays },
@@ -573,7 +576,7 @@ export default function App() {
           </button>
         </div>
 
-        <nav aria-label="Trading navigation" className="flex items-center gap-6 text-sm font-medium">
+        <nav aria-label="Trading navigation" className="flex items-center gap-5 text-sm font-medium">
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (
@@ -683,6 +686,13 @@ export default function App() {
               onQuickAddPortfolio={handleQuickAddPortfolio}
             />
           </SectionIsolationBoundary>
+        ) : activeTab === 'multibagger' ? (
+          <SectionIsolationBoundary key="sec_multibagger" sectionName="Multibagger">
+            <MultibaggerView
+              remoteConfig={remoteConfig}
+              onOpenDeepResearch={handleOpenDeepResearch}
+            />
+          </SectionIsolationBoundary>
         ) : activeTab === 'portfolio' ? (
           <SectionIsolationBoundary key="sec_portfolio" sectionName="Portfolio">
             <PortfolioView
@@ -721,7 +731,7 @@ export default function App() {
         <div className="flex items-center gap-2.5">
           <span>HD Deep Research</span>
           <span aria-hidden="true">·</span>
-          <span>HD Check · Swing · Long Term · Portfolio · News · Event</span>
+          <span>HD Check · Swing · Long Term · Multibagger · Portfolio · News · Event</span>
         </div>
         <button
           type="button"
@@ -733,12 +743,12 @@ export default function App() {
         </button>
       </footer>
 
-      {/* Mobile Native Android Bottom Navigation Bar (6 clean spacious tabs) */}
+      {/* Mobile Native Android Bottom Navigation Bar (7 clean tabs) */}
       <nav
         aria-label="Trading navigation"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#131A26]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
       >
-        <div className="grid grid-cols-6 h-[62px]">
+        <div className="grid grid-cols-7 h-[62px]">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

@@ -22,6 +22,11 @@ import {
   type NewsDeskQuantConfig,
 } from './newsDeskConfig.ts';
 import {
+  extractYahooSplitEvents,
+  reconcilePrevCloseAndDayChange,
+  unixSecToIstIso,
+} from './priceConsistencyGuard.ts';
+import {
   computeTrailingSlAfterT1,
   DATA_NOT_AVAILABLE,
   isIndianTradingDay,
@@ -2489,7 +2494,7 @@ async function fetchYahooQuoteSimple(yahooSymbol: string): Promise<{
   changePct: number | null;
 } | null> {
   try {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=5d`;
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=5d&events=split`;
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(4500),
@@ -2498,10 +2503,13 @@ async function fetchYahooQuoteSimple(yahooSymbol: string): Promise<{
     const json = (await res.json()) as {
       chart?: {
         result?: Array<{
+          timestamp?: number[];
+          events?: { splits?: Record<string, unknown> };
           meta?: {
             regularMarketPrice?: number;
             chartPreviousClose?: number;
             previousClose?: number;
+            regularMarketChangePercent?: number;
             regularMarketOpen?: number;
           };
           indicators?: {
@@ -2515,37 +2523,48 @@ async function fetchYahooQuoteSimple(yahooSymbol: string): Promise<{
     };
     const r = json?.chart?.result?.[0];
     if (!r) return null;
-    const closes = (r.indicators?.quote?.[0]?.close ?? []).filter(
-      (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
-    );
+    const timestamps = r.timestamp || [];
+    const rawCloses = r.indicators?.quote?.[0]?.close ?? [];
+    const validBars: Array<{ dateIso: string; close: number }> = [];
+    for (let i = 0; i < Math.min(timestamps.length, rawCloses.length); i += 1) {
+      const c = rawCloses[i];
+      if (typeof c === 'number' && Number.isFinite(c) && c > 0) {
+        validBars.push({ dateIso: unixSecToIstIso(timestamps[i]), close: c });
+      }
+    }
     const opens = (r.indicators?.quote?.[0]?.open ?? []).filter(
       (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
     );
     const price =
       typeof r.meta?.regularMarketPrice === 'number' && r.meta.regularMarketPrice > 0
         ? r2(r.meta.regularMarketPrice)
-        : closes.length > 0
-          ? r2(closes[closes.length - 1])
+        : validBars.length > 0
+          ? r2(validBars[validBars.length - 1].close)
           : null;
-    const prevClose =
-      typeof r.meta?.previousClose === 'number' && r.meta.previousClose > 0
-        ? r2(r.meta.previousClose)
-        : closes.length >= 2
-          ? r2(closes[closes.length - 2])
-          : typeof r.meta?.chartPreviousClose === 'number' && r.meta.chartPreviousClose > 0
-            ? r2(r.meta.chartPreviousClose)
-            : null;
     const open =
       typeof r.meta?.regularMarketOpen === 'number' && r.meta.regularMarketOpen > 0
         ? r2(r.meta.regularMarketOpen)
         : opens.length > 0
           ? r2(opens[opens.length - 1])
           : null;
-    const changePct =
-      price !== null && prevClose !== null && prevClose > 0
-        ? r2(((price - prevClose) / prevClose) * 100)
-        : null;
-    return { price, open, prevClose, changePct };
+    if (price === null) {
+      return { price: null, open, prevClose: null, changePct: null };
+    }
+    const todayIst = unixSecToIstIso(Math.floor(Date.now() / 1000));
+    const { prevClose, dayChangePct } = reconcilePrevCloseAndDayChange({
+      currentPrice: price,
+      todayIst,
+      metaPreviousClose: r.meta?.previousClose,
+      metaRegularMarketChangePercent: r.meta?.regularMarketChangePercent,
+      validBars,
+      splits: extractYahooSplitEvents(r.events?.splits),
+    });
+    return {
+      price,
+      open,
+      prevClose: prevClose > 0 ? prevClose : null,
+      changePct: prevClose > 0 ? dayChangePct : null,
+    };
   } catch {
     return null;
   }

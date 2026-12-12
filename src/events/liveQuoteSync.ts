@@ -114,6 +114,7 @@ export async function fetchLiveQuotesWithRegime(
     exchange?: 'NSE' | 'BSE';
     scripCode?: string;
     eventType?: CorporateEventType;
+    corporateActionFactor?: number;
     boardMeetingDate?: string;
     finalApprovalDate?: string;
     fallbackPrice?: number;
@@ -130,6 +131,7 @@ export async function fetchLiveQuotesWithRegime(
       exchange: 'NSE' | 'BSE';
       scripCode?: string;
       eventType?: CorporateEventType;
+      corporateActionFactor?: number;
       boardMeetingDate?: string;
       finalApprovalDate?: string;
     }
@@ -147,6 +149,12 @@ export async function fetchLiveQuotesWithRegime(
         exchange: s.exchange === 'BSE' ? 'BSE' : 'NSE',
         scripCode: s.scripCode?.trim() || undefined,
         eventType: s.eventType,
+        corporateActionFactor:
+          typeof s.corporateActionFactor === 'number' &&
+          Number.isFinite(s.corporateActionFactor) &&
+          s.corporateActionFactor > 1.05
+            ? s.corporateActionFactor
+            : undefined,
         boardMeetingDate: s.boardMeetingDate?.trim() || undefined,
         finalApprovalDate: s.finalApprovalDate?.trim() || undefined,
       });
@@ -156,6 +164,14 @@ export async function fetchLiveQuotesWithRegime(
       }
       if (!prev.stockName && s.stockName?.trim()) {
         prev.stockName = s.stockName.trim();
+      }
+      if (
+        !prev.corporateActionFactor &&
+        typeof s.corporateActionFactor === 'number' &&
+        Number.isFinite(s.corporateActionFactor) &&
+        s.corporateActionFactor > 1.05
+      ) {
+        prev.corporateActionFactor = s.corporateActionFactor;
       }
     }
   }
@@ -359,12 +375,12 @@ export async function fetchLiveQuotesForSymbols(
   return quotes;
 }
 
-function extractSplitRatioFromTitle(title: string, detail = ''): string {
+function parseExplicitSplitRatio(title: string, detail = ''): string | undefined {
   const tryParse = (text: string): string | null => {
     const clean = String(text || '');
-    // Match "Rs.10/- to Re.1/-", "Rs 10 to Rs 2", "₹10/- into ₹1/-", "INR 5 to INR 1"
+    // Match "Rs.10/- to Re.1/-", "Rs 10/- Per Share To Re 1/- Per Share", "₹10/- into ₹1/-", "INR 5 to INR 1"
     const fv = clean.match(
-      /(?:rs|re|inr|₹)\.?\s*(\d+(?:\.\d+)?)\s*(?:\/-)?\s*(?:each\s+)?(?:to|into)\s*(?:rs|re|inr|₹)\.?\s*(\d+(?:\.\d+)?)/i
+      /(?:rs|re|inr|₹)\.?\s*(\d+(?:\.\d+)?)\s*(?:\/-)?\s*(?:(?:each|per\s+(?:fully\s+paid[-\s]+up\s+)?(?:equity\s+)?share)\s+)?(?:to|into)\s*(?:rs|re|inr|₹)\.?\s*(\d+(?:\.\d+)?)/i
     );
     if (fv) {
       const oldFv = Number(fv[1]);
@@ -385,10 +401,14 @@ function extractSplitRatioFromTitle(title: string, detail = ''): string {
     }
     return null;
   };
-  return tryParse(title) || tryParse(detail) || '1:2';
+  return tryParse(title) || tryParse(detail) || undefined;
 }
 
-function extractBonusRatioFromTitle(title: string, detail = ''): string {
+function extractSplitRatioFromTitle(title: string, detail = ''): string {
+  return parseExplicitSplitRatio(title, detail) || '1:2';
+}
+
+function parseExplicitBonusRatio(title: string, detail = ''): string | undefined {
   const tryParse = (text: string): string | null => {
     const clean = String(text || '');
     const colonMatches = clean.matchAll(/(?<![\d:])(\d{1,2})\s*:\s*(\d{1,2})(?![\d:])/g);
@@ -407,7 +427,11 @@ function extractBonusRatioFromTitle(title: string, detail = ''): string {
     }
     return null;
   };
-  return tryParse(title) || tryParse(detail) || '1:1';
+  return tryParse(title) || tryParse(detail) || undefined;
+}
+
+function extractBonusRatioFromTitle(title: string, detail = ''): string {
+  return parseExplicitBonusRatio(title, detail) || '1:1';
 }
 
 function extractBuybackPriceFromTitle(title: string): number {
@@ -433,6 +457,14 @@ function daysBetweenIso(fromIso: string, toIso: string): number {
   const b = Date.parse(`${toIso}T00:00:00Z`);
   if (!Number.isFinite(a) || !Number.isFinite(b)) return 999;
   return Math.round((b - a) / (24 * 60 * 60 * 1000));
+}
+
+function isBoardMeetingIntimationEvent(category: string | undefined, lowerText: string): boolean {
+  return (
+    (category === 'BOARD_MEETING' ||
+      /\b(board\s+meeting|intimation|prior\s+intimation|consider\s+and\s+approve)\b/.test(lowerText)) &&
+    !/\b(outcome|approved|record\s+date|ex[-\s]?date)\b/.test(lowerText)
+  );
 }
 
 /**
@@ -470,12 +502,13 @@ export async function fetchLiveBseUpcomingCorpActions(
   const confirmedByStockKind = new Set<string>();
   const seenFilingByStockKind = new Set<string>();
 
-  // First pass: index confirmed upcoming/today Corporate Actions so duplicate raw filings never spawn extra +25d cards
+  // First pass: index ONLY confirmed upcoming/today Corporate Actions (exclude unapproved Board Meeting intimations!)
   for (const ev of events) {
     const isUpcomingOrToday = ev.timing === 'UPCOMING' || ev.timing === 'TODAY';
     if (!isUpcomingOrToday) continue;
     if (ev.eventDateIso && ev.eventDateIso < todayIso) continue;
     const lower = `${ev.title || ''} ${ev.detail || ''}`.toLowerCase();
+    if (isBoardMeetingIntimationEvent(ev.category, lower)) continue;
     let eventType: CorporateEventType | null = null;
     if (/\bbuy\s*back\b/.test(lower)) eventType = 'BUYBACK';
     else if (/\b(split|sub[-\s]?division)\b/.test(lower)) eventType = 'SPLIT';
@@ -488,14 +521,19 @@ export async function fetchLiveBseUpcomingCorpActions(
   }
 
   for (const ev of events) {
+    const lower = `${ev.title || ''} ${ev.detail || ''}`.toLowerCase();
+    const isBoardIntimation = isBoardMeetingIntimationEvent(ev.category, lower);
     const isUpcomingOrToday = ev.timing === 'UPCOMING' || ev.timing === 'TODAY';
     const ageDays = daysBetweenIso(ev.eventDateIso, todayIso);
-    const isFreshFiling = ev.timing === 'RECENT' && ageDays >= 0 && ageDays <= 4;
-    if (!isUpcomingOrToday && !isFreshFiling) continue;
+    // Keep upcoming/today Board Meeting intimations + up to 3 days post-meeting while outcome is awaited; drop stale >3d
+    const isRecentIntimation = isBoardIntimation && ageDays >= 0 && ageDays <= 3;
+    const isFreshFiling = !isBoardIntimation && ev.timing === 'RECENT' && ageDays >= 0 && ageDays <= 4;
+    if (!isUpcomingOrToday && !isFreshFiling && !isRecentIntimation) continue;
     // Skip expired past Ex-Dates for scheduled corporate actions
-    if (isUpcomingOrToday && ev.eventDateIso && ev.eventDateIso < todayIso) continue;
+    if (!isBoardIntimation && isUpcomingOrToday && ev.eventDateIso && ev.eventDateIso < todayIso) {
+      continue;
+    }
 
-    const lower = `${ev.title || ''} ${ev.detail || ''}`.toLowerCase();
     // Strict V2 exclusions unless Split/Bonus combined with dilution (which must be flagged & HARD SKIPPED!)
     let eventType: CorporateEventType | null = null;
     if (/\bbuy\s*back\b/.test(lower)) {
@@ -520,11 +558,6 @@ export async function fetchLiveBseUpcomingCorpActions(
       /\b(qip|qualified institutional|rights\s+issue|preferential|warrants?)\b/.test(lower);
 
     // Event Stage Guard: Board Meeting Intimation without Approval/Record Date -> INTIMATION_ONLY (PRE_WATCHLIST)
-    const isBoardIntimation =
-      (ev.category === 'BOARD_MEETING' ||
-        /\b(board\s+meeting|intimation|prior\s+intimation|consider\s+and\s+approve)\b/.test(lower)) &&
-      !/\b(outcome|approved|record\s+date|ex[-\s]?date)\b/.test(lower);
-
     const eventStage: CorporateEventStage = isBoardIntimation
       ? 'INTIMATION_ONLY'
       : isFreshFiling
@@ -579,13 +612,32 @@ export async function fetchLiveBseUpcomingCorpActions(
   if (rawMatched.length === 0) return [];
 
   const { quotes } = await fetchLiveQuotesWithRegime(
-    rawMatched.map((m) => ({
-      symbol: m.symbol,
-      stockName: m.companyName,
-      exchange: m.source.toUpperCase().includes('BSE') ? 'BSE' : 'NSE',
-      scripCode: m.scripCode,
-      eventType: m.eventType,
-    })),
+    rawMatched.map((m) => {
+      let corporateActionFactor: number | undefined;
+      if (m.eventType === 'SPLIT') {
+        const ratio =
+          m.eventStage === 'INTIMATION_ONLY'
+            ? parseExplicitSplitRatio(m.title, m.detail)
+            : extractSplitRatioFromTitle(m.title, m.detail);
+        const f = ratio ? parseSplitRatioFactor(ratio) : 0;
+        if (f > 1.05) corporateActionFactor = f;
+      } else if (m.eventType === 'BONUS') {
+        const ratio =
+          m.eventStage === 'INTIMATION_ONLY'
+            ? parseExplicitBonusRatio(m.title, m.detail)
+            : extractBonusRatioFromTitle(m.title, m.detail);
+        const b = ratio ? parseBonusRatioValue(ratio) : 0;
+        if (b > 0) corporateActionFactor = b + 1;
+      }
+      return {
+        symbol: m.symbol,
+        stockName: m.companyName,
+        exchange: m.source.toUpperCase().includes('BSE') ? 'BSE' : 'NSE',
+        scripCode: m.scripCode,
+        eventType: m.eventType,
+        corporateActionFactor,
+      };
+    }),
     remoteApiBaseUrl
   );
 
@@ -610,9 +662,17 @@ export async function fetchLiveBseUpcomingCorpActions(
     const buyDate = dates.tMinus1ExitDate > todayIso ? todayIso : dates.tMinus1ExitDate;
 
     const splitRatioLabel =
-      m.eventType === 'SPLIT' ? extractSplitRatioFromTitle(m.title, m.detail) : undefined;
+      m.eventType === 'SPLIT'
+        ? m.eventStage === 'INTIMATION_ONLY'
+          ? parseExplicitSplitRatio(m.title, m.detail)
+          : extractSplitRatioFromTitle(m.title, m.detail)
+        : undefined;
     const bonusRatioLabel =
-      m.eventType === 'BONUS' ? extractBonusRatioFromTitle(m.title, m.detail) : undefined;
+      m.eventType === 'BONUS'
+        ? m.eventStage === 'INTIMATION_ONLY'
+          ? parseExplicitBonusRatio(m.title, m.detail)
+          : extractBonusRatioFromTitle(m.title, m.detail)
+        : undefined;
     const parsedTitleBuybackPrice =
       m.eventType === 'BUYBACK' ? extractBuybackPriceFromTitle(`${m.title} ${m.detail}`) : 0;
     const officialBuybackPrice =
@@ -637,7 +697,13 @@ export async function fetchLiveBseUpcomingCorpActions(
         ? q.distanceFrom52WHighPct
         : Math.round(Math.max(0, ((realHigh52W - cmp) / realHigh52W) * 100) * 10) / 10;
 
-    const id = `radar_bse_${m.symbol}_${m.eventType}_${m.isFreshFiling ? 'filing_' + m.eventDateIso : m.eventDateIso}`;
+    const idSuffix =
+      m.eventStage === 'INTIMATION_ONLY'
+        ? `bm_${m.eventDateIso}`
+        : m.isFreshFiling
+          ? `filing_${m.eventDateIso}`
+          : m.eventDateIso;
+    const id = `radar_bse_${m.symbol}_${m.eventType}_${idSuffix}`;
     const record: CorporateEventRecord = {
       id,
       stockName: m.companyName,
@@ -652,8 +718,9 @@ export async function fetchLiveBseUpcomingCorpActions(
       sourceFilingUrl: m.sourceUrl,
       announceDate: m.isFreshFiling || m.eventStage === 'INTIMATION_ONLY' ? m.eventDateIso : todayIso,
       boardMeetingDate:
-        q.boardMeetingDate ||
-        (m.eventStage === 'INTIMATION_ONLY' ? m.eventDateIso : undefined),
+        m.eventStage === 'INTIMATION_ONLY'
+          ? m.eventDateIso
+          : q.boardMeetingDate || undefined,
       finalApprovalDate:
         q.finalApprovalDate ||
         (m.isFreshFiling && m.eventStage === 'BOARD_APPROVED' ? m.eventDateIso : undefined),
@@ -677,7 +744,7 @@ export async function fetchLiveBseUpcomingCorpActions(
           : 0,
       aboveEma50: typeof q.aboveEma50 === 'boolean' ? q.aboveEma50 : false,
       aboveEma200: typeof q.aboveEma200 === 'boolean' ? q.aboveEma200 : false,
-      rsi14: typeof q.rsi14 === 'number' && Number.isFinite(q.rsi14) ? q.rsi14 : 50,
+      rsi14: typeof q.rsi14 === 'number' && Number.isFinite(q.rsi14) && q.rsi14 > 0 ? q.rsi14 : 0,
       // V2 STRICT RULE: Never guess missing fundamentals as true!
       promoterPledgePct: null,
       netProfitPositive: q.netProfitPositive ?? null,
@@ -701,9 +768,9 @@ export async function fetchLiveBseUpcomingCorpActions(
       splitRatioLabel,
       splitFactor: splitRatioLabel ? parseSplitRatioFactor(splitRatioLabel) : undefined,
       announcementVolumeMultiple:
-        typeof q.volumeMultiple === 'number' && Number.isFinite(q.volumeMultiple)
+        typeof q.volumeMultiple === 'number' && Number.isFinite(q.volumeMultiple) && q.volumeMultiple > 0
           ? q.volumeMultiple
-          : 1.0,
+          : undefined,
       closeInTop30PctRange:
         typeof q.closeInTop30PctRange === 'boolean' ? q.closeInTop30PctRange : true,
       yoyGrowthPositive: q.yoyGrowthPositive ?? null,

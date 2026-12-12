@@ -6,6 +6,7 @@ export type NavTab =
   | 'deep_research'
   | 'swing'
   | 'long_term'
+  | 'multibagger'
   | 'portfolio'
   | 'news_desk'
   | 'events';
@@ -419,6 +420,10 @@ export interface LockedSystemCall {
   healthLabelHistoryV2?: HealthLabelHistoryEntryV2[];
   // PART 7: Optional real data snapshot for Long Report/Card Display (flag REPORT_V2_ENABLED)
   reportMetaV2?: LongReportMetaV2;
+  // User Manual Close shadow rule lock: keeps symbol blocked from re-entry until original SL, Target, or Expiry completes
+  manualCloseRuleLockActive?: boolean;
+  manualCloseRuleResolvedAt?: string;
+  manualCloseRuleOutcome?: 'SL_HIT' | 'TARGET_1_HIT' | 'TARGET_2_HIT' | 'EXPIRED';
 }
 
 export interface LongReportFundamentalsV2 {
@@ -1140,6 +1145,158 @@ export interface NewsIntradayDeskResponse {
   pipelineStatus?: NewsPipelineStatusSnapshot;
   waitList?: NewsWaitItem[];
 }
+
+export interface SqglpFilterParams {
+  minMarketCapCr: number;
+  maxMarketCapCr: number;
+  minAvgRoce3Yr: number;
+  minAvgRoe3Yr: number;
+  maxDebtToEquity: number;
+  minPromoterHoldingPct: number;
+  maxPledgedPct: number;
+  minSalesCagr3Yr: number;
+  minPatCagr3Yr: number;
+  minCumCfoToPat3Yr: number;
+  minProfitableYears5Yr: number;
+  maxPegRatio: number;
+}
+
+export type SqglpBacktestStatus =
+  | 'Active Multibagger 2x+'
+  | 'Outperformer'
+  | 'Underperformer';
+
+export interface SqglpBacktestResultRow {
+  symbol: string;
+  companyName: string;
+  exchange: 'NSE' | 'BSE';
+  sector: string;
+  passedDate: string;
+  filingDate: string;
+  fiscalPeriod: string;
+  entryPrice: number;
+  entryMarketCapCr: number;
+  entryRoce3YrPct: number;
+  entryRoe3YrPct: number;
+  entryDebtToEquity: number;
+  entryPromoterHoldingPct: number;
+  entryPledgedPct: number;
+  entrySalesCagr3YrPct: number;
+  entryPatCagr3YrPct: number;
+  entryCumCfoToPat3Yr: number;
+  entryProfitableYears5Yr: number;
+  entryPeRatio: number;
+  entryPegRatio: number;
+  currentPrice: number;
+  totalReturnPct: number;
+  cagrPct: number;
+  holdingYears: number;
+  multipleX: number;
+  status: SqglpBacktestStatus;
+}
+
+export interface SqglpBacktestSummary {
+  totalStocksPassed: number;
+  universeScanned: number;
+  activeMultibaggersCount: number;
+  activeMultibaggersPct: number;
+  overallWinRatePct: number;
+  averageCagrPct: number;
+  averageTotalReturnPct: number;
+  medianCagrPct: number;
+  lookbackStartDate: string;
+  asOfDate: string;
+  liveQuotesRefreshed: number;
+}
+
+export interface SqglpBacktestResponse {
+  appliedFilters: SqglpFilterParams;
+  summary: SqglpBacktestSummary;
+  results: SqglpBacktestResultRow[];
+  methodologyNote: string;
+  generatedAt: string;
+}
+
+export type SqglpFutureCheckKey =
+  | 'size'
+  | 'roce'
+  | 'roe'
+  | 'debtToEquity'
+  | 'promoter'
+  | 'pledge'
+  | 'salesCagr'
+  | 'patCagr'
+  | 'cfoToPat'
+  | 'profitableYears'
+  | 'peg';
+
+export interface SqglpFutureCheckItem {
+  key: SqglpFutureCheckKey;
+  label: string;
+  actualText: string;
+  targetText: string;
+  passed: boolean;
+}
+
+export type SqglpFutureTier = 'Strong Future Pick (11/11)' | 'Watchlist (9-10/11)';
+
+export type SqglpFuturePassDateSource = 'historical' | 'live' | 'previous' | 'not_passed';
+
+export interface SqglpFutureCandidateRow {
+  symbol: string;
+  companyName: string;
+  exchange: 'NSE' | 'BSE';
+  sector: string;
+  latestPeriod: string;
+  latestFilingDate: string;
+  passedDate: string | null; // YYYY-MM-DD when the stock first satisfied all SQGLP filters
+  passedDateSource: SqglpFuturePassDateSource;
+  passedEntryPrice: number | null; // Split/bonus-adjusted price on passedDate (if available)
+  currentPrice: number;
+  liveMarketCapCr: number;
+  latestSalesCr: number;
+  latestPatCr: number;
+  avgRoce3YrPct: number;
+  avgRoe3YrPct: number;
+  debtToEquity: number;
+  promoterHoldingPct: number;
+  pledgedPct: number;
+  salesCagr3YrPct: number | null;
+  patCagr3YrPct: number | null;
+  cumCfoToPat3Yr: number | null;
+  profitableYears5Yr: number;
+  livePeRatio: number | null;
+  livePegRatio: number | null;
+  checksPassedCount: number;
+  totalChecks: number;
+  checks: SqglpFutureCheckItem[];
+  failedCheckLabels: string[];
+  tier: SqglpFutureTier;
+  convictionScore: number;
+  targetHorizonLabel: string;
+}
+
+export interface SqglpFutureScanSummary {
+  universeScanned: number;
+  freshFinancialsCount: number;
+  strongPicksCount: number;
+  watchlistCount: number;
+  avgRoceStrongPct: number;
+  avgPatCagrStrongPct: number;
+  avgPegStrong: number;
+  asOfDate: string;
+  liveQuotesRefreshed: number;
+}
+
+export interface SqglpFutureScanResponse {
+  appliedFilters: SqglpFilterParams;
+  summary: SqglpFutureScanSummary;
+  strongPicks: SqglpFutureCandidateRow[];
+  watchlist: SqglpFutureCandidateRow[];
+  methodologyNote: string;
+  generatedAt: string;
+}
+
 
 
 
