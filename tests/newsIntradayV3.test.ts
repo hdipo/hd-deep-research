@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { NewsIntradayCall } from '../src/types.ts';
 import {
   getNextTradingDay,
+  getNseTickSize,
   getPreviousTradingDay,
   isFnoEligibleSymbol,
   isNseTradingDay,
@@ -92,12 +93,12 @@ test('Section 2 & 14: Friday night news maps to Monday tradeDate; Holiday maps t
   assert.equal(st.stage, 'NIGHT');
   assert.equal(st.tradeDate, '2026-12-28');
 
-  // Trading day stage windows: strictly 09:12-09:14 = STAGE2_LOCK (NOT 09:11 or 09:15), immediately MARKET_LIVE at 09:15+
-  assert.notEqual(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 11)).stage, 'STAGE2_LOCK');
-  assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 12)).stage, 'STAGE2_LOCK');
-  assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 14)).stage, 'STAGE2_LOCK');
-  assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 15)).stage, 'MARKET_LIVE');
-  assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 16)).stage, 'MARKET_LIVE');
+  // Trading day stage windows (v3.3): strictly 09:20-09:23 = STAGE2_LOCK (NOT 09:19 or 09:24), MARKET_LIVE at 09:24+
+  assert.notEqual(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 19)).stage, 'STAGE2_LOCK');
+  assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 20)).stage, 'STAGE2_LOCK');
+  assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 23)).stage, 'STAGE2_LOCK');
+  assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 24)).stage, 'MARKET_LIVE');
+  assert.equal(getPipelineStageAtUtcMs(parseIstDateTimeToUtcMs('2026-12-07', 9, 25)).stage, 'MARKET_LIVE');
 });
 
 test('Section 4 & 5: Verified categories, corporate action gates, auto-rejects, 0-10 score, and F&O-only SELL', () => {
@@ -201,11 +202,29 @@ test('Section 4 & 5: Verified categories, corporate action gates, auto-rejects, 
     false
   );
 
-  // Score < 6.0 skipped; SELL strictly F&O only
+  // Score < 6.5 skipped (v3.3); sectorTailwind clamped [-0.5, +1.5]; SELL strictly F&O only
   assert.equal(
-    scoreVerifiedNewsV3({ freshness: 1.5, surprise: 1.0, earningsImpact: 2.0, sectorTailwind: 1.0 }).passed,
+    scoreVerifiedNewsV3({ freshness: 2.0, surprise: 1.5, earningsImpact: 2.0, sectorTailwind: 0.8 }).passed,
     false
-  );
+  ); // 6.3 < 6.5
+  const clampedHighTailwind = scoreVerifiedNewsV3({
+    freshness: 2.0,
+    surprise: 2.0,
+    earningsImpact: 2.5,
+    sectorTailwind: 3.0,
+  });
+  assert.equal(clampedHighTailwind.breakdown.sectorTailwind, 1.5);
+  assert.equal(clampedHighTailwind.passed, true);
+  const clampedLowTailwind = scoreVerifiedNewsV3({
+    freshness: 2.0,
+    surprise: 2.0,
+    earningsImpact: 3.0,
+    sectorTailwind: -2.0,
+  });
+  assert.equal(clampedLowTailwind.breakdown.sectorTailwind, -0.5);
+  assert.equal(clampedLowTailwind.breakdown.total, 6.5);
+  assert.equal(clampedLowTailwind.passed, true);
+
   assert.equal(isFnoEligibleSymbol('RELIANCE'), true);
   assert.equal(validateSideEligibilityV3('RELIANCE', 'SELL').passed, true);
   assert.equal(validateSideEligibilityV3('TINYSMALLCAP', 'SELL').passed, false);
@@ -259,10 +278,10 @@ test('Section 6 & 14: PreOpen gap >= 1.2x ATR% = PRICED_IN, BUY gap -1.2% = NEWS
   assert.equal(tenDayTooMuch.passed, false);
   assert.match(tenDayTooMuch.rejectReason || '', /10-day move/);
 
-  // 10-day move 1.5x ATR -> PARTLY_PRICED (needs score >= 8.0, qty half)
+  // 10-day move 1.5x ATR -> PARTLY_PRICED (v3.3: needs score >= 7.8, qty half)
   const partlyLowScore = evaluateSafetyAndPricedInGuardsV3({ ...base, tenDayAgoClose: 970, score: 7.5 });
   assert.equal(partlyLowScore.passed, false);
-  const partlyHighScore = evaluateSafetyAndPricedInGuardsV3({ ...base, tenDayAgoClose: 970, score: 8.2 });
+  const partlyHighScore = evaluateSafetyAndPricedInGuardsV3({ ...base, tenDayAgoClose: 970, score: 7.9 });
   assert.equal(partlyHighScore.passed, true);
   assert.equal(partlyHighScore.impactTag, 'PARTLY_PRICED');
   assert.equal(partlyHighScore.qtyMultiplier, 0.5);
@@ -272,9 +291,30 @@ test('Section 6 & 14: PreOpen gap >= 1.2x ATR% = PRICED_IN, BUY gap -1.2% = NEWS
   assert.equal(evaluateSafetyAndPricedInGuardsV3({ ...base, preOpenPrice: null }).passed, false);
   assert.equal(evaluateSafetyAndPricedInGuardsV3({ ...base, indiaVix: null }).passed, false);
 
-  // Turnover 10-50 Cr = LOW LIQUIDITY; < 10 Cr = SKIP
-  assert.equal(evaluateSafetyAndPricedInGuardsV3({ ...base, dailyTurnoverCr: 25 }).liquidityTag, 'LOW LIQUIDITY');
-  assert.equal(evaluateSafetyAndPricedInGuardsV3({ ...base, dailyTurnoverCr: 8 }).passed, false);
+  // Turnover (v3.3): < 25 Cr = SKIP, 25-75 Cr = LOW LIQUIDITY (0.5x qty, 0.20R cost), >= 75 Cr = LIQUID (0.12R cost)
+  assert.equal(evaluateSafetyAndPricedInGuardsV3({ ...base, dailyTurnoverCr: 20 }).passed, false);
+  const lowLiq = evaluateSafetyAndPricedInGuardsV3({ ...base, dailyTurnoverCr: 50 });
+  assert.equal(lowLiq.passed, true);
+  assert.equal(lowLiq.liquidityTag, 'LOW LIQUIDITY');
+  assert.equal(lowLiq.qtyMultiplier, 0.5);
+  assert.equal(lowLiq.costR, 0.2);
+  assert.equal(ok.costR, 0.12);
+
+  // Surveillance stale caps qtyMultiplier at 0.5x
+  const staleSurv = evaluateSafetyAndPricedInGuardsV3({ ...base, surveillanceStale: true });
+  assert.equal(staleSurv.passed, true);
+  assert.equal(staleSurv.surveillanceStale, true);
+  assert.equal(staleSurv.qtyMultiplier, 0.5);
+
+  // 5%/10% band & flat OHLC circuit lock detection
+  assert.equal(
+    evaluateSafetyAndPricedInGuardsV3({ ...base, priceBandPct: 5, first5mHigh: 1049.5, first5mLow: 1002 }).passed,
+    false
+  );
+  assert.equal(
+    evaluateSafetyAndPricedInGuardsV3({ ...base, first5mHigh: 1050, first5mLow: 1050 }).passed,
+    false
+  );
 
   // Nifty gap < -0.8% or VIX > 20 blocks BUY; Nifty gap > +0.8% halves SELL qty
   assert.equal(evaluateSafetyAndPricedInGuardsV3({ ...base, niftyGapPct: -0.9 }).passed, false);
@@ -290,28 +330,84 @@ test('Section 6 & 14: PreOpen gap >= 1.2x ATR% = PRICED_IN, BUY gap -1.2% = NEWS
   assert.equal(sellGapUp.qtyMultiplier, 0.5);
 });
 
-test('Section 7 & 9: 1 Entry + 1 SL + 1 Target tick rounding, path-clear check, R:R >= 1.5, Qty guide, RankScore', () => {
+test('Section 7 & 9 (v3.3): NSE tiered ticks, 09:20 5m SL-Limit levels, 5m exhaustion guard, Dual R:R (>=1.50 / >=1.40), Qty guide, RankScore', () => {
+  // P0 NSE Cash Tiered Tick Sizes across all 6 tiers
+  assert.equal(getNseTickSize(150), 0.01);
+  assert.equal(getNseTickSize(249.99), 0.01);
+  assert.equal(getNseTickSize(250), 0.05);
+  assert.equal(getNseTickSize(1000), 0.05);
+  assert.equal(getNseTickSize(1000.05), 0.1);
+  assert.equal(getNseTickSize(5000), 0.1);
+  assert.equal(getNseTickSize(5001), 0.5);
+  assert.equal(getNseTickSize(10000), 0.5);
+  assert.equal(getNseTickSize(10001), 1.0);
+  assert.equal(getNseTickSize(20000), 1.0);
+  assert.equal(getNseTickSize(25000), 5.0);
+
+  // Completed 09:15-09:20 5m BUY setup at ₹1005 (tick 0.10):
+  // Trigger = 1005.10, Limit = 1006.70 (+0.08*20), Risk = clamp(10, 10.051, 25.1275) => SL = 995.00, risk = 10.10
+  // Target = roundDown(1005.10 + 1.6*10.10 = 1021.26) = 1021.20; rr = 1.59, limitRr = 1.44
   const lvl = computeMorningIntradayLevelsV3({
     side: 'BUY',
-    preOpenPrice: 1000,
-    atr14: 20, // Entry = 1002.00, Risk = 8.00, SL = 994.00, Target = 1014.80, RR = 1.6
-    prevDayHigh: 1030,
+    preOpenPrice: 1001,
+    first5mOpen: 1001,
+    first5mHigh: 1005,
+    first5mLow: 999,
+    first5mClose: 1004,
+    atr14: 20,
+    prevDayHigh: 1040,
   });
   assert.equal(lvl.passed, true);
-  assert.equal(lvl.entry, 1002);
-  assert.equal(lvl.sl, 994);
-  assert.equal(lvl.target, 1014.8);
-  assert.equal(lvl.rr, 1.6);
+  assert.equal(lvl.entry, 1005.1);
+  assert.equal(lvl.entryMin, 1005.1);
+  assert.equal(lvl.entryMax, 1006.7);
+  assert.equal(lvl.sl, 995);
+  assert.equal(lvl.target, 1021.2);
+  assert.equal(lvl.rr, 1.59);
+  assert.equal(lvl.limitRr, 1.44);
 
-  // Path-clear check: prevDayHigh = 1010 sits between Entry 1002 & Target 1014.8 -> Target = 1009.95, RR = 7.95/8 = 0.99 < 1.5 -> SKIP!
-  const blockedByPrevHigh = computeMorningIntradayLevelsV3({
+  // 5m Exhaustion Guard 1: 5m range > 0.8 * ATR14 (17 > 16) => SKIP
+  const rangeExhausted = computeMorningIntradayLevelsV3({
     side: 'BUY',
-    preOpenPrice: 1000,
+    preOpenPrice: 1001,
+    first5mOpen: 1001,
+    first5mHigh: 1012,
+    first5mLow: 995, // range 17 > 0.8 * 20 = 16
+    first5mClose: 1010,
     atr14: 20,
-    prevDayHigh: 1010,
+    prevDayHigh: 1050,
   });
-  assert.equal(blockedByPrevHigh.passed, false);
-  assert.equal(blockedByPrevHigh.pathClearAdjusted, true);
+  assert.equal(rangeExhausted.passed, false);
+  assert.match(rangeExhausted.rejectReason || '', /5m Exhaustion/);
+
+  // 5m Exhaustion Guard 2: BUY closed strongly opposite (close < open - 0.3 * ATR14) => SKIP
+  const oppClose = computeMorningIntradayLevelsV3({
+    side: 'BUY',
+    preOpenPrice: 1005,
+    first5mOpen: 1005,
+    first5mHigh: 1007,
+    first5mLow: 998,
+    first5mClose: 998.5, // < 1005 - 6 = 999
+    atr14: 20,
+    prevDayHigh: 1050,
+  });
+  assert.equal(oppClose.passed, false);
+  assert.match(oppClose.rejectReason || '', /closed strongly opposite/);
+
+  // Path-clear & Dual R:R check: prevDayHigh = 1020.5 compresses target to 1020.4 -> rr = 1.51 (>=1.50) BUT limitRr = 1.36 (<1.40) -> SKIP!
+  const blockedByLimitRr = computeMorningIntradayLevelsV3({
+    side: 'BUY',
+    preOpenPrice: 1001,
+    first5mOpen: 1001,
+    first5mHigh: 1005,
+    first5mLow: 999,
+    first5mClose: 1004,
+    atr14: 20,
+    prevDayHigh: 1020.5,
+  });
+  assert.equal(blockedByLimitRr.passed, false);
+  assert.equal(blockedByLimitRr.pathClearAdjusted, true);
+  assert.match(blockedByLimitRr.rejectReason || '', /Limit fill R:R/);
 
   // Qty guide: capital 100000, riskPct 0.5% = Rs 500 risk / Rs 8 riskPerShare = 62 qty; half multiplier = 31
   assert.equal(computeQtyGuideV3({ capital: 100000, riskPct: 0.5, riskPerShare: 8, qtyMultiplier: 1 }), 62);
@@ -324,84 +420,148 @@ test('Section 7 & 9: 1 Entry + 1 SL + 1 Target tick rounding, path-clear check, 
   );
 });
 
-test('Section 8 & 14 (v3.2): 09:15 immediate Static Entry Range trigger, gap-away Target skip, 15:15 OUT_OF_RANGE, same-bar SL priority & 15:15 hard exit (0.15R cost)', () => {
-  const call = makeLockedCall({ prevDayHigh: 1550, prevDayLow: 1450, entryMin: 1500, entryMax: 1504 }); // preOpen 1500, entry 1502, sl 1494, target 1514.8, risk 8, atr14 20
+test('Section 8 & 14 (v3.3): 09:20-11:30 SL-Limit window, conservative fill, NO intra-bar look-ahead bias, same-bar SL priority & 15:15 exit (0.12R cost)', () => {
+  // Trigger = 1502.0, Limit = 1503.6, SL = 1487.0 (risk 15.0), Target = 1526.0 (1.6R)
+  const call = makeLockedCall({
+    prevDayHigh: 1580,
+    prevDayLow: 1450,
+    entry: 1502,
+    entryMin: 1502,
+    entryMax: 1503.6,
+    sl: 1487,
+    target: 1526,
+    risk: 15,
+    rr: 1.6,
+    costR: 0.12,
+  });
 
-  // Immediately at 09:15:02 IST, LTP 1503.0 inside static Entry Range [1500, 1504] -> TRIGGERED with immutable 09:14 levels!
-  const at091502 = evaluateSingleShotEntry0920V32({
+  // 09:15-09:20 candle is IGNORED for entry (it formed the trigger); before 09:20 stays PENDING
+  const bar0915 = {
+    startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 15),
+    open: 1498,
+    high: 1505,
+    low: 1497,
+    close: 1501,
+  };
+  const before0920 = evaluateSingleShotEntry0920V32({
     call,
-    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 15, 2),
-    interval5mBars: [],
+    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 19),
+    interval5mBars: [bar0915],
     ltp: 1503,
   });
-  assert.equal(at091502.status, 'TRIGGERED');
-  assert.equal(at091502.triggerPrice, 1503);
-  assert.equal(at091502.entry, 1502);
-  assert.equal(at091502.sl, 1494);
-  assert.equal(at091502.target, 1514.8);
+  assert.equal(before0920.status, 'PENDING');
 
-  // Gap-up bar strictly above Entry Range [1500, 1504] hits Target (1514.8) without entering range -> TARGET_TOUCHED_PRE_ENTRY
-  const bar0915Target = {
-    startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 15),
-    high: 1516,
-    low: 1506,
-    close: 1515,
+  // 09:20-09:25 bar opens at 1500 and crosses trigger 1502 -> conservative fill = triggerPrice (1502)
+  const bar0920Cross = {
+    startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 20),
+    open: 1500,
+    high: 1528, // even though high >= target 1526 on the SAME bar!
+    low: 1499,
+    close: 1520,
   };
-  const targetPreRes = evaluateSingleShotEntry0920V32({
+  const triggerAt0925 = evaluateSingleShotEntry0920V32({
     call,
-    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 20),
-    interval5mBars: [bar0915Target],
-    ltp: 1515,
+    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 25),
+    interval5mBars: [bar0915, bar0920Cross],
+    ltp: 1520,
   });
-  assert.equal(targetPreRes.status, 'TARGET_TOUCHED_PRE_ENTRY');
+  assert.equal(triggerAt0925.status, 'TRIGGERED');
+  assert.equal(triggerAt0925.triggerPrice, 1502);
 
-  // If price stays strictly outside [1500, 1504] all day until 15:15 -> OUT_OF_RANGE!
-  const barAboveRange = {
-    startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 15),
-    high: 1509,
-    low: 1505,
-    close: 1507,
-  };
-  const outRangeRes = evaluateSingleShotEntry0920V32({
-    call,
-    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 15, 15),
-    interval5mBars: [barAboveRange],
-    ltp: 1507,
-  });
-  assert.equal(outRangeRes.status, 'OUT_OF_RANGE');
-
-  // Same-window Target + SL breach => conservatively SL_HIT with 0.15R cost (-1.15R)!
-  const triggeredCall = makeLockedCall({
+  // P0 NO INTRA-BAR LOOK-AHEAD BIAS: On the triggering 09:20 bar itself, high >= target MUST NOT produce TARGET_HIT!
+  const triggeredOn0920 = makeLockedCall({
+    ...call,
     status: 'TRIGGERED',
-    triggeredAt: new Date(parseIstDateTimeToUtcMs('2026-12-07', 9, 20) + 5_000).toISOString(),
+    triggeredAt: triggerAt0925.triggeredAt,
     triggerPrice: 1502,
   });
+  const noLookaheadRes = evaluateIntradayExecutionStepV3({
+    call: triggeredOn0920,
+    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 25),
+    interval5mBars: [bar0915, bar0920Cross],
+    ltp: 1520,
+  });
+  assert.equal(noLookaheadRes.status, 'TRIGGERED', 'Triggering bar must NEVER award TARGET_HIT (intra-bar look-ahead bias)');
+
+  // Subsequent 09:25 bar reaching target 1526 -> cleanly resolves TARGET_HIT with 0.12R cost (+1.48R net)!
+  const bar0925Target = {
+    startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 25),
+    open: 1520,
+    high: 1527,
+    low: 1518,
+    close: 1526.5,
+  };
+  const nextBarTarget = evaluateIntradayExecutionStepV3({
+    call: triggeredOn0920,
+    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 30),
+    interval5mBars: [bar0915, bar0920Cross, bar0925Target],
+    ltp: 1526.5,
+  });
+  assert.equal(nextBarTarget.status, 'TARGET_HIT');
+  assert.equal(nextBarTarget.grossR, 1.6);
+  assert.equal(nextBarTarget.netR, 1.48);
+
+  // Conservative gap-past-trigger fill: bar opens at 1503.0 (above trigger 1502, <= limit 1503.6) -> fillPrice = limitPrice (1503.6)
+  const barGapOpen = {
+    startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 20),
+    open: 1503.0,
+    high: 1506,
+    low: 1502.5,
+    close: 1505,
+  };
+  const gapFillRes = evaluateSingleShotEntry0920V32({
+    call,
+    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 25),
+    interval5mBars: [barGapOpen],
+    ltp: 1505,
+  });
+  assert.equal(gapFillRes.status, 'TRIGGERED');
+  assert.equal(gapFillRes.triggerPrice, 1503.6);
+
+  // If still PENDING at 11:30 IST cutoff -> OUT_OF_RANGE (no afternoon stale entries!)
+  const barBelowTrigger = {
+    startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 25),
+    open: 1495,
+    high: 1500,
+    low: 1492,
+    close: 1498,
+  };
+  const cutoff1130 = evaluateSingleShotEntry0920V32({
+    call,
+    nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 11, 30),
+    interval5mBars: [barBelowTrigger],
+    ltp: 1498,
+  });
+  assert.equal(cutoff1130.status, 'OUT_OF_RANGE');
+
+  // Same-window Target + SL breach => conservatively SL_HIT with actual risk denominator & 0.12R cost (-1.12R)!
   const whipBar = {
     startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 30),
-    high: 1516, // >= target 1514.8
-    low: 1492, // <= sl 1494
+    open: 1505,
+    high: 1530, // >= target 1526
+    low: 1485, // <= sl 1487
     close: 1510,
   };
   const whipRes = evaluateIntradayExecutionStepV3({
-    call: triggeredCall,
+    call: triggeredOn0920,
     nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 35),
     interval5mBars: [whipBar],
     ltp: 1510,
   });
   assert.equal(whipRes.status, 'SL_HIT');
   assert.equal(whipRes.grossR, -1);
-  assert.equal(whipRes.netR, -1.15);
+  assert.equal(whipRes.netR, -1.12);
 
-  // Hard exit at 15:15 => CLOSED_1515 with 0.15R cost
+  // Hard exit at 15:15 => CLOSED_1515 with 0.12R cost
   const close1515 = evaluateIntradayExecutionStepV3({
-    call: triggeredCall,
+    call: triggeredOn0920,
     nowUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 15, 15),
     interval5mBars: [],
-    ltp: 1506, // +4 / 8 = +0.5R gross, +0.35R net, WIN
+    ltp: 1509.5, // +7.5 / 15 = +0.5R gross, +0.38R net, WIN
   });
   assert.equal(close1515.status, 'CLOSED_1515');
   assert.equal(close1515.grossR, 0.5);
-  assert.equal(close1515.netR, 0.35);
+  assert.equal(close1515.netR, 0.38);
   assert.equal(close1515.outcome, 'WIN');
 });
 
@@ -436,21 +596,22 @@ test('Section 10, 11, 12 & 14: Live News cross-tab guard, < 20 decided = Insuffi
   assert.equal(liveMissed.passed, false);
   assert.equal(liveMissed.missedMove, true);
 
-  // Ledger metrics: < 20 decided -> "Insufficient data", breakEvenWinRate = (1 + 0.15) / (1 + 1.6) = 44.23%
+  // Ledger metrics (v3.3): < 20 decided -> "Insufficient data", breakEvenWinRate = (1 + 0.12) / (1 + 1.6) = 43.08%
   const sampleCalls: NewsIntradayCall[] = Array.from({ length: 5 }, (_, i) =>
     makeLockedCall({
       id: `2026-12-0${i + 1}_RELIANCE`,
       status: i < 3 ? 'TARGET_HIT' : 'SL_HIT',
       rr: 1.6,
       grossR: i < 3 ? 1.6 : -1,
-      netR: i < 3 ? 1.45 : -1.15,
+      netR: i < 3 ? 1.48 : -1.12,
+      costR: 0.12,
       outcome: i < 3 ? 'WIN' : 'LOSS',
     })
   );
   const m5 = computeLedgerMetricsV3(sampleCalls);
   assert.equal(m5.accuracyLabel, 'Insufficient data');
   assert.equal(m5.winRate, null);
-  assert.equal(m5.breakEvenWinRate, 44.23); // (1 + 0.15) / (1 + 1.6) * 100 = 44.2307... -> 44.23
+  assert.equal(m5.breakEvenWinRate, 43.08); // (1 + 0.12) / (1 + 1.6) * 100 = 43.0769... -> 43.08
 
   // 20 decided calls -> winRate calculated
   const calls20 = Array.from({ length: 20 }, (_, i) =>
@@ -568,9 +729,10 @@ test('Audit regression guards: prevDayIndex, IST date, safe HTTP URL, symbol nor
   assert.equal(normalizeExchangeSymbol('reliance.ns'), 'RELIANCE');
   assert.equal(normalizeExchangeSymbol(' TCS.BO '), 'TCS');
 
-  // Modern F&O rename ETERNAL (formerly ZOMATO) is recognized
+  // Modern F&O renames (v3.3): ETERNAL & TMPV recognized, legacy ZOMATO ticker removed
   assert.equal(isFnoEligibleSymbol('ETERNAL'), true);
-  assert.equal(isFnoEligibleSymbol('ZOMATO'), true);
+  assert.equal(isFnoEligibleSymbol('TMPV'), true);
+  assert.equal(isFnoEligibleSymbol('ZOMATO'), false);
 });
 
 test('Full Official Nifty 500 coverage across Swing, Long Term & Intraday News Desk', () => {

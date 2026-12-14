@@ -74,6 +74,68 @@ export interface LockedCallsConfig {
   REPORT_V2_REVIEW_INTERVAL_DAYS_LONG: number;
   /** Next review interval in days for Swing calls. */
   REPORT_V2_REVIEW_INTERVAL_DAYS_SWING: number;
+  // LONG TERM P0/P1 PRODUCTION UPGRADES
+  /** Minimum daily turnover (INR Cr) for NSE Long Term calls (default 30 Cr). */
+  LONG_TERM_NSE_MIN_TURNOVER_CR: number;
+  /** Minimum daily turnover (INR Cr) for BSE Long Term calls (default 10 Cr). */
+  LONG_TERM_BSE_MIN_TURNOVER_CR: number;
+  /** Minimum Market Cap (INR Cr) across NSE/BSE for NEW Long Term calls (default 1500 Cr). */
+  LONG_TERM_MIN_MARKET_CAP_CR: number;
+  /** Portfolio-wide max OPEN Long Term calls per sector (default 2). */
+  LONG_TERM_MAX_OPEN_PER_SECTOR: number;
+  /** Portfolio-wide max combined OPEN (Swing + Long Term) calls per sector (default 3). */
+  LONG_TERM_COMBINED_MAX_OPEN_PER_SECTOR: number;
+  /** Flat round-trip delivery cost + slippage (%) deducted on closed Long Term trades (default 0.45%). */
+  LONG_TERM_DELIVERY_COST_PCT: number;
+  /** Trailed SL multiplier after T1 hit (Breakeven + Charges = Entry * 1.005). */
+  LONG_TERM_TRAILED_SL_BREAKEVEN_MULT: number;
+  /** Stage 1 relaxed RSI bounds for Long Term compounders (40–66). */
+  LONG_TERM_RSI_MIN: number;
+  LONG_TERM_RSI_MAX: number;
+  /** Stage 1 relaxed 50 EMA / 20 EMA accumulation zone bounds. */
+  LONG_TERM_MAX_DIST_50EMA_PCT: number;
+  LONG_TERM_MIN_DIST_20EMA_PCT: number;
+  LONG_TERM_MAX_DIST_20EMA_PCT: number;
+  /** Valuation Margin of Safety floor (+5% default, >=0% for ROE >= 22% compounders). */
+  LONG_TERM_VALUATION_MIN_UPSIDE_PCT: number;
+  LONG_TERM_VALUATION_COMPOUNDER_MIN_ROE_PCT: number;
+  LONG_TERM_VALUATION_COMPOUNDER_MIN_UPSIDE_PCT: number;
+  /** Target 2 Fair Value sanity cap thresholds (trigger > 1.25x FV, cap at 1.20x FV, min R:R 2.0). */
+  LONG_TERM_T2_FAIR_VALUE_TRIGGER_MULT: number;
+  LONG_TERM_T2_FAIR_VALUE_CAP_MULT: number;
+  LONG_TERM_MIN_BLENDED_RR_CAPPED: number;
+  /** Non-Financial Cash Flow quality floor: CFO / PAT >= 0.70. */
+  LONG_TERM_MIN_CFO_TO_PAT_RATIO: number;
+  /** 90-day periodic fundamental re-audit interval & break thresholds. */
+  LONG_TERM_FUNDAMENTAL_REAUDIT_DAYS: number;
+  LONG_TERM_BREAK_MIN_ROE_PCT: number;
+  LONG_TERM_BREAK_MIN_PAT_GROWTH_PCT: number;
+  LONG_TERM_BREAK_MAX_DE_RATIO: number;
+  /** SEBI Retail Research Compliance Tag. */
+  LONG_TERM_COMPLIANCE_DISCLAIMER: string;
+  // SWING (1W–2M) P0/P1 PRODUCTION UPGRADES
+  /** Minimum daily turnover (INR Cr) for NSE Swing calls (default 20 Cr). */
+  SWING_NSE_MIN_TURNOVER_CR: number;
+  /** Minimum daily turnover (INR Cr) for BSE Swing calls (default 10 Cr). */
+  SWING_BSE_MIN_TURNOVER_CR: number;
+  /** Minimum Market Cap (INR Cr) across NSE/BSE for NEW Swing calls (default 1000 Cr). */
+  SWING_MIN_MARKET_CAP_CR: number;
+  /** Portfolio-wide max OPEN Swing calls per sector (default 2). */
+  SWING_MAX_OPEN_PER_SECTOR: number;
+  /** Portfolio-wide max combined OPEN (Swing + Long Term) calls per sector (default 3). */
+  SWING_COMBINED_MAX_OPEN_PER_SECTOR: number;
+  /** Flat round-trip delivery cost + slippage (%) deducted on closed Swing trades (default 0.45%). */
+  SWING_DELIVERY_COST_PCT: number;
+  /** Trailed SL multiplier after T1 hit (Breakeven + Charges = Entry * 1.005). */
+  SWING_TRAILED_SL_BREAKEVEN_MULT: number;
+  /** Minimum structural Swing SL cushion % below Entry_Mid (default 3.5%). */
+  SWING_MIN_SL_PCT: number;
+  /** Maximum structural Swing SL risk % below Entry_Mid (default 9.0%; wider setups rejected). */
+  SWING_MAX_SL_PCT: number;
+  /** Pre-earnings blackout window in calendar days (IST 0..5 days before result date). */
+  SWING_EARNINGS_BLACKOUT_DAYS: number;
+  /** SEBI Retail Research Compliance Tag for Swing Desk. */
+  SWING_COMPLIANCE_DISCLAIMER: string;
 }
 
 function parsePositiveIntEnv(envVal: string | undefined, fallback: number, min = 1, max = 100): number {
@@ -121,6 +183,43 @@ export const DEFAULT_LOCKED_CALLS_CONFIG: Readonly<LockedCallsConfig> = Object.f
   REPORT_V2_QTY_DEFAULT_RISK_PCT: 1.0,
   REPORT_V2_REVIEW_INTERVAL_DAYS_LONG: 30,
   REPORT_V2_REVIEW_INTERVAL_DAYS_SWING: 7,
+  LONG_TERM_NSE_MIN_TURNOVER_CR: 30,
+  LONG_TERM_BSE_MIN_TURNOVER_CR: 10,
+  LONG_TERM_MIN_MARKET_CAP_CR: 1500,
+  LONG_TERM_MAX_OPEN_PER_SECTOR: 2,
+  LONG_TERM_COMBINED_MAX_OPEN_PER_SECTOR: 3,
+  LONG_TERM_DELIVERY_COST_PCT: 0.45,
+  LONG_TERM_TRAILED_SL_BREAKEVEN_MULT: 1.005,
+  LONG_TERM_RSI_MIN: 40,
+  LONG_TERM_RSI_MAX: 66,
+  LONG_TERM_MAX_DIST_50EMA_PCT: 8.0,
+  LONG_TERM_MIN_DIST_20EMA_PCT: -1.0,
+  LONG_TERM_MAX_DIST_20EMA_PCT: 4.0,
+  LONG_TERM_VALUATION_MIN_UPSIDE_PCT: 5.0,
+  LONG_TERM_VALUATION_COMPOUNDER_MIN_ROE_PCT: 22.0,
+  LONG_TERM_VALUATION_COMPOUNDER_MIN_UPSIDE_PCT: 0.0,
+  LONG_TERM_T2_FAIR_VALUE_TRIGGER_MULT: 1.25,
+  LONG_TERM_T2_FAIR_VALUE_CAP_MULT: 1.2,
+  LONG_TERM_MIN_BLENDED_RR_CAPPED: 2.0,
+  LONG_TERM_MIN_CFO_TO_PAT_RATIO: 0.7,
+  LONG_TERM_FUNDAMENTAL_REAUDIT_DAYS: 90,
+  LONG_TERM_BREAK_MIN_ROE_PCT: 10.0,
+  LONG_TERM_BREAK_MIN_PAT_GROWTH_PCT: -10.0,
+  LONG_TERM_BREAK_MAX_DE_RATIO: 1.2,
+  LONG_TERM_COMPLIANCE_DISCLAIMER:
+    'Rule-Based Quantitative Model / Educational Research Output — Not SEBI-Registered Investment Advice',
+  SWING_NSE_MIN_TURNOVER_CR: 20,
+  SWING_BSE_MIN_TURNOVER_CR: 10,
+  SWING_MIN_MARKET_CAP_CR: 1000,
+  SWING_MAX_OPEN_PER_SECTOR: 2,
+  SWING_COMBINED_MAX_OPEN_PER_SECTOR: 3,
+  SWING_DELIVERY_COST_PCT: 0.45,
+  SWING_TRAILED_SL_BREAKEVEN_MULT: 1.005,
+  SWING_MIN_SL_PCT: 3.5,
+  SWING_MAX_SL_PCT: 9.0,
+  SWING_EARNINGS_BLACKOUT_DAYS: 5,
+  SWING_COMPLIANCE_DISCLAIMER:
+    'Rule-Based Quantitative Model / Educational Research Output — Not SEBI-Registered Investment Advice',
 });
 
 export function getLockedCallsConfig(

@@ -12,6 +12,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { RemoteAppConfig } from '../config/appConfig';
+import { authFetch } from '../utils/authSession';
 import { resolveBackendApiBase } from '../utils/runtimeApi';
 
 export type SessionRole = 'owner' | 'user';
@@ -89,12 +90,10 @@ export const PasswordGateScreen: React.FC<PasswordGateScreenProps> = ({
     try {
       const apiBase = resolveBackendApiBase(remoteConfig?.apiBaseUrl);
       const endpoint = isSetup ? '/api/auth/setup' : '/api/auth/login';
-      const res = await fetch(`${apiBase}${endpoint}`, {
+      const res = await authFetch(`${apiBase}${endpoint}`, {
         method: 'POST',
-        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Requested-With': 'HDResearch',
         },
         body: JSON.stringify(
           isSetup

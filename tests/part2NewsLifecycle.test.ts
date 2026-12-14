@@ -97,8 +97,8 @@ function withEnvFlags(
 async function run(): Promise<void> {
   console.log('\n=== PART 2 TESTS: NEWS DESK LIFECYCLE (v3.1.1+) ===');
 
-  // 1. Raat ko watchlist (rank 999, levels null / Pending 09:12)
-  await test('2.1: Raat ko verified news -> WATCHLIST (rank 999, levels Pending 09:12)', async () => {
+  // 1. Raat ko watchlist (rank 999, levels null / Pending 09:20)
+  await test('2.1: Raat ko verified news -> WATCHLIST (rank 999, levels Pending 09:20)', async () => {
     clearNewsStoreV3ForTest();
     // Monday 2026-06-15 morning night window (Sunday 2026-06-14 20:00 IST)
     const nightMs = parseIstDateTimeToUtcMs('2026-06-14', 20, 0);
@@ -112,6 +112,7 @@ async function run(): Promise<void> {
           title: 'Reliance Q4 net profit jumps 28% YoY, beats estimates on retail expansion',
           source: 'NSE Filing',
           newsTimeIso: new Date(parseIstDateTimeToUtcMs('2026-06-14', 19, 30)).toISOString(),
+          sectorTailwindScore: 1.0,
         },
       ],
     });
@@ -129,11 +130,11 @@ async function run(): Promise<void> {
       call: morning[0],
       serverMinutesIst: 20 * 60,
     });
-    assert.ok(cardCopy?.includes('Pending 09:12'));
+    assert.ok(cardCopy?.includes('Pending 09:20'));
   });
 
-  // 2 & 3. 09:12 pass = PENDING, fail = removed from active list -> WAIT (news_wait_1d)
-  await test('2.2 & 2.3: 09:12 guard pass = PENDING, fail = active list se hat & WAIT me', async () => {
+  // 2 & 3. 09:20 pass = PENDING, fail = removed from active list -> WAIT (news_wait_1d)
+  await test('2.2 & 2.3: 09:20 guard pass = PENDING, fail = active list se hat & WAIT me', async () => {
     clearNewsStoreV3ForTest();
     const nightMs = parseIstDateTimeToUtcMs('2026-06-14', 21, 0);
     await runNewsTickV3({
@@ -146,6 +147,7 @@ async function run(): Promise<void> {
           title: 'Reliance Q4 net profit jumps 32% YoY, beats estimates',
           source: 'NSE Filing',
           newsTimeIso: new Date(parseIstDateTimeToUtcMs('2026-06-14', 20, 30)).toISOString(),
+          sectorTailwindScore: 1.0,
         },
         {
           symbol: 'INFY',
@@ -153,11 +155,12 @@ async function run(): Promise<void> {
           title: 'Infosys wins order worth Rs 3200 crore cloud contract',
           source: 'BSE Filing',
           newsTimeIso: new Date(parseIstDateTimeToUtcMs('2026-06-14', 20, 35)).toISOString(),
+          sectorTailwindScore: 1.0,
         },
       ],
     });
 
-    const lockMs = parseIstDateTimeToUtcMs('2026-06-15', 9, 12);
+    const lockMs = parseIstDateTimeToUtcMs('2026-06-15', 9, 20, 5);
     await runNewsTickV3({
       mode: 'PRE_OPEN',
       nowUtcMs: lockMs,
@@ -166,10 +169,14 @@ async function run(): Promise<void> {
         RELIANCE: {
           symbol: 'RELIANCE',
           prevClose: 1000,
-          preOpenPrice: 1005, // +0.5% gap, ATR 20 => 2% ATR, well under 1.2x ATR
+          preOpenPrice: 1005,
+          first5mOpen: 1005,
+          first5mHigh: 1008,
+          first5mLow: 1002,
+          first5mClose: 1007,
           atr14: 20,
           dailyTurnoverCr: 150,
-          prevDayHigh: 1040,
+          prevDayHigh: 1045,
           prevDayLow: 980,
           tenDayAgoClose: 995,
           volumeSurgeRatio: 1.8,
@@ -178,6 +185,10 @@ async function run(): Promise<void> {
           symbol: 'INFY',
           prevClose: 1500,
           preOpenPrice: 1560, // +4% gap vs ATR 30 (2%) => >= 1.2x ATR => PRICED_IN fail!
+          first5mOpen: 1560,
+          first5mHigh: 1565,
+          first5mLow: 1555,
+          first5mClose: 1562,
           atr14: 30,
           dailyTurnoverCr: 120,
           prevDayHigh: 1590,
@@ -193,22 +204,22 @@ async function run(): Promise<void> {
     assert.equal(active[0].symbol, 'RELIANCE');
     assert.equal(active[0].status, 'PENDING');
 
-    // Card copy at 09:14 (locked, waiting for 09:15 open), 09:15 & 09:25 (Static Entry Range live), and 15:15 (hard exit -> null)
+    // Card copy at 09:19 (waiting for 09:20 lock), 09:25 (SL-Limit active 09:20-11:30), and 11:30 (window closed -> null)
     assert.equal(
-      getLifecycleCardGuidanceTextV2({ call: active[0], serverMinutesIst: 9 * 60 + 14 }),
-      '09:14 Final Locked — 09:15 market open par Static Entry Range active hogi.'
+      getLifecycleCardGuidanceTextV2({ call: active[0], serverMinutesIst: 9 * 60 + 19 }),
+      '09:20 IST par SL-Limit levels lock honge (09:20–11:30 window).'
     );
     assert.equal(
-      getLifecycleCardGuidanceTextV2({ call: active[0], serverMinutesIst: 9 * 60 + 15 }),
-      'Static Entry Range (09:15–15:15) live chal rahi hai.'
+      getLifecycleCardGuidanceTextV2({ call: active[0], serverMinutesIst: 9 * 60 + 25 }),
+      'SL-Limit Entry Window (09:20–11:30 IST) active hai — Set & Forget order lagao.'
     );
     assert.equal(
-      getLifecycleCardGuidanceTextV2({ call: active[0], serverMinutesIst: 15 * 60 + 15 }),
+      getLifecycleCardGuidanceTextV2({ call: active[0], serverMinutesIst: 11 * 60 + 30 }),
       null
     );
 
     // INFY failed guard -> removed from active list -> present in news_wait_1d with doc ID {tradeDate}_{SYMBOL}
-    const waitList = listActiveWaitItemsV2(parseIstDateTimeToUtcMs('2026-06-15', 9, 13));
+    const waitList = listActiveWaitItemsV2(parseIstDateTimeToUtcMs('2026-06-15', 9, 21));
     const infyWait = waitList.find((w) => w.symbol === 'INFY');
     assert.ok(infyWait, 'INFY should be in news_wait_1d');
     assert.equal(infyWait?.id, '2026-06-15_INFY');

@@ -82,6 +82,7 @@ const TERMINAL_STATUSES = new Set<NewsIntradayStatus>([
   'TARGET_TOUCHED_PRE_ENTRY',
   'CIRCUIT_AT_ENTRY',
   'SKIPPED_CAP',
+  'SKIPPED_KILL_SWITCH',
   'RR_FAILED_AT_ENTRY',
   'DATA_MISSING_AT_ENTRY',
   'CLOSED_1515',
@@ -99,6 +100,7 @@ const LOCKED_OR_TERMINAL_STATUSES = new Set<NewsIntradayStatus>([
   'TARGET_TOUCHED_PRE_ENTRY',
   'CIRCUIT_AT_ENTRY',
   'SKIPPED_CAP',
+  'SKIPPED_KILL_SWITCH',
   'RR_FAILED_AT_ENTRY',
   'DATA_MISSING_AT_ENTRY',
   'CLOSED_1515',
@@ -117,7 +119,7 @@ let marketRegimeSnapshot: NewsMarketRegimeSnapshot = {
   indiaVix: null,
   buyBlocked: false,
   sellHalfQty: false,
-  note: 'Awaiting 09:12 NSE pre-open market regime check.',
+  note: 'Awaiting 09:20 IST market regime & 5m candle lock check.',
   checkedAt: '',
 };
 
@@ -883,7 +885,7 @@ export function clearNewsStoreV3ForTest(): void {
     indiaVix: null,
     buyBlocked: false,
     sellHalfQty: false,
-    note: 'Awaiting 09:12 NSE pre-open market regime check.',
+    note: 'Awaiting 09:20 IST market regime & 5m candle lock check.',
     checkedAt: '',
   };
 }

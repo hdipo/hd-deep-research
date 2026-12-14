@@ -37,6 +37,7 @@ import type { EvaluatedRadarItem, FutureRadarItem, RadarBucket } from './radarTy
 import type { PlannerLang } from './ScreenerCalculator';
 import type { EventMarketRegimeSnapshot } from './liveQuoteSync';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+import { toSafeHttpUrl } from '../utils/safeHelpers';
 import {
   AddEditUpcomingEventModal,
   AiFilingAuditModal,
@@ -790,8 +791,8 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             {bucketFilter === 'PRE_WATCHLIST'
               ? hi
-                ? 'Sirf clean pre-screened Buyback / Split / Bonus Board Meetings (Price, 15D ≤ +15%, RSI ≤ 70, ROE > 0%) yahan dikhti hain. Feed refresh karein ya + Add se jodein.'
-                : 'Only clean pre-screened Buyback, Split, and Bonus Board Meetings (Price, 15D ≤ +15%, RSI ≤ 70, ROE > 0%) appear here. Refresh Feed or add manually.'
+                ? 'Sirf clean pre-screened Buyback / Split / Bonus Board Meetings (Safety Gate Clean, MCap ≥ ₹1,000 Cr, Liquidity, Price Range, 15D ≤ +15%, RSI ≤ 70) yahan dikhti hain. Feed refresh karein ya + Add se jodein.'
+                : 'Only clean pre-screened Buyback, Split, and Bonus Board Meetings (Safety Gate Clean, MCap ≥ ₹1,000 Cr, Liquidity, Price Range, 15D ≤ +15%, RSI ≤ 70) appear here. Refresh Feed or add manually.'
               : hi
                 ? 'Upar doosra tab chunein, Feed refresh karein, ya + Add se naya stock jodein.'
                 : 'Choose another filter above, refresh the feed, or add a new event.'}
@@ -852,15 +853,30 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
             const shortMeetingDate =
               formatShortIsoDate(record.boardMeetingDate || record.announceDate) ||
               record.boardMeetingDate ||
-              record.announceDate;
+              record.announceDate ||
+              'Date N/A';
             const shortSellDate = formatShortIsoDate(entry.effectiveSellDate) || entry.effectiveSellDate;
             const shortBuyDate = formatShortIsoDate(entry.effectiveBuyDate) || entry.effectiveBuyDate;
             const shortExitActualDate = formatShortIsoDate(item.actualExitDate || entry.effectiveSellDate);
+            const rawPassedIso =
+              item.passedDate ||
+              record.finalApprovalDate ||
+              record.announceDate ||
+              (/^\d{4}-\d{2}-\d{2}/.test(item.createdAt || '') ? item.createdAt.slice(0, 10) : null);
+            const shortPassedDate = formatShortIsoDate(rawPassedIso);
 
             const meetingDayTrigger =
               record.eventType === 'BUYBACK'
                 ? 'Tender ≥ +20% · Vol ≥ 1.3×'
-                : 'Ratio ≥ 5:1 · Vol ≥ 1.5×';
+                : record.eventType === 'SPLIT'
+                  ? 'Ratio ≥ 2:1 · Vol ≥ 1.5×'
+                  : 'Ratio ≥ 1:1 · Vol ≥ 1.5×';
+            const prePriceCheckLabel =
+              record.eventType === 'BUYBACK'
+                ? `${formatPrice(displayCmp)} ≤ ₹6,000`
+                : record.eventType === 'SPLIT'
+                  ? `${formatPrice(displayCmp)} (₹250–₹5k)`
+                  : `${formatPrice(displayCmp)} (₹300–₹6k)`;
             const pre15dText =
               typeof record.preAnnounce15dReturnPct === 'number'
                 ? `${record.preAnnounce15dReturnPct >= 0 ? '+' : ''}${record.preAnnounce15dReturnPct.toFixed(1)}%`
@@ -871,10 +887,14 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                 : 'RSI OK';
             const preQualityText =
               record.eventType === 'BUYBACK'
-                ? 'Tender · Clean'
-                : typeof record.roePct === 'number'
-                  ? `ROE ${record.roePct.toFixed(0)}% · Clean`
-                  : 'ROE Pending · Clean';
+                ? 'Safety Clean · MCap OK'
+                : record.eventType === 'BONUS'
+                  ? typeof record.roePct === 'number'
+                    ? `ROE ${record.roePct.toFixed(0)}% (≥12%)`
+                    : 'ROE Pending · Clean'
+                  : typeof record.roePct === 'number'
+                    ? `ROE ${record.roePct.toFixed(0)}% · Clean`
+                    : 'ROE Pending · Clean';
 
             const livePnlInr = isBought
               ? (displayCmp - entry.effectiveEntryPrice) * entry.effectiveQuantity
@@ -896,10 +916,21 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                 : 'Pre-Checks Passed — BUY unlocks after Board Outcome'
               : isPendingVerify
                 ? evaluated.missingUnverifiedFields.slice(0, 2).join(' · ')
-                : evaluated.rejectionTags.slice(0, 2).join(' · ');
+                : evaluated.rejectionTags.slice(0, 3).join(' · ');
 
-            const activeReturnPct = isBought ? livePnlPct : entry.expectedNetRoiPct;
-            const isPositiveReturn = activeReturnPct >= 0;
+            const liveDayMovePct =
+              typeof item.liveDayChangePct === 'number' && Number.isFinite(item.liveDayChangePct)
+                ? item.liveDayChangePct
+                : typeof item.livePrevClose === 'number' && item.livePrevClose > 0
+                  ? Math.round(((displayCmp - item.livePrevClose) / item.livePrevClose) * 10000) / 100
+                  : typeof record.entryDayGapUpPct === 'number' &&
+                      Number.isFinite(record.entryDayGapUpPct)
+                    ? record.entryDayGapUpPct
+                    : null;
+            const headerMovePct = isExited
+              ? (item.realizedNetRoiPct ?? entry.expectedNetRoiPct)
+              : liveDayMovePct;
+            const isHeaderMovePositive = (headerMovePct ?? 0) >= 0;
 
             return (
               <article
@@ -924,7 +955,7 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                       <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
                         {record.stockName} · {record.exchange}
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <span className="text-[11px] font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
                           {shortEventTag}
                         </span>
@@ -932,6 +963,14 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                         <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
                           Score {displayScore}/100
                         </span>
+                        {shortPassedDate && (isPass || isPreWatchlist || isBought || isExited) && (
+                          <>
+                            <span className="text-slate-300 dark:text-slate-700">·</span>
+                            <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                              Passed {shortPassedDate}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -944,31 +983,25 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                           isExited && item.actualExitPrice ? item.actualExitPrice : displayCmp
                         )}
                       </div>
-                      {!isBlockedWatchlist ? (
+                      {headerMovePct !== null ? (
                         <div
+                          title={isExited ? 'Realized Net Return' : "Today's Intraday / Daily % Move"}
                           className={`mt-0.5 inline-flex items-center justify-end gap-0.5 text-xs font-bold tabular-nums ${
-                            isPositiveReturn
+                            isHeaderMovePositive
                               ? 'text-emerald-700 dark:text-emerald-400'
                               : 'text-red-600 dark:text-red-400'
                           }`}
                         >
-                          {isPositiveReturn ? (
+                          {isHeaderMovePositive ? (
                             <TrendingUp className="w-3.5 h-3.5" />
                           ) : (
                             <TrendingDown className="w-3.5 h-3.5" />
                           )}
-                          <span>{formatPct(activeReturnPct, true)}</span>
-                          <span className="text-[10.5px] font-normal text-slate-400 dark:text-slate-500 ml-0.5">
-                            ({entry.totalHoldingTradingDays}d)
-                          </span>
-                        </div>
-                      ) : isPreWatchlist ? (
-                        <div className="mt-0.5 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-400 tabular-nums">
-                          {entry.buyCountdownLabel}
+                          <span>{formatPct(headerMovePct, true)}</span>
                         </div>
                       ) : (
                         <div className="mt-0.5 text-[10.5px] font-medium text-slate-400 dark:text-slate-500 tabular-nums">
-                          Ex {shortExDate}
+                          {isPreWatchlist ? entry.buyCountdownLabel : `Ex ${shortExDate}`}
                         </div>
                       )}
                     </div>
@@ -999,7 +1032,7 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                         <span>Closed {shortExitActualDate || ''}</span>
                       ) : isPreWatchlist ? (
                         <span className="text-indigo-700 dark:text-indigo-300 font-semibold">
-                          Pre-Checks OK · BUY Locked
+                          {entry.buyCountdownLabel}
                         </span>
                       ) : isBlockedWatchlist ? (
                         <span className="text-slate-700 dark:text-slate-300 font-semibold">
@@ -1022,39 +1055,39 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
 
                 {/* Compact 2x2 Levels Box (Exact Match to Long/Swing 2x2 Levels Grid) */}
                 {isPreWatchlist ? (
-                  <div className="rounded-lg bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-2 divide-x divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
-                    <div className="px-2 py-1.5">
+                  <div className="rounded-lg bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-2 divide-x divide-y divide-slate-200/80 dark:divide-slate-800">
+                    <div className="px-2 py-1.5 min-w-0">
                       <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
                         Price Check
                       </div>
-                      <div className="mt-0.5 text-[11.5px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums truncate">
-                        {formatPrice(displayCmp)} ≤ {record.eventType === 'BUYBACK' ? '₹1,500' : '₹300'}
+                      <div className="mt-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums leading-snug break-words">
+                        {prePriceCheckLabel}
                       </div>
                     </div>
 
-                    <div className="px-2 py-1.5">
+                    <div className="px-2 py-1.5 min-w-0">
                       <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
                         15D Move &amp; RSI
                       </div>
-                      <div className="mt-0.5 text-[11.5px] font-bold text-slate-800 dark:text-slate-200 tabular-nums truncate">
+                      <div className="mt-0.5 text-[11px] font-bold text-slate-800 dark:text-slate-200 tabular-nums leading-snug break-words">
                         {pre15dText} · {preRsiText}
                       </div>
                     </div>
 
-                    <div className="px-2 py-1.5">
+                    <div className="px-2 py-1.5 min-w-0">
                       <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
                         Pre-Screen Quality
                       </div>
-                      <div className="mt-0.5 text-[11.5px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums truncate">
+                      <div className="mt-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums leading-snug break-words">
                         {preQualityText}
                       </div>
                     </div>
 
-                    <div className="px-2 py-1.5">
+                    <div className="px-2 py-1.5 min-w-0">
                       <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
                         Meeting Trigger
                       </div>
-                      <div className="mt-0.5 text-[11.5px] font-bold text-indigo-700 dark:text-indigo-400 tabular-nums truncate">
+                      <div className="mt-0.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-400 tabular-nums leading-snug break-words">
                         {meetingDayTrigger}
                       </div>
                     </div>
@@ -1094,11 +1127,16 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                         {isPendingVerify
                           ? 'Verify Required'
                           : hi
-                            ? 'Kyun Avoid'
-                            : 'Why Avoid'}
+                            ? `Kyun Avoid (${evaluated.rejectionTags.length} Fail)`
+                            : `Why Avoid (${evaluated.rejectionTags.length} Failed)`}
                       </div>
                       <div
-                        className={`mt-0.5 text-[11.5px] font-semibold truncate ${
+                        title={
+                          isPendingVerify
+                            ? evaluated.missingUnverifiedFields.join(' · ')
+                            : evaluated.rejectionTags.join(' · ')
+                        }
+                        className={`mt-0.5 text-[11.5px] font-semibold line-clamp-2 leading-snug ${
                           isPendingVerify
                             ? 'text-amber-800 dark:text-amber-300'
                             : 'text-red-700 dark:text-red-400'
@@ -1110,20 +1148,20 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                   </div>
                 ) : (
                   <div className="rounded-lg bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-2 divide-x divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
-                    <div className="px-2 py-1.5">
+                    <div className="px-2 py-1.5 min-w-0">
                       <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
                         {isBought ? 'Bought' : 'Entry'} ({entry.effectiveQuantity} Qty)
                       </div>
-                      <div className="mt-0.5 text-[12px] font-bold text-blue-700 dark:text-blue-400 tabular-nums whitespace-nowrap">
+                      <div className="mt-0.5 text-[12px] font-bold text-blue-700 dark:text-blue-400 tabular-nums leading-snug">
                         {formatPrice(entry.effectiveEntryPrice)} · {shortBuyDate}
                       </div>
                     </div>
 
-                    <div className="px-2 py-1.5">
+                    <div className="px-2 py-1.5 min-w-0">
                       <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
                         Stoploss
                       </div>
-                      <div className="mt-0.5 flex items-baseline gap-1 tabular-nums whitespace-nowrap">
+                      <div className="mt-0.5 flex items-baseline gap-1 tabular-nums">
                         <span className="text-[12px] font-bold text-red-600 dark:text-red-400">
                           {formatPrice(evaluated.stopLossPrice)}
                         </span>
@@ -1133,33 +1171,51 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                       </div>
                     </div>
 
-                    <div className="px-2 py-1.5">
+                    <div className="px-2 py-1.5 min-w-0">
                       <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
                         {isExited ? 'Realized' : 'Target / Exit'}
                       </div>
-                      <div className="mt-0.5 text-[12px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
-                        {evaluated.targetPrice > 0
-                          ? formatPrice(evaluated.targetPrice)
-                          : 'T-1 Exit'}
+                      <div className="mt-0.5 flex items-baseline gap-1 tabular-nums flex-wrap">
+                        <span className="text-[12px] font-bold text-emerald-700 dark:text-emerald-400">
+                          {evaluated.targetPrice > 0
+                            ? formatPrice(evaluated.targetPrice)
+                            : 'T-1 Exit'}
+                        </span>
+                        <span
+                          className={`text-[10px] font-semibold ${
+                            entry.expectedNetRoiPct >= 0
+                              ? 'text-emerald-600/90 dark:text-emerald-400/85'
+                              : 'text-red-500/85 dark:text-red-400/80'
+                          }`}
+                        >
+                          {formatPct(entry.expectedNetRoiPct, true)}
+                        </span>
                       </div>
                     </div>
 
-                    <div className="px-2 py-1.5">
+                    <div className="px-2 py-1.5 min-w-0">
                       <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
-                        {isBought ? 'Live P&L' : 'Net Est'}
+                        {isBought ? 'Live P&L' : 'Net Est'} · {entry.totalHoldingTradingDays}d Hold
                       </div>
                       <div
-                        className={`mt-0.5 text-[12px] font-bold tabular-nums whitespace-nowrap ${
+                        className={`mt-0.5 flex items-baseline gap-1 text-[12px] font-bold tabular-nums flex-wrap ${
                           (isBought ? livePnlInr : entry.expectedNetPnl) >= 0
                             ? 'text-emerald-700 dark:text-emerald-400'
                             : 'text-red-600 dark:text-red-400'
                         }`}
                       >
-                        {slHitLive
-                          ? 'SL HIT'
-                          : targetHitLive
-                            ? 'TARGET HIT'
-                            : formatInr(isBought ? livePnlInr : entry.expectedNetPnl, true)}
+                        <span>
+                          {slHitLive
+                            ? 'SL HIT'
+                            : targetHitLive
+                              ? 'TARGET HIT'
+                              : formatInr(isBought ? livePnlInr : entry.expectedNetPnl, true)}
+                        </span>
+                        {isBought && !slHitLive && !targetHitLive && (
+                          <span className="text-[10px] font-semibold opacity-85">
+                            ({formatPct(livePnlPct, true)})
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1352,7 +1408,7 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                           <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                           <span>
                             {isPreWatchlist
-                              ? `Board Meeting: ${record.boardMeetingDate || record.announceDate}`
+                              ? `Board Meeting: ${record.boardMeetingDate || record.announceDate || 'Date N/A'}`
                               : `Ex-Date: ${record.recordOrExDate}`}
                           </span>
                         </span>
@@ -1426,12 +1482,19 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                         <p className="text-[12.5px] leading-relaxed">
                           {isPreWatchlist
                             ? hi
-                              ? `Pre-checks pass hain (Price ≤ ${record.eventType === 'BUYBACK' ? '₹1,500' : '₹300'}, 15D ≤ +15%, RSI ≤ 70, Clean). Board Meeting (${record.boardMeetingDate || record.announceDate}) ke outcome me ${record.eventType === 'BUYBACK' ? 'Tender Offer ≥ +20% + Vol ≥ 1.3×' : 'Ratio ≥ 5:1 + Vol ≥ 1.5×'} aate hi BUY unlock hoga.`
-                              : `Pre-checks passed (Price ≤ ${record.eventType === 'BUYBACK' ? '₹1,500' : '₹300'}, 15D ≤ +15%, RSI ≤ 70, Clean). BUY unlocks automatically after Board Meeting (${record.boardMeetingDate || record.announceDate}) if outcome confirms ${record.eventType === 'BUYBACK' ? 'Tender Offer ≥ +20% + Vol ≥ 1.3×' : 'Ratio ≥ 5:1 + Vol ≥ 1.5×'}.`
+                              ? `Pre-checks pass hain (Safety Gate Clean, ${record.eventType === 'BUYBACK' ? 'Price ≤ ₹6,000' : record.eventType === 'SPLIT' ? 'Price ₹250–₹5,000' : 'Price ₹300–₹6,000'}, 15D ≤ +15%, RSI ≤ 70). Board Meeting (${record.boardMeetingDate || record.announceDate || 'Date N/A'}) ke outcome me ${record.eventType === 'BUYBACK' ? 'Confirmed Tender ≥ +20% + Vol ≥ 1.3×' : record.eventType === 'SPLIT' ? 'Ratio ≥ 2:1 + Vol ≥ 1.5×' : 'Ratio ≥ 1:1 + Vol ≥ 1.5×'} aate hi BUY unlock hoga.`
+                              : `Pre-checks passed (Safety Gate Clean, ${record.eventType === 'BUYBACK' ? 'Price ≤ ₹6,000' : record.eventType === 'SPLIT' ? 'Price ₹250–₹5,000' : 'Price ₹300–₹6,000'}, 15D ≤ +15%, RSI ≤ 70). BUY unlocks automatically after Board Meeting (${record.boardMeetingDate || record.announceDate || 'Date N/A'}) if outcome confirms ${record.eventType === 'BUYBACK' ? 'Confirmed Tender ≥ +20% + Vol ≥ 1.3×' : record.eventType === 'SPLIT' ? 'Ratio ≥ 2:1 + Vol ≥ 1.5×' : 'Ratio ≥ 1:1 + Vol ≥ 1.5×'}.`
                             : isPendingVerify
                               ? evaluated.missingUnverifiedFields.join(' · ')
                               : evaluated.rejectionTags.join(' · ')}
                         </p>
+                        {!isPreWatchlist && !isPendingVerify && evaluated.failedReasons.length > 0 && (
+                          <ul className="pt-1.5 mt-1.5 border-t border-red-200/70 dark:border-red-900/50 space-y-1 text-[11.5px] leading-snug list-disc pl-4">
+                            {evaluated.failedReasons.map((reason, rIdx) => (
+                              <li key={rIdx}>{reason}</li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
                     )}
 
@@ -1445,7 +1508,7 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                           </div>
                         )}
                         {entry.gapUpWarning && (
-                          <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 px-3 py-2.5 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
+                          <div className="rounded-xl bg-red-50/80 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 px-3 py-2.5 flex items-start gap-2 text-xs text-red-800 dark:text-red-300">
                             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                             <span>{entry.gapUpWarning}</span>
                           </div>
@@ -1468,13 +1531,20 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                             <span className="font-bold uppercase text-[11px]">
                               {evaluated.buybackDualExitBadge}
                             </span>
-                            {typeof evaluated.buybackRemainingPremiumPct === 'number' && (
-                              <span className="font-mono font-bold text-[11px]">
-                                Rem. Premium:{' '}
-                                {evaluated.buybackRemainingPremiumPct >= 0 ? '+' : ''}
-                                {evaluated.buybackRemainingPremiumPct.toFixed(1)}%
-                              </span>
-                            )}
+                            <div className="flex flex-wrap items-center gap-2 font-mono font-bold text-[11px]">
+                              {typeof evaluated.buybackRemainingPremiumPct === 'number' && (
+                                <span>
+                                  Rem. Prem:{' '}
+                                  {evaluated.buybackRemainingPremiumPct >= 0 ? '+' : ''}
+                                  {evaluated.buybackRemainingPremiumPct.toFixed(1)}%
+                                </span>
+                              )}
+                              {typeof evaluated.buybackEstAcceptanceRatioPct === 'number' && (
+                                <span>
+                                  · Est. Acc: {evaluated.buybackEstAcceptanceRatioPct.toFixed(0)}%
+                                </span>
+                              )}
+                            </div>
                           </div>
                           {evaluated.buybackDualExitAdvice && (
                             <p className="text-[12px] leading-relaxed opacity-95">
@@ -1491,8 +1561,23 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                           <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                             {isExited ? 'Exit / Last Price' : item.liveCmpUpdatedAt ? 'Live Price' : 'CMP'}
                           </div>
-                          <div className="text-xl font-extrabold text-slate-900 dark:text-white font-display tabular-nums">
-                            {formatPrice(displayCmp)}
+                          <div className="flex items-baseline gap-2">
+                            <span className="text-xl font-extrabold text-slate-900 dark:text-white font-display tabular-nums">
+                              {formatPrice(displayCmp)}
+                            </span>
+                            {!isExited &&
+                              typeof item.liveDayChangePct === 'number' &&
+                              Number.isFinite(item.liveDayChangePct) && (
+                                <span
+                                  className={`text-xs font-bold tabular-nums ${
+                                    item.liveDayChangePct >= 0
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-red-600 dark:text-red-400'
+                                  }`}
+                                >
+                                  {formatPct(item.liveDayChangePct, true)}
+                                </span>
+                              )}
                           </div>
                         </div>
 
@@ -1645,53 +1730,53 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                                   : 'text-slate-700 dark:text-slate-300';
 
                           return (
-                            <div className="grid grid-cols-3 gap-2 tabular-nums">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 tabular-nums">
                               <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
-                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-snug">
                                   Board Mtg → Final
                                 </div>
                                 <div className={`mt-0.5 text-[12.5px] font-bold ${pctTone(aToFPct)}`}>
                                   {aToFPct !== null ? formatPct(aToFPct, true) : finDateLabel ? '—' : 'Pending'}
                                 </div>
-                                <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                                <div className="text-[10px] text-slate-400 dark:text-slate-500 leading-snug">
                                   {bmDateLabel || '—'} → {finDateLabel || 'TBA'}
                                 </div>
                                 {bmPx !== null && finPx !== null && (
-                                  <div className="text-[9.5px] font-mono text-slate-400 dark:text-slate-500 truncate">
+                                  <div className="text-[10px] font-mono text-slate-400 dark:text-slate-500 leading-snug">
                                     {formatPrice(bmPx)} → {formatPrice(finPx)}
                                   </div>
                                 )}
                               </div>
 
                               <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
-                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-snug">
                                   {hi ? 'Final → Aaj Tak' : 'Final → Today'}
                                 </div>
                                 <div className={`mt-0.5 text-[12.5px] font-bold ${pctTone(fToTPct)}`}>
                                   {fToTPct !== null ? formatPct(fToTPct, true) : finDateLabel ? '—' : 'Pending'}
                                 </div>
-                                <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                                <div className="text-[10px] text-slate-400 dark:text-slate-500 leading-snug">
                                   Final: {finDateLabel || 'TBA'}
                                 </div>
                                 {finPx !== null && (
-                                  <div className="text-[9.5px] font-mono text-slate-400 dark:text-slate-500 truncate">
+                                  <div className="text-[10px] font-mono text-slate-400 dark:text-slate-500 leading-snug">
                                     {formatPrice(finPx)} → {formatPrice(displayCmp)}
                                   </div>
                                 )}
                               </div>
 
                               <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
-                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-snug">
                                   {hi ? 'Announce → Aaj Tak' : 'Announce → Today'}
                                 </div>
                                 <div className={`mt-0.5 text-[12.5px] font-bold ${pctTone(aToTPct)}`}>
                                   {aToTPct !== null ? formatPct(aToTPct, true) : '—'}
                                 </div>
-                                <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                                <div className="text-[10px] text-slate-400 dark:text-slate-500 leading-snug">
                                   {bmDateLabel ? `${bmDateLabel} → Today` : 'Date N/A'}
                                 </div>
                                 {bmPx !== null && (
-                                  <div className="text-[9.5px] font-mono text-slate-400 dark:text-slate-500 truncate">
+                                  <div className="text-[10px] font-mono text-slate-400 dark:text-slate-500 leading-snug">
                                     {formatPrice(bmPx)} → {formatPrice(displayCmp)}
                                   </div>
                                 )}
@@ -1718,7 +1803,7 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                             <>
                               Board Meeting:{' '}
                               <strong className="font-mono text-indigo-700 dark:text-indigo-400">
-                                {record.boardMeetingDate || record.announceDate}
+                                {record.boardMeetingDate || record.announceDate || 'Date N/A'}
                               </strong>{' '}
                               <span className="text-indigo-600 dark:text-indigo-400 font-semibold">
                                 (Outcome Pending)
@@ -1739,13 +1824,20 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                           )}
                         </div>
                         <div className="text-slate-500 dark:text-slate-400">
+                          {item.passedDate && (
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                              Filter Passed {formatShortIsoDate(item.passedDate) || item.passedDate} ·{' '}
+                            </span>
+                          )}
                           {isPreWatchlist
                             ? `Pre-Screened · Trigger: ${
                                 record.eventType === 'BUYBACK'
-                                  ? 'Tender ≥ +20% + Vol ≥ 1.3×'
-                                  : 'Ratio ≥ 5:1 + Vol ≥ 1.5×'
+                                  ? 'Confirmed Tender ≥ +20% + Vol ≥ 1.3×'
+                                  : record.eventType === 'SPLIT'
+                                    ? 'Ratio ≥ 2:1 + Vol ≥ 1.5×'
+                                    : 'Ratio ≥ 1:1 + Vol ≥ 1.5×'
                               }`
-                            : `Announced ${record.announceDate} · Hold ${entry.totalHoldingTradingDays} Trading / ${entry.totalHoldingCalendarDays} Cal Days`}
+                            : `Announced ${record.announceDate || 'Date N/A'} · Hold ${entry.totalHoldingTradingDays} Trading / ${entry.totalHoldingCalendarDays} Cal Days`}
                         </div>
                       </div>
 
@@ -1763,8 +1855,8 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                           </span>
                         </div>
                         <div className="text-slate-600 dark:text-slate-400">
-                          Cost -{formatInr(entry.expectedCostInr)} (0.35%) · STCG -
-                          {formatInr(entry.expectedStcgTaxInr)} (20%)
+                          Cost -{formatInr(entry.expectedCostInr)} (0.45%) · STCG -
+                          {formatInr(entry.expectedStcgTaxInr)} (20.8%)
                         </div>
                         {record.eventType === 'BUYBACK' && evaluated.targetPrice > 0 ? (
                           <div className="text-slate-700 dark:text-slate-300">
@@ -1834,19 +1926,21 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                           </div>
                         </div>
                         <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">20D Avg Value</div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">20D Med. Turnover</div>
                           <div className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">
                             ₹{record.avgDailyValueCr.toFixed(1)} Cr
                           </div>
                         </div>
                         <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
                           <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                            {record.roePct != null ? 'ROE' : 'ISIN'}
+                            {record.roePct != null ? 'ROE / Band' : 'Band / ISIN'}
                           </div>
                           <div className="text-xs font-bold text-slate-900 dark:text-white mt-0.5 truncate">
                             {record.roePct != null
-                              ? `${record.roePct.toFixed(1)}%`
-                              : record.isin || '—'}
+                              ? `${record.roePct.toFixed(1)}%${record.priceBandPct != null ? ` · ${record.priceBandPct}%` : ''}`
+                              : record.priceBandPct != null
+                                ? `${record.priceBandPct}% Band`
+                                : record.isin || '—'}
                           </div>
                         </div>
                       </div>
@@ -1942,17 +2036,21 @@ export const FutureTradeRadar: React.FC<FutureTradeRadarProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {record.sourceFilingUrl && (
-                      <a
-                        href={record.sourceFilingUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] text-emerald-700 dark:text-emerald-400 text-xs font-medium whitespace-nowrap hover:bg-slate-50 dark:hover:bg-slate-800"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>PDF</span>
-                      </a>
-                    )}
+                    {(() => {
+                      const safeFilingUrl = toSafeHttpUrl(record.sourceFilingUrl);
+                      if (!safeFilingUrl) return null;
+                      return (
+                        <a
+                          href={safeFilingUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A26] text-emerald-700 dark:text-emerald-400 text-xs font-medium whitespace-nowrap hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>PDF</span>
+                        </a>
+                      );
+                    })()}
 
                     <button
                       type="button"

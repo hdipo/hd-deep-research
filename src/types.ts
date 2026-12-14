@@ -424,6 +424,32 @@ export interface LockedSystemCall {
   manualCloseRuleLockActive?: boolean;
   manualCloseRuleResolvedAt?: string;
   manualCloseRuleOutcome?: 'SL_HIT' | 'TARGET_1_HIT' | 'TARGET_2_HIT' | 'EXPIRED';
+  // Long Term P0/P1 Production Upgrades (all optional & backward-compatible for pre-update OPEN calls)
+  longTermPolicyVersion?: 'v2';
+  /** Active trailing SL (never mutates original locked stopLoss; tightened on T1 hit or NEW-call fundamental break). */
+  activeTrailingSl?: number;
+  /** 90-day periodic fundamental re-audit status (warning-only for pre-update OPEN calls). */
+  thesisStatus?: 'INTACT' | 'FUNDAMENTAL_BREAK';
+  lastFundamentalAuditAt?: string;
+  fundamentalBreakReasons?: string[];
+  /** Cash-flow quality telemetry (Non-Financials: CFO / PAT >= 0.70). */
+  cfoToPatRatio?: number | null;
+  cfoMissingFlag?: boolean;
+  /** True if technical T2 exceeded 1.25x Fair Value and could not be capped below 1.20x FV while preserving R:R >= 2.0. */
+  valuationStretchedFlag?: boolean;
+  /** Delivery cost & net performance metrics (flat 0.45% round-trip cost deducted on closed Long Term calls). */
+  grossReturnPct?: number;
+  deliveryCostPct?: number;
+  netReturnPct?: number;
+  netR?: number;
+  /** SEBI Retail Research Compliance educational disclaimer attached to Swing & Long Term calls. */
+  complianceDisclaimer?: string;
+  // Swing (1W–2M) P0/P1 Production Upgrades (all optional & backward-compatible for pre-update OPEN calls)
+  swingPolicyVersion?: 'v2';
+  /** Upcoming earnings date (YYYY-MM-DD IST) parsed from Yahoo calendarEvents when available. */
+  nextEarningsDateIso?: string | null;
+  /** True when Yahoo calendarEvents did not return a valid upcoming earnings date. */
+  earningsDateMissingFlag?: boolean;
 }
 
 export interface LongReportFundamentalsV2 {
@@ -433,6 +459,9 @@ export interface LongReportFundamentalsV2 {
   revenueGrowthPct?: number | null;
   profitMarginPct?: number | null;
   marketCapCr?: number | null;
+  operatingCashflowCr?: number | null;
+  netIncomeToCommonCr?: number | null;
+  cfoToPatRatio?: number | null;
 }
 
 export interface LongReportMetaV2 {
@@ -483,6 +512,9 @@ export interface LockedDeskSummary {
   slHitCount: number;
   winRatePct: number | null;
   avgClosedReturnPct: number | null;
+  avgNetReturnPct?: number | null;
+  expectancyR?: number | null;
+  deliveryCostPct?: number;
   maxLiveSlots: number;
   cadenceLabel: string;
   retentionDays: number;
@@ -497,7 +529,7 @@ export interface LockedDeskResponse {
   lastAutoScanAt?: string;
   nextAutoScanAt?: string;
   autoScanIntervalMinutes?: number;
-  marketRegime: 'BULLISH' | 'NEUTRAL' | 'WEAK';
+  marketRegime: 'BULLISH' | 'NEUTRAL' | 'WEAK' | 'REGIME_UNKNOWN';
   marketNote: string;
   marketSession?: LockedMarketSession;
   newCallIssuedMessage?: string;
@@ -511,6 +543,9 @@ export interface LockedDeskResponse {
   // PART 7: Optional real Nifty 1M return & display flag status (flag REPORT_V2_ENABLED)
   benchRet1M?: number | null;
   reportV2Enabled?: boolean;
+  // SEBI Retail Research Compliance metadata
+  complianceDisclaimer?: string;
+  dataSourceNote?: string;
 }
 
 export interface StrictPicksSkipLogEntry {
@@ -886,6 +921,7 @@ export type NewsIntradayStatus =
   | 'TARGET_TOUCHED_PRE_ENTRY'
   | 'CIRCUIT_AT_ENTRY'
   | 'SKIPPED_CAP'
+  | 'SKIPPED_KILL_SWITCH'
   | 'RR_FAILED_AT_ENTRY'
   | 'DATA_MISSING_AT_ENTRY'
   | 'CLOSED_1515';
@@ -911,7 +947,7 @@ export interface NewsScoreBreakdown {
   freshness: number; // 0 - 2.5
   surprise: number; // 0 - 2.5
   earningsImpact: number; // 0 - 3.0
-  sectorTailwind: number; // 0 - 2.0
+  sectorTailwind: number; // -0.5 - 1.5 (live NSE sector index delta; 0.0 default)
   total: number; // 0 - 10.0
 }
 
@@ -920,7 +956,7 @@ export interface NewsIntradayCall {
   tradeDate: string; // YYYY-MM-DD (IST next trading day)
   symbol: string;
   companyName: string;
-  sector?: string; // Official Nifty 500 sector for v3.2 max-2-per-sector cap
+  sector?: string; // Official Nifty 500 sector for max-2-per-sector cap
   exchange: 'NSE' | 'BSE';
   side: NewsIntradaySide;
   category: NewsVerifiedCategory;
@@ -942,19 +978,23 @@ export interface NewsIntradayCall {
   score: number; // 0-10
   scoreBreakdown: NewsScoreBreakdown;
   impactTag: NewsImpactTag;
-  // Static levels locked at 09:12-09:14 IST (immutable for 90-day ledger; null while WATCHLIST/DRAFT)
-  entry: number | null;
-  entryMin?: number | null; // Static entry range lower bound locked at 09:14
-  entryMax?: number | null; // Static entry range upper bound locked at 09:14
+  // Static levels locked at 09:20-09:23 IST from completed 09:15-09:20 5m candle (immutable for 90-day ledger; null while WATCHLIST/DRAFT)
+  entry: number | null; // SL-Limit Trigger Price
+  entryMin?: number | null; // BUY: Trigger Price | SELL: Limit Price
+  entryMax?: number | null; // BUY: Limit Price | SELL: Trigger Price
   sl: number | null;
   target: number | null;
   risk: number | null;
-  rr: number | null; // Real R:R after prev-day High/Low path-clear check
+  rr: number | null; // Real R:R from triggerPrice after prev-day High/Low path-clear check
+  limitRr?: number | null; // Worst-case R:R from limitPrice (>= 1.40 required)
+  costR?: number | null; // Per-call brokerage/slippage R cost (0.12R liquid >=75Cr, 0.20R 25-75Cr)
+  surveillanceStale?: boolean; // True when NSE ASM/GSM fetch failed and stale cache + 0.5x qty cap applied
+  first5mVolume?: number | null; // 09:15-09:20 5m candle volume
   tag: NewsLiquidityTag;
-  qtyMultiplier: number; // 1.0 normal, 0.5 for PARTLY_PRICED or SELL on Nifty gap > +0.8%, 0.25 if both
+  qtyMultiplier: number; // 1.0 normal, 0.5 for LOW LIQUIDITY / PARTLY_PRICED / SURVEILLANCE_STALE / SELL gap-up
   status: NewsIntradayStatus;
   statusReason?: string;
-  rank: number; // 999 for WATCHLIST/DRAFT, overwritten to 1..4 at 09:14 final lock
+  rank: number; // 999 for WATCHLIST/DRAFT, overwritten to 1..4 at 09:20 final lock
   rankScore: number;
   source: NewsIntradaySource; // MORNING | LIVE
   storyHash?: string;
@@ -1001,6 +1041,7 @@ export interface NewsLedgerSkipCounts {
   totalSkipped: number;
   outOfRange: number;
   skippedCap: number;
+  skippedKillSwitch?: number;
   slTouchedPreEntry: number;
   targetTouchedPreEntry: number;
   circuitAtEntry: number;

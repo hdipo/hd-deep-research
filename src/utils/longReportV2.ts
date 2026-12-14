@@ -21,20 +21,20 @@ import {
 export const DATA_NOT_AVAILABLE = 'DATA NOT AVAILABLE';
 
 export const REPORT_V2_DISCLAIMER =
-  'Disclaimer: Yeh sirf educational stock research report hai, SEBI registered investment advice nahi. Koi bhi trade lene se pehle apna risk aur position sizing zaroor verify karein.';
+  'Rule-Based Quantitative Model / Educational Research Output — Not SEBI-Registered Investment Advice. Koi bhi trade lene se pehle apna risk aur position sizing zaroor verify karein.';
 
 export function isReportV2ServerEnabled(
   override?: boolean,
   env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {}
 ): boolean {
   if (typeof override === 'boolean') return override;
-  return env.REPORT_V2_ENABLED === 'true';
+  return env.REPORT_V2_ENABLED !== 'false';
 }
 
 export function isReportV2UiEnabled(override?: boolean): boolean {
   if (typeof override === 'boolean') return override;
   const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
-  return metaEnv?.VITE_REPORT_V2_ENABLED === 'true';
+  return metaEnv?.VITE_REPORT_V2_ENABLED !== 'false';
 }
 
 function r1(n: number): number {

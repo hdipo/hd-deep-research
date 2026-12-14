@@ -30,6 +30,7 @@ export interface LiveQuoteResult {
   isin?: string | null;
   latestPrice: number;
   prevClose?: number;
+  dayChangePct?: number;
   gapPct?: number;
   ema20?: number;
   ema50?: number;
@@ -44,14 +45,26 @@ export interface LiveQuoteResult {
   volumeMultiple?: number;
   closeInTop30PctRange?: boolean;
   upperCircuitLocked?: boolean;
+  priceBandPct?: number | null;
   marketCapCr?: number | null;
   avgDelivery5dPct?: number | null;
   preAnnounce15dReturnPct?: number | null;
   asmGsmFlag?: boolean | null;
+  asmGsmDetail?: string | null;
+  asmStageLabel?: string | null;
+  gsmStageLabel?: string | null;
+  irpFlag?: boolean | null;
+  bseGroup?: string | null;
+  tradingSeries?: string | null;
+  isTradeToTrade?: boolean | null;
   roePct?: number | null;
   netProfitPositive?: boolean | null;
+  operatingCashflowCr?: number | null;
+  operatingCashflowPositive?: boolean | null;
   yoyGrowthPositive?: boolean | null;
   healthyFreeReserves?: boolean | null;
+  combinedDilutionRedFlag?: boolean | null;
+  combinedDilutionDetail?: string | null;
   boardMeetingDate?: string | null;
   finalApprovalDate?: string | null;
   boardMeetingPrice?: number | null;
@@ -60,7 +73,7 @@ export interface LiveQuoteResult {
   finalToTodayPct?: number | null;
   announceToTodayPct?: number | null;
   buybackOfferPrice?: number | null;
-  buybackOfferType?: 'TENDER' | 'OPEN_MARKET' | null;
+  buybackOfferType?: 'TENDER' | 'OPEN_MARKET' | 'UNKNOWN' | null;
   checkedAt?: string;
 }
 
@@ -85,6 +98,8 @@ interface MarketEventsApiResponse {
     symbol: string;
     companyName: string;
     scripCode?: string;
+    isin?: string;
+    series?: string;
     category: string;
     timing: string;
     eventDateIso: string;
@@ -216,6 +231,14 @@ export async function fetchLiveQuotesWithRegime(
               Number.isFinite(Number(t.prevClose)) && Number(t.prevClose) > 0
                 ? Math.round(Number(t.prevClose) * 100) / 100
                 : undefined,
+            dayChangePct:
+              typeof t.dayChangePct === 'number' && Number.isFinite(t.dayChangePct)
+                ? Math.round(t.dayChangePct * 100) / 100
+                : Number.isFinite(Number(t.prevClose)) && Number(t.prevClose) > 0
+                  ? Math.round(((price - Number(t.prevClose)) / Number(t.prevClose)) * 10000) / 100
+                  : Number.isFinite(Number(t.gapPct))
+                    ? Math.round(Number(t.gapPct) * 100) / 100
+                    : undefined,
             gapPct: Number.isFinite(Number(t.gapPct)) ? Number(t.gapPct) : undefined,
             ema20: Number.isFinite(Number(t.ema20)) ? Number(t.ema20) : undefined,
             ema50: Number.isFinite(Number(t.ema50)) ? Number(t.ema50) : undefined,
@@ -238,6 +261,10 @@ export async function fetchLiveQuotesWithRegime(
               typeof t.closeInTop30PctRange === 'boolean' ? t.closeInTop30PctRange : undefined,
             upperCircuitLocked:
               typeof t.upperCircuitLocked === 'boolean' ? t.upperCircuitLocked : undefined,
+            priceBandPct:
+              typeof t.priceBandPct === 'number' && Number.isFinite(t.priceBandPct)
+                ? t.priceBandPct
+                : null,
             marketCapCr:
               typeof t.marketCapCr === 'number' && Number.isFinite(t.marketCapCr)
                 ? t.marketCapCr
@@ -252,13 +279,50 @@ export async function fetchLiveQuotesWithRegime(
                 ? t.preAnnounce15dReturnPct
                 : null,
             asmGsmFlag: typeof t.asmGsmFlag === 'boolean' ? t.asmGsmFlag : null,
+            asmGsmDetail:
+              typeof t.asmGsmDetail === 'string' && t.asmGsmDetail.trim()
+                ? t.asmGsmDetail.trim()
+                : null,
+            asmStageLabel:
+              typeof t.asmStageLabel === 'string' && t.asmStageLabel.trim()
+                ? t.asmStageLabel.trim()
+                : null,
+            gsmStageLabel:
+              typeof t.gsmStageLabel === 'string' && t.gsmStageLabel.trim()
+                ? t.gsmStageLabel.trim()
+                : null,
+            irpFlag: typeof t.irpFlag === 'boolean' ? t.irpFlag : null,
+            bseGroup:
+              typeof t.bseGroup === 'string' && t.bseGroup.trim() ? t.bseGroup.trim() : null,
+            tradingSeries:
+              typeof t.tradingSeries === 'string' && t.tradingSeries.trim()
+                ? t.tradingSeries.trim()
+                : null,
+            isTradeToTrade:
+              typeof t.isTradeToTrade === 'boolean' ? t.isTradeToTrade : null,
             roePct: typeof t.roePct === 'number' && Number.isFinite(t.roePct) ? t.roePct : null,
             netProfitPositive:
               typeof t.netProfitPositive === 'boolean' ? t.netProfitPositive : null,
+            operatingCashflowCr:
+              typeof t.operatingCashflowCr === 'number' && Number.isFinite(t.operatingCashflowCr)
+                ? t.operatingCashflowCr
+                : null,
+            operatingCashflowPositive:
+              typeof t.operatingCashflowPositive === 'boolean'
+                ? t.operatingCashflowPositive
+                : null,
             yoyGrowthPositive:
               typeof t.yoyGrowthPositive === 'boolean' ? t.yoyGrowthPositive : null,
             healthyFreeReserves:
               typeof t.healthyFreeReserves === 'boolean' ? t.healthyFreeReserves : null,
+            combinedDilutionRedFlag:
+              typeof t.combinedDilutionRedFlag === 'boolean'
+                ? t.combinedDilutionRedFlag
+                : null,
+            combinedDilutionDetail:
+              typeof t.combinedDilutionDetail === 'string' && t.combinedDilutionDetail.trim()
+                ? t.combinedDilutionDetail.trim()
+                : null,
             boardMeetingDate:
               typeof t.boardMeetingDate === 'string' && t.boardMeetingDate.trim()
                 ? t.boardMeetingDate.trim()
@@ -351,10 +415,15 @@ export async function fetchLiveQuotesWithRegime(
       Math.abs(price - SENTINEL_MIN) > 0.01
     ) {
       const prev = Number(u.prevClose);
+      const cleanPrev = Number.isFinite(prev) && prev > 0.5 ? Math.round(prev * 100) / 100 : undefined;
       result.set(u.id.toUpperCase(), {
         symbol: u.id.toUpperCase(),
         latestPrice: Math.round(price * 100) / 100,
-        prevClose: Number.isFinite(prev) && prev > 0.5 ? Math.round(prev * 100) / 100 : undefined,
+        prevClose: cleanPrev,
+        dayChangePct:
+          cleanPrev && cleanPrev > 0
+            ? Math.round(((price - cleanPrev) / cleanPrev) * 10000) / 100
+            : undefined,
         checkedAt: u.checkedAt,
       });
     }
@@ -487,6 +556,8 @@ export async function fetchLiveBseUpcomingCorpActions(
     symbol: string;
     companyName: string;
     scripCode?: string;
+    isin?: string;
+    series?: string;
     eventType: CorporateEventType;
     eventStage: CorporateEventStage;
     combinedDilutionRedFlag: boolean;
@@ -596,6 +667,8 @@ export async function fetchLiveBseUpcomingCorpActions(
       symbol: cleanSym,
       companyName: String(ev.companyName || cleanSym).replace(/-\$+$/, '').trim(),
       scripCode: ev.scripCode,
+      isin: ev.isin,
+      series: ev.series,
       eventType,
       eventStage,
       combinedDilutionRedFlag,
@@ -654,8 +727,15 @@ export async function fetchLiveBseUpcomingCorpActions(
           ? Math.round(((cmp - q.prevClose) / q.prevClose) * 1000) / 10
           : 0;
 
+    // Never fall back to todayIso when historical announcement date is missing:
+    // resolve from earliest BSE filing/board meeting date, or keep null to block fake T0 anchors.
+    const resolvedAnnounceDate: string | null =
+      m.isFreshFiling || m.eventStage === 'INTIMATION_ONLY'
+        ? m.eventDateIso
+        : q.boardMeetingDate || q.finalApprovalDate || null;
+
     const dates = deriveFutureEventDates({
-      announceDate: m.isFreshFiling || m.eventStage === 'INTIMATION_ONLY' ? m.eventDateIso : todayIso,
+      announceDate: resolvedAnnounceDate,
       declaredRecordOrExDate:
         m.isFreshFiling || m.eventStage === 'INTIMATION_ONLY' ? undefined : m.eventDateIso,
     });
@@ -683,10 +763,16 @@ export async function fetchLiveBseUpcomingCorpActions(
             ? q.buybackOfferPrice
             : 0
         : undefined;
-    const resolvedOfferType: 'TENDER' | 'OPEN_MARKET' =
-      q.buybackOfferType === 'OPEN_MARKET' || /open\s*market/i.test(`${m.title} ${m.detail}`)
+    // FY 2026-27 Rule: Never blindly default missing buyback route to TENDER (SEBI reinstated Open Market Aug 1, 2026)
+    const combinedText = `${m.title} ${m.detail}`;
+    const resolvedOfferType: 'TENDER' | 'OPEN_MARKET' | 'UNKNOWN' =
+      q.buybackOfferType === 'OPEN_MARKET' ||
+      /\b(open\s*market|stock\s+exchange\s+mechanism|daily\s+buy\s*[-\s]?back)\b/i.test(combinedText)
         ? 'OPEN_MARKET'
-        : 'TENDER';
+        : q.buybackOfferType === 'TENDER' ||
+            /\b(tender\s+offer|tender\s+route|letter\s+of\s+offer|\btender\b)\b/i.test(combinedText)
+          ? 'TENDER'
+          : 'UNKNOWN';
 
     const realHigh52W =
       typeof q.high52W === 'number' && q.high52W > 0
@@ -696,6 +782,14 @@ export async function fetchLiveBseUpcomingCorpActions(
       typeof q.distanceFrom52WHighPct === 'number'
         ? q.distanceFrom52WHighPct
         : Math.round(Math.max(0, ((realHigh52W - cmp) / realHigh52W) * 100) * 10) / 10;
+
+    const mergedCombinedDilutionFlag =
+      m.combinedDilutionRedFlag || Boolean(q.combinedDilutionRedFlag);
+    const mergedCombinedDilutionDetail =
+      q.combinedDilutionDetail ||
+      (m.combinedDilutionRedFlag
+        ? 'Combined with QIP / Rights / Preferential / Warrants in filing'
+        : null);
 
     const idSuffix =
       m.eventStage === 'INTIMATION_ONLY'
@@ -709,14 +803,15 @@ export async function fetchLiveBseUpcomingCorpActions(
       stockName: m.companyName,
       symbol: m.symbol,
       bseScripCode: q.scripCode || m.scripCode,
-      isin: q.isin || undefined,
+      isin: q.isin || m.isin || undefined,
       exchange: q.exchange === 'BSE' ? 'BSE' : 'NSE',
       eventType: m.eventType,
       eventStage: m.eventStage,
-      combinedDilutionRedFlag: m.combinedDilutionRedFlag,
+      combinedDilutionRedFlag: mergedCombinedDilutionFlag,
+      combinedDilutionDetail: mergedCombinedDilutionDetail,
       strictAllIndiaV2: true,
       sourceFilingUrl: m.sourceUrl,
-      announceDate: m.isFreshFiling || m.eventStage === 'INTIMATION_ONLY' ? m.eventDateIso : todayIso,
+      announceDate: resolvedAnnounceDate,
       boardMeetingDate:
         m.eventStage === 'INTIMATION_ONLY'
           ? m.eventDateIso
@@ -737,6 +832,10 @@ export async function fetchLiveBseUpcomingCorpActions(
       notes: `Live ${m.source} (${m.eventStage}): ${m.title}${m.detail ? ` — ${m.detail}` : ''}`,
 
       upperCircuitLocked: q.upperCircuitLocked ?? false,
+      priceBandPct: q.priceBandPct ?? null,
+      tradingSeries: m.series || q.tradingSeries || null,
+      bseGroup: q.bseGroup ?? null,
+      isTradeToTrade: q.isTradeToTrade ?? null,
       entryDayGapUpPct: liveGapPct,
       avgDailyValueCr:
         typeof q.avgDailyValueCr === 'number' && Number.isFinite(q.avgDailyValueCr)
@@ -748,7 +847,13 @@ export async function fetchLiveBseUpcomingCorpActions(
       // V2 STRICT RULE: Never guess missing fundamentals as true!
       promoterPledgePct: null,
       netProfitPositive: q.netProfitPositive ?? null,
+      operatingCashflowCr: q.operatingCashflowCr ?? null,
+      operatingCashflowPositive: q.operatingCashflowPositive ?? null,
       asmGsmFlag: q.asmGsmFlag ?? false,
+      asmGsmDetail: q.asmGsmDetail ?? null,
+      asmStageLabel: q.asmStageLabel ?? null,
+      gsmStageLabel: q.gsmStageLabel ?? null,
+      irpFlag: q.irpFlag ?? null,
       marketCapCr: q.marketCapCr ?? null,
       avgDelivery5dPct: q.avgDelivery5dPct ?? null,
       preAnnounce15dReturnPct: q.preAnnounce15dReturnPct ?? null,
@@ -757,7 +862,8 @@ export async function fetchLiveBseUpcomingCorpActions(
       buybackPrice: officialBuybackPrice,
       promoterParticipating: null,
       sebiRetailQuotaApplicable: resolvedOfferType === 'TENDER',
-      acceptanceRatioPct: 50,
+      acceptanceRatioPct: 30,
+      estAcceptanceRatio: 30,
       preRecordPeakPrice:
         officialBuybackPrice && officialBuybackPrice > 0
           ? Math.round(officialBuybackPrice * 0.95)
@@ -788,12 +894,21 @@ export async function fetchLiveBseUpcomingCorpActions(
       tMinus1ExitPrice: Math.round(cmp * 1.1 * 100) / 100,
     };
 
+    const dayMovePct =
+      typeof q.dayChangePct === 'number' && Number.isFinite(q.dayChangePct)
+        ? Math.round(q.dayChangePct * 100) / 100
+        : q.prevClose && q.prevClose > 0
+          ? Math.round(((cmp - q.prevClose) / q.prevClose) * 10000) / 100
+          : Math.round(liveGapPct * 100) / 100;
+
     items.push({
       id,
       record,
       lifecycle: 'WATCHLIST',
       recordDateConfirmed: dates.recordDateConfirmed,
       liveCmp: cmp,
+      livePrevClose: q.prevClose,
+      liveDayChangePct: dayMovePct,
       liveCmpUpdatedAt: q.checkedAt || new Date().toISOString(),
       isSample: false,
       createdAt: todayIso,

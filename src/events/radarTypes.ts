@@ -34,8 +34,10 @@ export interface FutureRadarItem {
   realizedNetRoiPct?: number;
   realizedCost?: number;
   realizedStcgTax?: number;
-  /** Latest synced live NSE/BSE exchange price */
+  /** Latest synced live NSE/BSE exchange price & intraday daily % movement */
   liveCmp?: number;
+  livePrevClose?: number;
+  liveDayChangePct?: number;
   liveCmpUpdatedAt?: string;
   /** First IST/ISO timestamp when live CMP hit Target or Stop Loss while BOUGHT */
   targetHitAt?: string;
@@ -44,6 +46,8 @@ export interface FutureRadarItem {
   aiAuditResult?: EventV2DecisionJson;
   aiAuditedAt?: string;
   isSample?: boolean;
+  /** Exact ISO date (YYYY-MM-DD) when the stock first passed the filter into BUY / Upcoming list */
+  passedDate?: string;
   createdAt: string;
 }
 
@@ -85,7 +89,7 @@ export interface EvaluatedRadarItem {
   trailingSlNote: string;
   /** Primary bucket classification */
   primaryBucket: RadarBucket;
-  /** Expected Net Profit & Net ROI based on target/t-1 plan after 0.35% cost + 20% STCG */
+  /** Expected Net Profit & Net ROI based on target/t-1 plan after 0.45% cost + 20.8% STCG */
   expectedNetPnl: number;
   expectedNetRoiPct: number;
   expectedCostInr: number;

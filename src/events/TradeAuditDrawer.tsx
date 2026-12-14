@@ -165,7 +165,7 @@ export const TradeAuditDrawer: React.FC<TradeAuditDrawerProps> = ({
                         : 'Blocked by V2 7-Filter Risk Audit (0 Capital Risked)'}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                  {passedCount}/{trade.rules.length} Rules Passed · Announce {record.announceDate}
+                  {passedCount}/{trade.rules.length} Rules Passed · Announce {record.announceDate || 'Date N/A'}
                   {trade.bearishRegimeHalved ? ' · Bearish Regime (-50% Size)' : ''}
                 </div>
               </div>
@@ -323,11 +323,11 @@ export const TradeAuditDrawer: React.FC<TradeAuditDrawerProps> = ({
                 <span className="font-mono">{isPass ? formatInr(trade.grossPnl, true) : '₹0'}</span>
               </div>
               <div className="flex justify-between text-amber-700 dark:text-amber-400">
-                <span>Less: Statutory Cost, STT, DP &amp; Slippage (0.35%)</span>
+                <span>Less: Statutory Cost, STT, DP &amp; Slippage (0.45%)</span>
                 <span className="font-mono">-{formatInr(trade.brokerageAndSlippage)}</span>
               </div>
               <div className="flex justify-between text-red-700 dark:text-red-400">
-                <span>Less: STCG Tax (20% on Positive Net Gain)</span>
+                <span>Less: STCG Tax + 4% Cess (20.8% on Positive Net Gain)</span>
                 <span className="font-mono">-{formatInr(trade.stcgTax)}</span>
               </div>
               <div className="flex justify-between text-sm font-bold pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -353,7 +353,7 @@ export const TradeAuditDrawer: React.FC<TradeAuditDrawerProps> = ({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                V2 7-Filter &amp; Strategy Audit
+                FY 2026-27 Safety Gate &amp; Strategy Audit
               </h4>
               <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                 {passedCount}/{trade.rules.length} PASS

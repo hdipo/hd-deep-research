@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -9,6 +9,7 @@ import {
   Clock,
   Cloud,
   CloudOff,
+  Copy,
   ExternalLink,
   FileDown,
   Info,
@@ -121,7 +122,7 @@ function fmtSignedR(value: number | null | undefined): string {
 }
 
 const EXECUTION_NOTE_V2 =
-  '09:14 par Static Entry Range, SL aur Target lock. 09:15 IST open par range fill hote hi static SL-M aur Target (1.6R) dono lagao.';
+  '09:20:05 IST par completed 09:15–09:20 5m candle se Static SL-Limit Trigger, Limit, SL aur Target (1.6R) lock. 09:20–11:30 IST window me SL-Limit (MIS) lagao.';
 
 /**
  * PART 8: UI V2 — Mobile-first (360–412px) News Desk styling.
@@ -169,6 +170,7 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
 }) => {
   const metrics = deskData?.metrics;
   const regime = deskData?.marketRegime;
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selectedCall) return;
@@ -279,9 +281,56 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
         </div>
         {isWatchlist && (
           <div className="text-[14px] font-medium text-amber-800 dark:text-amber-300">
-            Watchlist me added — 09:14 IST par Final Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} static levels lock honge.
+            Watchlist me added — 09:20:05 IST par Final Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} SL-Limit levels lock honge.
           </div>
         )}
+        {call.surveillanceStale && (
+          <div className="text-[14px] font-bold text-amber-800 dark:text-amber-300">
+            SURVEILLANCE STALE (½ Qty cap applied)
+          </div>
+        )}
+        {call.status === 'PENDING' && (() => {
+          const trigger = call.entry;
+          const limit = call.side === 'BUY' ? call.entryMax ?? call.entry : call.entryMin ?? call.entry;
+          const qty = computeQtyGuide(call);
+          const isCopied = copiedId === call.id;
+          const copyText = [
+            `${call.symbol} (${call.side === 'SELL' ? 'SELL F&O' : 'BUY'}) | SL-LIMIT (MIS)`,
+            `Trigger: Rs.${trigger?.toFixed(2) ?? '-'} | Limit: Rs.${limit?.toFixed(2) ?? '-'}`,
+            `SL: Rs.${call.sl?.toFixed(2) ?? '-'} | Target: Rs.${call.target?.toFixed(2) ?? '-'}`,
+            `Qty: ${qty ? `${qty.shares} sh` : '-'} | Window: 09:20-11:30 IST`,
+          ].join('\n');
+          return (
+            <div className="rounded-xl bg-blue-50/75 dark:bg-blue-950/35 border border-blue-200 dark:border-blue-900/70 p-2.5 space-y-1.5 text-[14px] tabular-nums">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-extrabold text-blue-900 dark:text-blue-200">
+                  SL-LIMIT (MIS) · 09:20–11:30
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                      void navigator.clipboard.writeText(copyText).catch(() => {});
+                    }
+                    setCopiedId(call.id);
+                    window.setTimeout(() => setCopiedId((prev) => (prev === call.id ? null : prev)), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-[#0B0F17] border border-blue-300 dark:border-blue-800 text-blue-800 dark:text-blue-200 font-bold"
+                >
+                  {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-x-3 gap-y-1 text-slate-800 dark:text-slate-100">
+                <span>Trig: <strong>{formatNewsCardLevelV2(call, trigger)}</strong></span>
+                <span>Lim: <strong>{formatNewsCardLevelV2(call, limit)}</strong></span>
+                <span>SL: <strong>{formatNewsCardLevelV2(call, call.sl)}</strong></span>
+                <span>Tgt: <strong>{formatNewsCardLevelV2(call, call.target)}</strong></span>
+                <span>Qty: <strong>{qty ? `${qty.shares}` : '—'}</strong></span>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Row 3: Easy Hinglish Main Point (Source) */}
         <p
@@ -371,6 +420,7 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
         'TARGET_TOUCHED_PRE_ENTRY',
         'CIRCUIT_AT_ENTRY',
         'SKIPPED_CAP',
+        'SKIPPED_KILL_SWITCH',
         'RR_FAILED_AT_ENTRY',
         'DATA_MISSING_AT_ENTRY',
       ].includes(selectedCall.status)
@@ -732,7 +782,7 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
               </div>
               {selectedIsWatchlist && (
                 <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900/70 px-3 py-2 text-[14px] font-semibold text-amber-950 dark:text-amber-200">
-                  Pre-open ke baad 09:12 IST par levels lock honge.
+                  Completed 09:15–09:20 5m candle ke baad 09:20:05 IST par SL-Limit levels lock honge.
                 </div>
               )}
 

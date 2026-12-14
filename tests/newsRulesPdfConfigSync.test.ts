@@ -172,7 +172,7 @@ function assertAllConfigValuesInPdf(cfg: NewsDeskQuantConfig, fullText: string, 
     ['Aasan STAGE2_LOCK_START_MIN', formatIstMinutes12h(cfg.STAGE2_LOCK_START_MIN)],
     ['Aasan STAGE2_LOCK_RANGE', `${stage2StartTimeOnly} se ${formatIstMinutes12h(cfg.STAGE2_LOCK_END_MIN)}`],
     ['Aasan FALLBACK_LOCK_MIN', formatIstMinutes12h(cfg.FALLBACK_LOCK_MIN)],
-    ['Aasan MARKET_OPEN_MIN fallback', `${marketOpenTimeOnly} ke open price`],
+    ['Aasan MARKET_OPEN_MIN 5m candle', `${marketOpenTimeOnly} ke baad bani pehli 5m candle`],
     ['Aasan MORNING_MAX_LOCKED', `top ${cfg.MORNING_MAX_LOCKED}`],
     ['Aasan MIN_NEWS_SCORE', `${cfg.MIN_NEWS_SCORE.toFixed(1)} se kam`],
     ['Aasan MARKET_FILTER_MAX_INDIA_VIX', `> ${cfg.MARKET_FILTER_MAX_INDIA_VIX}`],
@@ -280,7 +280,7 @@ test('Rules PDF dynamically reflects mutated config values (proves zero hardcode
 
   // Confirm old default numbers are not leaked when mutated
   assert.equal(fullText.includes('90-day TTL'), false, 'Old 90-day TTL must not remain hardcoded');
-  assert.equal(fullText.includes('fallback 09:15'), false, 'Old 09:15 fallback must not remain hardcoded');
+  assert.equal(fullText.includes('cleanup 09:23'), false, 'Old 09:23 cleanup must not remain hardcoded');
   assert.equal(fullText.includes('<= -2% capital'), false, 'Old -2% capital must not remain hardcoded');
-  assert.equal(fullText.includes('0.15R cost'), false, 'Old 0.15R cost must not remain hardcoded');
+  assert.equal(fullText.includes('0.12R cost'), false, 'Old 0.12R cost must not remain hardcoded');
 });

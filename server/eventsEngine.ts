@@ -503,10 +503,17 @@ async function fetchUpcomingNseCorpActions(
         .digest('hex')
         .slice(0, 12);
 
+      const cleanSeries = row.series ? String(row.series).trim().toUpperCase() : undefined;
+      const cleanIsin = row.isin && /^[A-Z]{2}[A-Z0-9]{10}$/i.test(String(row.isin).trim())
+        ? String(row.isin).trim().toUpperCase()
+        : undefined;
+
       items.push({
         id: `ev_nse_${idHash}`,
         symbol: sym,
         companyName: comp,
+        isin: cleanIsin,
+        series: cleanSeries,
         isNifty500: niftySet.has(sym),
         category: matched.category,
         categoryLabel: matched.label,

@@ -60,7 +60,7 @@ export function isHealthLabelEnabled(
   env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {}
 ): boolean {
   if (typeof override === 'boolean') return override;
-  return env.HEALTH_LABEL_ENABLED === 'true';
+  return env.HEALTH_LABEL_ENABLED !== 'false';
 }
 
 const FLAG_HINGLISH_SHORT: Record<HealthFlagCodeV2, string> = {

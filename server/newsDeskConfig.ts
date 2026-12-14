@@ -1,22 +1,22 @@
 // ============================================================================
-// HD DEEP RESEARCH — CENTRAL NEWS DESK CONFIG & NSE HOLIDAY CALENDAR (v3.2)
-// All thresholds, IST windows, NSE trading calendar, and F&O eligibility live here.
+// HD DEEP RESEARCH — CENTRAL NEWS DESK CONFIG & NSE HOLIDAY CALENDAR (v3.3)
+// All thresholds, IST windows, NSE trading calendar, tiered ticks & F&O live here.
 // ============================================================================
 
 export interface NewsDeskQuantConfig {
-  // === MASTER SPEC v3.2: IST TIME WINDOWS (minutes from 00:00 IST) ===
-  SPEC_VERSION: string; // '3.2'
-  LIVE_NEWS_ENABLED: boolean; // false in v3.2 (Live tab & Live 09:30-14:30 entries disabled)
+  // === MASTER SPEC v3.3: IST TIME WINDOWS (minutes from 00:00 IST) ===
+  SPEC_VERSION: string; // '3.3'
+  LIVE_NEWS_ENABLED: boolean; // false in v3.3 (Live tab & Live 09:30-14:30 entries disabled)
   NIGHT_INGEST_START_MIN: number; // 15:30 IST (930)
   MORNING_NEWS_CUTOFF_MIN: number; // 08:45 IST (525)
   STAGE1_DRAFT_START_MIN: number; // 08:45 IST (525)
   STAGE1_DRAFT_END_MIN: number; // 09:10 IST (550)
-  STAGE2_LOCK_START_MIN: number; // 09:12 IST (552) — after NSE 09:10-09:12 matching
-  STAGE2_LOCK_END_MIN: number; // 09:14 IST (554)
-  FALLBACK_LOCK_MIN: number; // 09:15 IST (555) — market open fallback if 09:12–09:14 missed
-  ENTRY_WINDOW_START_MIN: number; // 09:15 IST (555) — immediate at market open (no 09:20 wait)
-  ENTRY_CHECK_GRACE_SEC: number; // 0 (no 09:20 single-shot grace; Static Entry Range active 09:15–15:15)
-  ENTRY_WINDOW_END_MIN: number; // 15:15 IST (915) — Static Entry Range active until hard exit
+  STAGE2_LOCK_START_MIN: number; // 09:20 IST (560) — completed 09:15-09:20 5m candle lock
+  STAGE2_LOCK_END_MIN: number; // 09:23 IST (563) — 1m retry grace until 09:23, cleanup after 09:23
+  FALLBACK_LOCK_MIN: number; // 09:23 IST (563) — grace cutoff & unlocked cleanup
+  ENTRY_WINDOW_START_MIN: number; // 09:20 IST (560) — SL-Limit entry window start
+  ENTRY_CHECK_GRACE_SEC: number; // 5 (09:20:05 precision lock after 09:15-09:20 candle closes)
+  ENTRY_WINDOW_END_MIN: number; // 11:30 IST (690) — no stale afternoon entries on morning news
   LIVE_INGEST_START_MIN: number; // 08:45 IST (525)
   LIVE_ENTRY_START_MIN: number; // 09:30 IST (570)
   LIVE_ENTRY_END_MIN: number; // 14:30 IST (870)
@@ -28,22 +28,23 @@ export interface NewsDeskQuantConfig {
   MARKET_BAR_INTERVAL_MIN: number; // 5-min execution bars
 
   // === CAPS, CATEGORIES & SCORING ===
-  WATCHLIST_RANK: number; // 999 (overwritten to 1..4 at 09:14 Stage 2 final lock)
+  WATCHLIST_RANK: number; // 999 (overwritten to 1..4 at 09:20 Stage 2 final lock)
   STAGE1_MAX_DRAFTS: number; // Top 15 drafts
-  MORNING_MAX_LOCKED: number; // Top 4 final ranked static calls locked by 09:14 IST (1->1, 2->2, max 4)
+  MORNING_MAX_LOCKED: number; // Top 4 final ranked static calls locked at 09:20 IST
   LIVE_MAX_DAILY_CALLS: number; // Disabled when LIVE_NEWS_ENABLED=false
-  DAY_MAX_OPEN_TRADES: number; // v3.2: Max 4 filled trades/day at 09:20 (rank order)
-  DAY_MAX_OPEN_RISK_PCT: number; // v3.2: Total open risk <= 2.0% capital
-  DAY_MAX_TRADES_PER_SECTOR: number; // v3.2: Max 2 trades from the same sector
+  DAY_MAX_OPEN_TRADES: number; // Max 4 filled trades/day (rank order)
+  DAY_MAX_OPEN_RISK_PCT: number; // Total open risk <= 2.0% capital
+  DAY_MAX_TRADES_PER_SECTOR: number; // Max 2 trades from the same sector
   SUGGESTED_MAX_DAILY_TRADES: number; // Max 4 trades/day
   VERIFIED_CATEGORIES_COUNT: number; // 7 official verified categories
   SCORE_MAX_FRESHNESS: number; // 2.5 max freshness weight
   SCORE_MAX_SURPRISE: number; // 2.5 max surprise weight
   SCORE_MAX_EARNINGS_IMPACT: number; // 3.0 max earnings impact weight
-  SCORE_MAX_SECTOR_TAILWIND: number; // 2.0 max sector tailwind weight
+  SCORE_MAX_SECTOR_TAILWIND: number; // 1.5 max live NSE sector tailwind weight (-0.5..+1.5, default 0.0)
+  SCORE_MIN_SECTOR_TAILWIND: number; // -0.5 floor for negative sector drag
   SCORE_MAX_TOTAL: number; // 10 total max score
-  MIN_NEWS_SCORE: number; // < 6.0 = skip
-  PARTLY_PRICED_MIN_SCORE: number; // 1-2x ATR 10-day move requires score >= 8.0
+  MIN_NEWS_SCORE: number; // < 6.5 = skip (v3.3)
+  PARTLY_PRICED_MIN_SCORE: number; // 1-2x ATR 10-day move requires score >= 7.8 (v3.3)
   TEN_DAY_LOOKBACK_DAYS: number; // 10-day prior move lookback
 
   // === CORPORATE ACTION THRESHOLDS (Section 4) ===
@@ -55,32 +56,40 @@ export interface NewsDeskQuantConfig {
   MARKET_FILTER_MIN_NIFTY_GAP_PCT: number; // < -0.8% => skip all BUY
   MARKET_FILTER_NIFTY_GAP_UP_PCT: number; // > +0.8% => SELL qtyGuide half
   MARKET_FILTER_MAX_INDIA_VIX: number; // > 20 => skip all BUY
-  MIN_TURNOVER_SKIP_CR: number; // < Rs 10 Cr => SKIP
-  MIN_DAILY_TURNOVER_CR: number; // Rs 10-50 Cr => LOW LIQUIDITY tag; >= 50 Cr => LIQUID
-  CIRCUIT_LOCK_MIN_MOVE_PCT: number; // Flat OHLC >= 4.9% => SKIP
+  MIN_TURNOVER_SKIP_CR: number; // < Rs 25 Cr => SKIP (v3.3)
+  MIN_DAILY_TURNOVER_CR: number; // Rs 25-75 Cr => LOW LIQUIDITY (0.5x qty, 0.20R cost); >= 75 Cr => LIQUID (1.0x qty, 0.12R cost)
+  CIRCUIT_LOCK_MIN_MOVE_PCT: number; // Flat OHLC / 5% band >= 4.9% => SKIP
+  CIRCUIT_LOCK_10PCT_BAND_MIN_MOVE_PCT: number; // 10% band >= 9.9% => SKIP
 
   // === PRICED-IN & 10-DAY IMPACT GUARDS (Section 6) ===
   PRICED_IN_GAP_ATR_MULT: number; // abs(PreOpenGap%) >= 1.2 x ATR% => PRICED_IN skip
   NEWS_IGNORED_DROP_PCT: number; // BUY gap <= -1.0% or SELL gap >= +1.0% => NEWS_IGNORED skip
   TEN_DAY_IMPACT_LEFT_MAX_ATR: number; // < 1.0x ATR => IMPACT_LEFT
-  TEN_DAY_PARTLY_PRICED_MAX_ATR: number; // 1.0..2.0x ATR => PARTLY_PRICED (score >= 8.0, half qty)
+  TEN_DAY_PARTLY_PRICED_MAX_ATR: number; // 1.0..2.0x ATR => PARTLY_PRICED (score >= 7.8, half qty)
   POST_NEWS_MOVE_MAX_ATR: number; // > 0.6x ATR post-news move => PRICED_IN skip
   SELL_ALREADY_DROPPED_MAX_ATR: number; // >= 2.0x ATR prior drop on SELL => skip (bounce risk)
 
-  // === LEVELS & MATH (Section 7 — 1 Entry + 1 SL + 1 Target) ===
-  TICK_SIZE: number; // 0.05 INR
-  ENTRY_ATR_OFFSET_MULT: number; // Entry = PreOpen +/- 0.1 x ATR14
-  RISK_BASE_ATR_MULT: number; // 0.4 x ATR14
-  RISK_MIN_ATR_MULT: number; // 0.25 x ATR14
-  RISK_MAX_ATR_MULT: number; // 0.6 x ATR14
+  // === LEVELS & MATH (v3.3 — 09:20 SL-Limit Entry + Static SL + Static Target) ===
+  TICK_SIZE: number; // Legacy fallback 0.05 INR (v3.3 uses getNseTickSize(price))
+  FIRST_5M_EXHAUSTION_MAX_ATR_MULT: number; // (5mH - 5mL) > 0.8 * ATR14 => reject
+  FIRST_5M_OPPOSITE_CLOSE_ATR_MULT: number; // BUY: 5mC < 5mO - 0.3*ATR14; SELL: 5mC > 5mO + 0.3*ATR14 => reject
+  SL_LIMIT_BUFFER_ATR_MULT: number; // Limit = Trigger +/- 0.08 * ATR14
+  ENTRY_ATR_OFFSET_MULT: number; // Legacy compatibility field
+  RISK_BASE_ATR_MULT: number; // 0.5 x ATR14 (v3.3)
+  RISK_MIN_PRICE_PCT: number; // 1.0% of triggerPrice floor (v3.3)
+  RISK_MAX_PRICE_PCT: number; // 2.5% of triggerPrice cap (v3.3)
+  RISK_MIN_ATR_MULT: number; // Legacy Live-levels compat 0.25 x ATR14
+  RISK_MAX_ATR_MULT: number; // Legacy Live-levels compat 0.6 x ATR14
   TARGET_RISK_MULT: number; // 1.6 x Risk (100% exit)
-  MIN_REAL_RR: number; // R:R < 1.5 after path-clear => skip
+  MIN_REAL_RR: number; // R:R < 1.50 from triggerPrice => skip
+  MIN_LIMIT_REAL_RR: number; // Worst-case R:R < 1.40 from limitPrice => skip (v3.3)
   LIVE_SL_ATR_OFFSET_MULT: number; // Opposite 5m extreme -/+ 0.1 x ATR
   LIVE_MISSED_MOVE_ATR_MULT: number; // Legacy live field
+  FIRST_5M_VOLUME_SHARE_RATIO: number; // 0.05 (typical 5% of 20D avg vol in opening 5m candle)
 
-  // === EXECUTION & TRIGGER GUARDS (v3.2: 09:20:00 single-shot check) ===
-  TRIGGER_CHASE_MAX_ATR_MULT: number; // |live price - Entry| <= 0.1 x ATR14
-  PRE_0920_SPIKE_MAX_TARGET_PCT: number; // Legacy field (removed in v3.2)
+  // === EXECUTION & TRIGGER GUARDS (v3.3: 09:20–11:30 SL-Limit entry window) ===
+  TRIGGER_CHASE_MAX_ATR_MULT: number; // 0.08 x ATR14 (matches SL-Limit buffer)
+  PRE_0920_SPIKE_MAX_TARGET_PCT: number; // Legacy field
 
   // === DAY RISK, COSTS & LEDGER (Sections 10 & 12) ===
   DEFAULT_RISK_PCT: number; // 0.5%
@@ -88,7 +97,9 @@ export interface NewsDeskQuantConfig {
   DAY_MAX_SL_HITS: number; // 3 SL_HIT => STOP FOR TODAY
   DAY_MAX_LOSS_R: number; // <= -2.0R => STOP FOR TODAY
   DAY_MAX_LOSS_CAPITAL_PCT: number; // <= -2.0% => STOP FOR TODAY
-  COST_R: number; // v3.2: 0.15R (brokerage + STT + slippage)
+  COST_R: number; // Default fallback 0.12R (LIQUID >= 75 Cr)
+  COST_R_LIQUID: number; // 0.12R (>= Rs 75 Cr turnover)
+  COST_R_LOW_LIQUIDITY: number; // 0.20R (Rs 25-75 Cr turnover)
   MIN_WINRATE_SAMPLE_SIZE: number; // < 20 decided calls => "Insufficient data"
   RETENTION_DAYS: number; // 90-day Firestore TTL ledger
   PIPELINE_SCHEDULER_STALE_MIN: number; // >= 30 min since last ingest => NOT RUNNING
@@ -97,7 +108,7 @@ export interface NewsDeskQuantConfig {
   WAIT_LIST_EXPIRY_IST_MIN: number; // 09:15 IST expiry minute for news_wait_1d
   DEBUG_COUNTER_TTL_DAYS: number; // 7-day TTL for anonymous news_debug_counters
 
-  // === COMPATIBILITY FIELDS FOR STANDALONE MODULES (removed/cleaned in Part 2) ===
+  // === COMPATIBILITY FIELDS FOR STANDALONE MODULES ===
   PRICED_IN_INTRADAY_ATR_MULT: number;
   PRICED_IN_PARTIAL_ATR_MULT: number;
   PRE_OPEN_WINDOW_START_MIN: number;
@@ -130,19 +141,19 @@ export interface NewsDeskQuantConfig {
 }
 
 export const NEWS_DESK_CONFIG: NewsDeskQuantConfig = {
-  // v3.2 IST windows & flags
-  SPEC_VERSION: '3.2',
+  // v3.3 IST windows & flags
+  SPEC_VERSION: '3.3',
   LIVE_NEWS_ENABLED: false,
   NIGHT_INGEST_START_MIN: 15 * 60 + 30,
   MORNING_NEWS_CUTOFF_MIN: 8 * 60 + 45,
   STAGE1_DRAFT_START_MIN: 8 * 60 + 45,
   STAGE1_DRAFT_END_MIN: 9 * 60 + 10,
-  STAGE2_LOCK_START_MIN: 9 * 60 + 12,
-  STAGE2_LOCK_END_MIN: 9 * 60 + 14,
-  FALLBACK_LOCK_MIN: 9 * 60 + 15,
-  ENTRY_WINDOW_START_MIN: 9 * 60 + 15,
-  ENTRY_CHECK_GRACE_SEC: 0,
-  ENTRY_WINDOW_END_MIN: 15 * 60 + 15,
+  STAGE2_LOCK_START_MIN: 9 * 60 + 20, // 09:20 IST (completed 09:15-09:20 5m candle)
+  STAGE2_LOCK_END_MIN: 9 * 60 + 23, // 09:23 IST grace window
+  FALLBACK_LOCK_MIN: 9 * 60 + 23, // 09:23 IST grace cutoff & unlocked cleanup
+  ENTRY_WINDOW_START_MIN: 9 * 60 + 20, // 09:20 IST
+  ENTRY_CHECK_GRACE_SEC: 5, // 09:20:05 IST
+  ENTRY_WINDOW_END_MIN: 11 * 60 + 30, // 11:30 IST cutoff
   LIVE_INGEST_START_MIN: 8 * 60 + 45,
   LIVE_ENTRY_START_MIN: 9 * 60 + 30,
   LIVE_ENTRY_END_MIN: 14 * 60 + 30,
@@ -166,10 +177,11 @@ export const NEWS_DESK_CONFIG: NewsDeskQuantConfig = {
   SCORE_MAX_FRESHNESS: 2.5,
   SCORE_MAX_SURPRISE: 2.5,
   SCORE_MAX_EARNINGS_IMPACT: 3.0,
-  SCORE_MAX_SECTOR_TAILWIND: 2.0,
+  SCORE_MAX_SECTOR_TAILWIND: 1.5,
+  SCORE_MIN_SECTOR_TAILWIND: -0.5,
   SCORE_MAX_TOTAL: 10,
-  MIN_NEWS_SCORE: 6.0,
-  PARTLY_PRICED_MIN_SCORE: 8.0,
+  MIN_NEWS_SCORE: 6.5,
+  PARTLY_PRICED_MIN_SCORE: 7.8,
   TEN_DAY_LOOKBACK_DAYS: 10,
 
   // Corporate action gates
@@ -181,9 +193,10 @@ export const NEWS_DESK_CONFIG: NewsDeskQuantConfig = {
   MARKET_FILTER_MIN_NIFTY_GAP_PCT: -0.8,
   MARKET_FILTER_NIFTY_GAP_UP_PCT: 0.8,
   MARKET_FILTER_MAX_INDIA_VIX: 20,
-  MIN_TURNOVER_SKIP_CR: 10,
-  MIN_DAILY_TURNOVER_CR: 50,
+  MIN_TURNOVER_SKIP_CR: 25,
+  MIN_DAILY_TURNOVER_CR: 75,
   CIRCUIT_LOCK_MIN_MOVE_PCT: 4.9,
+  CIRCUIT_LOCK_10PCT_BAND_MIN_MOVE_PCT: 9.9,
 
   // Priced-in & 10-day impact guards
   PRICED_IN_GAP_ATR_MULT: 1.2,
@@ -193,19 +206,26 @@ export const NEWS_DESK_CONFIG: NewsDeskQuantConfig = {
   POST_NEWS_MOVE_MAX_ATR: 0.6,
   SELL_ALREADY_DROPPED_MAX_ATR: 2.0,
 
-  // Levels & math
+  // Levels & math (v3.3 09:20 SL-Limit)
   TICK_SIZE: 0.05,
+  FIRST_5M_EXHAUSTION_MAX_ATR_MULT: 0.8,
+  FIRST_5M_OPPOSITE_CLOSE_ATR_MULT: 0.3,
+  SL_LIMIT_BUFFER_ATR_MULT: 0.08,
   ENTRY_ATR_OFFSET_MULT: 0.1,
-  RISK_BASE_ATR_MULT: 0.4,
+  RISK_BASE_ATR_MULT: 0.5,
+  RISK_MIN_PRICE_PCT: 0.01,
+  RISK_MAX_PRICE_PCT: 0.025,
   RISK_MIN_ATR_MULT: 0.25,
   RISK_MAX_ATR_MULT: 0.6,
   TARGET_RISK_MULT: 1.6,
   MIN_REAL_RR: 1.5,
+  MIN_LIMIT_REAL_RR: 1.4,
   LIVE_SL_ATR_OFFSET_MULT: 0.1,
   LIVE_MISSED_MOVE_ATR_MULT: 0.6,
+  FIRST_5M_VOLUME_SHARE_RATIO: 0.05,
 
-  // Execution guards (v3.2 single-shot 09:20 check)
-  TRIGGER_CHASE_MAX_ATR_MULT: 0.1,
+  // Execution guards (v3.3 09:20–11:30 SL-Limit entry)
+  TRIGGER_CHASE_MAX_ATR_MULT: 0.08,
   PRE_0920_SPIKE_MAX_TARGET_PCT: 70,
 
   // Day risk, costs & ledger
@@ -214,7 +234,9 @@ export const NEWS_DESK_CONFIG: NewsDeskQuantConfig = {
   DAY_MAX_SL_HITS: 3,
   DAY_MAX_LOSS_R: -2.0,
   DAY_MAX_LOSS_CAPITAL_PCT: -2.0,
-  COST_R: 0.15,
+  COST_R: 0.12,
+  COST_R_LIQUID: 0.12,
+  COST_R_LOW_LIQUIDITY: 0.2,
   MIN_WINRATE_SAMPLE_SIZE: 20,
   RETENTION_DAYS: 90,
   PIPELINE_SCHEDULER_STALE_MIN: 30,
@@ -254,6 +276,25 @@ export const NEWS_DESK_CONFIG: NewsDeskQuantConfig = {
   SHORT_MOMENTUM_MIN_RR: 1.8,
   SWING_MAX_EXPIRY_DAYS: 60,
 };
+
+/**
+ * Official NSE Cash Segment Tiered Tick Size (v3.3):
+ * - < ₹250          => ₹0.01
+ * - ₹250 .. ₹1,000  => ₹0.05
+ * - > ₹1,000 .. ₹5,000  => ₹0.10
+ * - > ₹5,000 .. ₹10,000 => ₹0.50
+ * - > ₹10,000 .. ₹20,000 => ₹1.00
+ * - > ₹20,000       => ₹5.00
+ */
+export function getNseTickSize(price: number): number {
+  if (!Number.isFinite(price) || price <= 0) return 0.05;
+  if (price < 250) return 0.01;
+  if (price <= 1000) return 0.05;
+  if (price <= 5000) return 0.1;
+  if (price <= 10000) return 0.5;
+  if (price <= 20000) return 1.0;
+  return 5.0;
+}
 
 // ============================================================================
 // OFFICIAL NSE TRADING HOLIDAY CALENDAR (2025–2027) — Asia/Kolkata IST
@@ -479,15 +520,73 @@ export const NSE_FNO_SYMBOLS: ReadonlySet<string> = new Set([
   'SBICARD', 'SBILIFE', 'SBIN', 'SHREECEM', 'SHRIRAMFIN', 'SIEMENS', 'SJVN',
   'SOLARINDS', 'SONACOMS', 'SRF', 'SUNPHARMA', 'SUNTV', 'SUPREMEIND', 'SUZLON', 'SYNGENE',
   'TATACHEM', 'TATACOMM', 'TATACONSUM', 'TATAELXSI', 'TATAMOTORS', 'TATAPOWER',
-  'TATASTEEL', 'TATATECH', 'TCS', 'TECHM', 'TIINDIA', 'TITAGARH', 'TITAN',
+  'TATASTEEL', 'TATATECH', 'TCS', 'TECHM', 'TIINDIA', 'TITAGARH', 'TITAN', 'TMPV',
   'TORNTPHARM', 'TORNTPOWER', 'TRENT', 'TVSMOTOR', 'UBL', 'ULTRACEMCO', 'UNIONBANK',
-  'UNITDSPR', 'UPL', 'VBL', 'VEDL', 'VOLTAS', 'WIPRO', 'YESBANK', 'ZOMATO', 'ZYDUSLIFE',
+  'UNITDSPR', 'UPL', 'VBL', 'VEDL', 'VOLTAS', 'WIPRO', 'YESBANK', 'ZYDUSLIFE',
 ]);
+
+// Optional weekly live NSE F&O master refresh (7-day TTL) with safe fallback to bundled set
+let dynamicNseFnoSymbols: Set<string> | null = null;
+let dynamicNseFnoFetchedAtMs = 0;
+let dynamicNseFnoInFlight: Promise<Set<string> | null> | null = null;
+const NSE_FNO_REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function maybeRefreshNseFnoSymbolsInBackground(): void {
+  const now = Date.now();
+  if (dynamicNseFnoSymbols && now - dynamicNseFnoFetchedAtMs < NSE_FNO_REFRESH_TTL_MS) {
+    return;
+  }
+  if (dynamicNseFnoInFlight) return;
+  dynamicNseFnoInFlight = (async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(
+          'https://www.nseindia.com/api/equity-stockIndices?index=SECURITIES%20IN%20F%26O',
+          {
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              Accept: 'application/json',
+              Referer: 'https://www.nseindia.com/',
+            },
+          }
+        );
+        if (!res.ok) return null;
+        const json = (await res.json()) as { data?: Array<{ symbol?: string }> };
+        const rows = Array.isArray(json?.data) ? json.data : [];
+        const parsed = new Set<string>();
+        for (const r of rows) {
+          const sym = String(r?.symbol || '').trim().toUpperCase();
+          if (sym && !sym.includes(' ') && sym.length <= 24) {
+            parsed.add(sym);
+          }
+        }
+        if (parsed.size >= 120) {
+          dynamicNseFnoSymbols = parsed;
+          dynamicNseFnoFetchedAtMs = Date.now();
+          return parsed;
+        }
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      return null;
+    } finally {
+      dynamicNseFnoInFlight = null;
+    }
+  })();
+}
 
 export function isFnoEligibleSymbol(symbol: string): boolean {
   const clean = String(symbol || '')
     .trim()
     .toUpperCase()
     .replace(/\.(NS|BO)$/i, '');
+  if (dynamicNseFnoSymbols && dynamicNseFnoSymbols.size >= 120) {
+    return dynamicNseFnoSymbols.has(clean);
+  }
   return NSE_FNO_SYMBOLS.has(clean);
 }

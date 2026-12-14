@@ -92,11 +92,12 @@ function test(name: string, fn: () => void) {
 
 console.log('Running PART 6 Health Label tests...');
 
-test('1. Feature flags default OFF & central config numbers exist', () => {
-  assert.equal(isHealthLabelEnabled(undefined, {}), false);
+test('1. Feature flags default ON (explicit false disables) & central config numbers exist', () => {
+  assert.equal(isHealthLabelEnabled(undefined, {}), true);
   assert.equal(isHealthLabelEnabled(undefined, { HEALTH_LABEL_ENABLED: 'false' }), false);
   assert.equal(isHealthLabelEnabled(undefined, { HEALTH_LABEL_ENABLED: 'true' }), true);
-  assert.equal(isHealthLabelUiEnabled(undefined), false);
+  assert.equal(isHealthLabelUiEnabled(undefined), true);
+  assert.equal(isHealthLabelUiEnabled(false), false);
 
   const cfg = getLockedCallsConfig();
   assert.equal(cfg.HEALTH_RSI_BEARISH_BELOW, DEFAULT_LOCKED_CALLS_CONFIG.HEALTH_RSI_BEARISH_BELOW);

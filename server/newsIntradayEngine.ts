@@ -13,6 +13,7 @@ import type {
 import {
   getIstClock,
   getMorningNewsWindowUtc,
+  getNseTickSize,
   isFnoEligibleSymbol,
   isNseTradingDay,
   NEWS_DESK_CONFIG,
@@ -21,8 +22,8 @@ import {
 } from './newsDeskConfig.ts';
 
 // ============================================================================
-// MASTER SPEC v3.1.1 — PURE DETERMINISTIC INTRADAY NEWS ENGINE
-// Strict 1-session Intraday: 1 Exact Entry + 1 SL + 1 Target.
+// MASTER SPEC v3.3 — PURE DETERMINISTIC INTRADAY NEWS ENGINE
+// Strict 1-session Intraday: 09:20 IST SL-Limit Entry + 1 SL + 1 Target.
 // Zero defaults / zero fake values: any missing required data => SKIP.
 // ============================================================================
 
@@ -37,12 +38,14 @@ export function normalizeNewsSymbol(symbol: string): string {
     .replace(/\.(NS|BO)$/i, '');
 }
 
-export function roundTickUp(price: number, tick = NEWS_DESK_CONFIG.TICK_SIZE): number {
-  return r2(Math.ceil(price / tick - 1e-9) * tick);
+export function roundTickUp(price: number, tick?: number): number {
+  const step = typeof tick === 'number' && Number.isFinite(tick) && tick > 0 ? tick : getNseTickSize(price);
+  return r2(Math.ceil(price / step - 1e-9) * step);
 }
 
-export function roundTickDown(price: number, tick = NEWS_DESK_CONFIG.TICK_SIZE): number {
-  return r2(Math.floor(price / tick + 1e-9) * tick);
+export function roundTickDown(price: number, tick?: number): number {
+  const step = typeof tick === 'number' && Number.isFinite(tick) && tick > 0 ? tick : getNseTickSize(price);
+  return r2(Math.floor(price / step + 1e-9) * step);
 }
 
 export function buildMorningDocId(tradeDate: string, symbol: string): string {
@@ -111,16 +114,17 @@ export function getPipelineStageAtUtcMs(
   let stage: PipelineStageV3 = 'NIGHT';
   if (ist.minutesOfDay < cfg.MORNING_NEWS_CUTOFF_MIN) {
     stage = 'NIGHT';
-  } else if (ist.minutesOfDay >= cfg.STAGE1_DRAFT_START_MIN && ist.minutesOfDay <= cfg.STAGE1_DRAFT_END_MIN) {
+  } else if (ist.minutesOfDay >= cfg.STAGE1_DRAFT_START_MIN && ist.minutesOfDay < cfg.STAGE2_LOCK_START_MIN) {
+    // 08:45–09:10 Stage-1 draft shortlist + 09:11–09:19 wait for completed 09:15–09:20 5m candle
     stage = 'STAGE1_DRAFT';
   } else if (ist.minutesOfDay >= cfg.STAGE2_LOCK_START_MIN && ist.minutesOfDay <= cfg.STAGE2_LOCK_END_MIN) {
+    // 09:20–09:23 Stage-2 precision SL-Limit static lock
     stage = 'STAGE2_LOCK';
-  } else if (ist.minutesOfDay >= cfg.ENTRY_WINDOW_START_MIN && ist.minutesOfDay <= cfg.CALL_EXPIRE_MIN) {
+  } else if (ist.minutesOfDay > cfg.STAGE2_LOCK_END_MIN && ist.minutesOfDay <= cfg.CALL_EXPIRE_MIN) {
     stage = 'MARKET_LIVE';
   } else if (ist.minutesOfDay > cfg.CALL_EXPIRE_MIN) {
     stage = 'POST_CLOSE';
   } else {
-    // 09:11 exact wait minute before 09:12 NSE equilibrium lock
     stage = 'STAGE1_DRAFT';
   }
 
@@ -372,15 +376,17 @@ export function scoreVerifiedNewsV3(params: {
   freshness: number; // 0 - 2.5
   surprise: number; // 0 - 2.5
   earningsImpact: number; // 0 - 3.0
-  sectorTailwind: number; // 0 - 2.0
+  sectorTailwind: number; // -0.5 to +1.5 (0.0 neutral default)
   config?: NewsDeskQuantConfig;
 }): { passed: boolean; breakdown: NewsScoreBreakdown; rejectReason?: string } {
   const cfg = params.config ?? NEWS_DESK_CONFIG;
   const freshness = r2(Math.max(0, Math.min(cfg.SCORE_MAX_FRESHNESS, params.freshness)));
   const surprise = r2(Math.max(0, Math.min(cfg.SCORE_MAX_SURPRISE, params.surprise)));
   const earningsImpact = r2(Math.max(0, Math.min(cfg.SCORE_MAX_EARNINGS_IMPACT, params.earningsImpact)));
-  const sectorTailwind = r2(Math.max(0, Math.min(cfg.SCORE_MAX_SECTOR_TAILWIND, params.sectorTailwind)));
-  const total = r2(freshness + surprise + earningsImpact + sectorTailwind);
+  const sectorTailwind = r2(
+    Math.max(cfg.SCORE_MIN_SECTOR_TAILWIND, Math.min(cfg.SCORE_MAX_SECTOR_TAILWIND, params.sectorTailwind))
+  );
+  const total = r2(Math.max(0, Math.min(10, freshness + surprise + earningsImpact + sectorTailwind)));
 
   const breakdown: NewsScoreBreakdown = {
     freshness,
@@ -424,7 +430,7 @@ export interface GuardCheckInputV3 {
   score: number;
   newsTime: string | null | undefined;
   atr14: number | null | undefined;
-  preOpenPrice: number | null | undefined; // or confirmed open/LTP for fallback/live
+  preOpenPrice: number | null | undefined; // or 09:15 open / confirmed reference price
   prevClose: number | null | undefined;
   tenDayAgoClose: number | null | undefined;
   preNewsClose?: number | null;
@@ -434,8 +440,14 @@ export interface GuardCheckInputV3 {
   isAsmGsm?: boolean;
   isT2t?: boolean;
   isCircuitLocked?: boolean;
+  priceBandPct?: number | null; // NSE daily circuit band % (5, 10, 20)
+  surveillanceStale?: boolean; // True when NSE ASM/GSM endpoint failed and cache is missing/stale
   dayHigh?: number | null;
   dayLow?: number | null;
+  first5mOpen?: number | null;
+  first5mHigh?: number | null;
+  first5mLow?: number | null;
+  first5mClose?: number | null;
   config?: NewsDeskQuantConfig;
 }
 
@@ -445,6 +457,8 @@ export interface GuardCheckResultV3 {
   impactTag?: NewsImpactTag;
   liquidityTag?: NewsLiquidityTag;
   qtyMultiplier: number;
+  costR?: number;
+  surveillanceStale?: boolean;
   atrPct?: number;
   preOpenGapPct?: number;
   tenDayMoveAtr?: number;
@@ -523,27 +537,52 @@ export function evaluateSafetyAndPricedInGuardsV3(input: GuardCheckInputV3): Gua
     qtyMultiplier *= 0.5;
   }
 
-  // ASM/GSM, T2T, Circuit-locked
+  // ASM/GSM, T2T, Circuit-locked (including 5% / 10% band & flat-OHLC detection)
   if (input.isAsmGsm) {
     return { passed: false, qtyMultiplier: 0, rejectReason: 'SKIP: Stock under ASM/GSM surveillance' };
   }
   if (input.isT2t) {
     return { passed: false, qtyMultiplier: 0, rejectReason: 'SKIP: Stock in T2T segment' };
   }
-  const flatOhlcCircuit =
+
+  const moveCandidates = [
+    input.preOpenPrice,
+    input.first5mHigh,
+    input.first5mLow,
+    input.first5mClose,
+    input.dayHigh,
+    input.dayLow,
+  ].filter(isPositiveFinite);
+  const maxAbsMovePct = moveCandidates.reduce((mx, px) => {
+    const pct = Math.abs(((px - input.prevClose!) / input.prevClose!) * 100);
+    return Math.max(mx, pct);
+  }, 0);
+
+  const flatDayOhlcCircuit =
     isPositiveFinite(input.dayHigh) &&
     isPositiveFinite(input.dayLow) &&
     Math.abs(input.dayHigh - input.dayLow) <= 0.01 &&
-    Math.abs(((input.preOpenPrice - input.prevClose) / input.prevClose) * 100) >= cfg.CIRCUIT_LOCK_MIN_MOVE_PCT;
-  if (input.isCircuitLocked || flatOhlcCircuit) {
+    maxAbsMovePct >= cfg.CIRCUIT_LOCK_MIN_MOVE_PCT;
+  const flat5mOhlcCircuit =
+    isPositiveFinite(input.first5mHigh) &&
+    isPositiveFinite(input.first5mLow) &&
+    Math.abs(input.first5mHigh - input.first5mLow) <= 0.01 &&
+    maxAbsMovePct >= cfg.CIRCUIT_LOCK_MIN_MOVE_PCT;
+  const bandCircuitHit =
+    isPositiveFinite(input.priceBandPct) &&
+    ((input.priceBandPct <= 5 && maxAbsMovePct >= cfg.CIRCUIT_LOCK_MIN_MOVE_PCT) ||
+      (input.priceBandPct <= 10 && maxAbsMovePct >= cfg.CIRCUIT_LOCK_10PCT_BAND_MIN_MOVE_PCT) ||
+      (input.priceBandPct <= 20 && maxAbsMovePct >= 19.8));
+
+  if (input.isCircuitLocked || flatDayOhlcCircuit || flat5mOhlcCircuit || bandCircuitHit) {
     return {
       passed: false,
       qtyMultiplier: 0,
-      rejectReason: `SKIP: Stock is circuit-locked (flat OHLC >= ${cfg.CIRCUIT_LOCK_MIN_MOVE_PCT}%)`,
+      rejectReason: `SKIP: Stock is circuit-locked (move ${r2(maxAbsMovePct)}%${isPositiveFinite(input.priceBandPct) ? `, ${input.priceBandPct}% band` : ''})`,
     };
   }
 
-  // Liquidity check: < 10 Cr SKIP, 10-50 Cr LOW LIQUIDITY, >= 50 Cr LIQUID
+  // Liquidity check (v3.3): < 25 Cr SKIP, 25–75 Cr LOW LIQUIDITY (0.5x qty, 0.20R cost), >= 75 Cr LIQUID (0.12R cost)
   if (input.dailyTurnoverCr < cfg.MIN_TURNOVER_SKIP_CR) {
     return {
       passed: false,
@@ -553,6 +592,17 @@ export function evaluateSafetyAndPricedInGuardsV3(input: GuardCheckInputV3): Gua
   }
   const liquidityTag: NewsLiquidityTag =
     input.dailyTurnoverCr < cfg.MIN_DAILY_TURNOVER_CR ? 'LOW LIQUIDITY' : 'LIQUID';
+  const costR =
+    liquidityTag === 'LOW LIQUIDITY' ? cfg.COST_R_LOW_LIQUIDITY : cfg.COST_R_LIQUID;
+  if (liquidityTag === 'LOW LIQUIDITY') {
+    qtyMultiplier *= 0.5;
+  }
+
+  // Surveillance endpoint stale fallback: cap position size at 0.5x and flag SURVEILLANCE_STALE
+  const surveillanceStale = Boolean(input.surveillanceStale);
+  if (surveillanceStale) {
+    qtyMultiplier = Math.min(qtyMultiplier, 0.5);
+  }
 
   // ATR% & PreOpenGap%
   const atrPct = r2((input.atr14 / input.prevClose) * 100);
@@ -657,6 +707,8 @@ export function evaluateSafetyAndPricedInGuardsV3(input: GuardCheckInputV3): Gua
     impactTag,
     liquidityTag,
     qtyMultiplier: r2(qtyMultiplier),
+    costR,
+    surveillanceStale,
     atrPct,
     preOpenGapPct,
     tenDayMoveAtr,
@@ -664,18 +716,21 @@ export function evaluateSafetyAndPricedInGuardsV3(input: GuardCheckInputV3): Gua
 }
 
 // ============================================================================
-// SECTION 7: LEVELS & MATH (1 Exact Entry + 1 SL + 1 Target, Path-Clear, R:R >= 1.5)
+// SECTION 7 (v3.3): 09:20 IST SL-LIMIT LEVELS & MATH
+// 1 SL-Limit Trigger + Limit + 1 SL + 1 Target (100% exit), NSE Tiered Ticks,
+// 5m Exhaustion Guard, Path-Clear Cap, Dual R:R Gate (>=1.50 trigger & >=1.40 limit)
 // ============================================================================
 
 export interface MorningLevelsResultV3 {
   passed: boolean;
-  entry?: number;
-  entryMin?: number;
-  entryMax?: number;
+  entry?: number; // SL-Limit triggerPrice
+  entryMin?: number; // BUY: triggerPrice | SELL: limitPrice
+  entryMax?: number; // BUY: limitPrice   | SELL: triggerPrice
   sl?: number;
   target?: number;
   risk?: number;
-  rr?: number;
+  rr?: number; // R:R from triggerPrice (>= 1.50)
+  limitRr?: number; // Realized R:R from worst-case limitPrice (>= 1.40)
   pathClearAdjusted?: boolean;
   rejectReason?: string;
 }
@@ -684,84 +739,144 @@ export function computeMorningIntradayLevelsV3(params: {
   side: NewsIntradaySide;
   preOpenPrice: number | null | undefined;
   atr14: number | null | undefined;
+  first5mOpen?: number | null;
+  first5mHigh?: number | null;
+  first5mLow?: number | null;
+  first5mClose?: number | null;
   prevDayHigh?: number | null;
   prevDayLow?: number | null;
   config?: NewsDeskQuantConfig;
 }): MorningLevelsResultV3 {
   const cfg = params.config ?? NEWS_DESK_CONFIG;
-  if (!isPositiveFinite(params.preOpenPrice) || !isPositiveFinite(params.atr14)) {
-    return { passed: false, rejectReason: 'SKIP: Missing preOpenPrice or ATR14 for level calculation' };
+  const has5mCandle =
+    isPositiveFinite(params.first5mHigh) &&
+    isPositiveFinite(params.first5mLow) &&
+    params.first5mHigh >= params.first5mLow;
+
+  if (!isPositiveFinite(params.atr14) || (!has5mCandle && !isPositiveFinite(params.preOpenPrice))) {
+    return {
+      passed: false,
+      rejectReason: 'SKIP: Missing completed 09:15–09:20 5m candle / reference price or ATR14',
+    };
   }
 
-  const tick = cfg.TICK_SIZE;
   const atr = params.atr14;
-  const entry =
-    params.side === 'BUY'
-      ? roundTickUp(params.preOpenPrice + cfg.ENTRY_ATR_OFFSET_MULT * atr, tick)
-      : roundTickDown(params.preOpenPrice - cfg.ENTRY_ATR_OFFSET_MULT * atr, tick);
 
+  // 1) 09:15–09:20 5m Exhaustion Guard (v3.3)
+  if (has5mCandle) {
+    const candleRange = r2(params.first5mHigh! - params.first5mLow!);
+    if (candleRange > cfg.FIRST_5M_EXHAUSTION_MAX_ATR_MULT * atr + 1e-9) {
+      return {
+        passed: false,
+        rejectReason: `SKIP: 5m Exhaustion — 09:15–09:20 range ₹${candleRange} > ${cfg.FIRST_5M_EXHAUSTION_MAX_ATR_MULT}×ATR14 (₹${r2(cfg.FIRST_5M_EXHAUSTION_MAX_ATR_MULT * atr)})`,
+      };
+    }
+    if (isPositiveFinite(params.first5mOpen) && isPositiveFinite(params.first5mClose)) {
+      const oppThreshold = cfg.FIRST_5M_OPPOSITE_CLOSE_ATR_MULT * atr;
+      if (params.side === 'BUY' && params.first5mClose < params.first5mOpen - oppThreshold) {
+        return {
+          passed: false,
+          rejectReason: `SKIP: 5m Exhaustion — BUY 5m candle closed strongly opposite (close ₹${params.first5mClose} < open ₹${params.first5mOpen} - ${cfg.FIRST_5M_OPPOSITE_CLOSE_ATR_MULT}×ATR14)`,
+        };
+      }
+      if (params.side === 'SELL' && params.first5mClose > params.first5mOpen + oppThreshold) {
+        return {
+          passed: false,
+          rejectReason: `SKIP: 5m Exhaustion — SELL 5m candle closed strongly opposite (close ₹${params.first5mClose} > open ₹${params.first5mOpen} + ${cfg.FIRST_5M_OPPOSITE_CLOSE_ATR_MULT}×ATR14)`,
+        };
+      }
+    }
+  }
+
+  // 2) SL-Limit Trigger & Limit Price (using NSE Cash Tiered Tick Size)
+  let triggerPrice: number;
+  let limitPrice: number;
+  if (has5mCandle) {
+    if (params.side === 'BUY') {
+      const highTick = getNseTickSize(params.first5mHigh!);
+      triggerPrice = roundTickUp(params.first5mHigh! + highTick);
+      limitPrice = roundTickUp(triggerPrice + cfg.SL_LIMIT_BUFFER_ATR_MULT * atr);
+    } else {
+      const lowTick = getNseTickSize(params.first5mLow!);
+      triggerPrice = roundTickDown(params.first5mLow! - lowTick);
+      limitPrice = roundTickDown(triggerPrice - cfg.SL_LIMIT_BUFFER_ATR_MULT * atr);
+    }
+  } else {
+    const ref = params.preOpenPrice!;
+    if (params.side === 'BUY') {
+      triggerPrice = roundTickUp(ref + cfg.ENTRY_ATR_OFFSET_MULT * atr);
+      limitPrice = roundTickUp(triggerPrice + cfg.SL_LIMIT_BUFFER_ATR_MULT * atr);
+    } else {
+      triggerPrice = roundTickDown(ref - cfg.ENTRY_ATR_OFFSET_MULT * atr);
+      limitPrice = roundTickDown(triggerPrice - cfg.SL_LIMIT_BUFFER_ATR_MULT * atr);
+    }
+  }
+
+  const entry = triggerPrice;
+  const entryMin = params.side === 'BUY' ? triggerPrice : limitPrice;
+  const entryMax = params.side === 'BUY' ? limitPrice : triggerPrice;
+
+  // 3) Risk & Stop Loss: risk = clamp(0.5 * atr14, triggerPrice * 0.01, triggerPrice * 0.025)
   const clampedRiskRaw = Math.max(
-    cfg.RISK_MIN_ATR_MULT * atr,
-    Math.min(cfg.RISK_MAX_ATR_MULT * atr, cfg.RISK_BASE_ATR_MULT * atr)
+    triggerPrice * cfg.RISK_MIN_PRICE_PCT,
+    Math.min(triggerPrice * cfg.RISK_MAX_PRICE_PCT, cfg.RISK_BASE_ATR_MULT * atr)
   );
 
   const sl =
     params.side === 'BUY'
-      ? roundTickDown(entry - clampedRiskRaw, tick)
-      : roundTickUp(entry + clampedRiskRaw, tick);
+      ? roundTickDown(triggerPrice - clampedRiskRaw)
+      : roundTickUp(triggerPrice + clampedRiskRaw);
 
-  const risk = r2(Math.abs(entry - sl));
+  const risk = r2(Math.abs(triggerPrice - sl));
   if (risk <= 0) {
     return { passed: false, rejectReason: 'SKIP: Computed risk <= 0' };
   }
 
+  // 4) Target (100% single exit = 1.6 × risk from triggerPrice)
   let target =
     params.side === 'BUY'
-      ? roundTickDown(entry + cfg.TARGET_RISK_MULT * risk, tick)
-      : roundTickUp(entry - cfg.TARGET_RISK_MULT * risk, tick);
+      ? roundTickDown(triggerPrice + cfg.TARGET_RISK_MULT * risk)
+      : roundTickUp(triggerPrice - cfg.TARGET_RISK_MULT * risk);
 
-  // PATH-CLEAR CHECK: Prev-day High (BUY) or Prev-day Low (SELL) strictly between Entry and Target
+  // 5) PATH-CLEAR CHECK: Prev-day High (BUY) or Prev-day Low (SELL) strictly between Entry and Target
   let pathClearAdjusted = false;
   if (
     params.side === 'BUY' &&
     isPositiveFinite(params.prevDayHigh) &&
-    params.prevDayHigh > entry &&
+    params.prevDayHigh > triggerPrice &&
     params.prevDayHigh < target
   ) {
-    target = roundTickDown(params.prevDayHigh - tick, tick);
+    const pdhTick = getNseTickSize(params.prevDayHigh);
+    target = roundTickDown(params.prevDayHigh - pdhTick);
     pathClearAdjusted = true;
   } else if (
     params.side === 'SELL' &&
     isPositiveFinite(params.prevDayLow) &&
-    params.prevDayLow < entry &&
+    params.prevDayLow < triggerPrice &&
     params.prevDayLow > target
   ) {
-    target = roundTickUp(params.prevDayLow + tick, tick);
+    const pdlTick = getNseTickSize(params.prevDayLow);
+    target = roundTickUp(params.prevDayLow + pdlTick);
     pathClearAdjusted = true;
   }
 
   // Strict price hierarchy check
   const hierarchyValid =
-    params.side === 'BUY' ? sl > 0 && sl < entry && entry < target : target > 0 && target < entry && entry < sl;
+    params.side === 'BUY'
+      ? sl > 0 && sl < triggerPrice && triggerPrice <= limitPrice && limitPrice < target
+      : target > 0 && target < limitPrice && limitPrice <= triggerPrice && triggerPrice < sl;
   if (!hierarchyValid) {
     return {
       passed: false,
-      rejectReason: `SKIP: Invalid price hierarchy (SL=${sl}, Entry=${entry}, Target=${target})`,
+      rejectReason: `SKIP: Invalid price hierarchy (SL=${sl}, Trigger=${triggerPrice}, Limit=${limitPrice}, Target=${target})`,
     };
   }
 
-  // Static Entry Range locked at 09:12-09:14 IST (matches |LTP - Entry| <= 0.1x ATR & PreOpen-aligned)
-  const chaseBand = cfg.TRIGGER_CHASE_MAX_ATR_MULT * atr;
-  const entryMin =
-    params.side === 'BUY'
-      ? roundTickDown(Math.max(params.preOpenPrice, entry - chaseBand), tick)
-      : roundTickDown(entry - chaseBand, tick);
-  const entryMax =
-    params.side === 'BUY'
-      ? roundTickUp(entry + chaseBand, tick)
-      : roundTickUp(Math.min(params.preOpenPrice, entry + chaseBand), tick);
+  // 6) Dual Real R:R Gate: >= 1.50 from triggerPrice AND >= 1.40 from worst-case limitPrice (in R units)
+  const rr = r2(Math.abs(target - triggerPrice) / risk);
+  const limitReward = r2(params.side === 'BUY' ? target - limitPrice : limitPrice - target);
+  const limitRr = risk > 0 ? r2(limitReward / risk) : 0;
 
-  const rr = r2(Math.abs(target - entry) / risk);
   if (rr < cfg.MIN_REAL_RR) {
     return {
       passed: false,
@@ -772,12 +887,28 @@ export function computeMorningIntradayLevelsV3(params: {
       target,
       risk,
       rr,
+      limitRr,
       pathClearAdjusted,
-      rejectReason: `SKIP: Real R:R ${rr.toFixed(2)} < ${cfg.MIN_REAL_RR.toFixed(1)} minimum${pathClearAdjusted ? ' after prev-day path-clear cap' : ''}`,
+      rejectReason: `SKIP: Real R:R ${rr.toFixed(2)} < ${cfg.MIN_REAL_RR.toFixed(2)} minimum${pathClearAdjusted ? ' after prev-day path-clear cap' : ''}`,
+    };
+  }
+  if (limitRr < cfg.MIN_LIMIT_REAL_RR) {
+    return {
+      passed: false,
+      entry,
+      entryMin,
+      entryMax,
+      sl,
+      target,
+      risk,
+      rr,
+      limitRr,
+      pathClearAdjusted,
+      rejectReason: `SKIP: Worst-case Limit fill R:R ${limitRr.toFixed(2)} < ${cfg.MIN_LIMIT_REAL_RR.toFixed(2)} minimum${pathClearAdjusted ? ' after prev-day path-clear cap' : ''}`,
     };
   }
 
-  return { passed: true, entry, entryMin, entryMax, sl, target, risk, rr, pathClearAdjusted };
+  return { passed: true, entry, entryMin, entryMax, sl, target, risk, rr, limitRr, pathClearAdjusted };
 }
 
 export function computeQtyGuideV3(params: {
@@ -919,12 +1050,11 @@ export function computeLiveNewsLevelsV3(params: {
     return { passed: false, rejectReason: 'SKIP: Missing first 5m candle, ATR14, or LTP for Live News levels' };
   }
 
-  const tick = cfg.TICK_SIZE;
   const atr = params.atr14;
   const entry =
     params.side === 'BUY'
-      ? roundTickUp(params.first5mHigh, tick)
-      : roundTickDown(params.first5mLow, tick);
+      ? roundTickUp(params.first5mHigh)
+      : roundTickDown(params.first5mLow);
 
   const rawSlFromCandle =
     params.side === 'BUY'
@@ -939,8 +1069,8 @@ export function computeLiveNewsLevelsV3(params: {
 
   const sl =
     params.side === 'BUY'
-      ? roundTickDown(entry - clampedRisk, tick)
-      : roundTickUp(entry + clampedRisk, tick);
+      ? roundTickDown(entry - clampedRisk)
+      : roundTickUp(entry + clampedRisk);
 
   const risk = r2(Math.abs(entry - sl));
   if (risk <= 0) {
@@ -949,8 +1079,8 @@ export function computeLiveNewsLevelsV3(params: {
 
   let target =
     params.side === 'BUY'
-      ? roundTickDown(entry + cfg.TARGET_RISK_MULT * risk, tick)
-      : roundTickUp(entry - cfg.TARGET_RISK_MULT * risk, tick);
+      ? roundTickDown(entry + cfg.TARGET_RISK_MULT * risk)
+      : roundTickUp(entry - cfg.TARGET_RISK_MULT * risk);
 
   // Path-clear check
   if (
@@ -959,14 +1089,14 @@ export function computeLiveNewsLevelsV3(params: {
     params.prevDayHigh > entry &&
     params.prevDayHigh < target
   ) {
-    target = roundTickDown(params.prevDayHigh - tick, tick);
+    target = roundTickDown(params.prevDayHigh - getNseTickSize(params.prevDayHigh));
   } else if (
     params.side === 'SELL' &&
     isPositiveFinite(params.prevDayLow) &&
     params.prevDayLow < entry &&
     params.prevDayLow > target
   ) {
-    target = roundTickUp(params.prevDayLow + tick, tick);
+    target = roundTickUp(params.prevDayLow + getNseTickSize(params.prevDayLow));
   }
 
   const hierarchyValid =
@@ -1012,6 +1142,7 @@ export function computeLiveNewsLevelsV3(params: {
 
 export interface Intraday5mIntervalBar {
   startUtcMs: number; // Exact candle start timestamp
+  open?: number;
   high: number;
   low: number;
   close: number;
@@ -1045,6 +1176,7 @@ export const TERMINAL_NEWS_STATUSES_V32: ReadonlySet<NewsIntradayStatus> = new S
   'TARGET_TOUCHED_PRE_ENTRY',
   'CIRCUIT_AT_ENTRY',
   'SKIPPED_CAP',
+  'SKIPPED_KILL_SWITCH',
   'RR_FAILED_AT_ENTRY',
   'DATA_MISSING_AT_ENTRY',
 ]);
@@ -1055,6 +1187,7 @@ export const SKIP_NEWS_STATUSES_V32: ReadonlySet<NewsIntradayStatus> = new Set([
   'TARGET_TOUCHED_PRE_ENTRY',
   'CIRCUIT_AT_ENTRY',
   'SKIPPED_CAP',
+  'SKIPPED_KILL_SWITCH',
   'RR_FAILED_AT_ENTRY',
   'DATA_MISSING_AT_ENTRY',
   'NOT_TRIGGERED',
@@ -1076,14 +1209,14 @@ function computeRResult(params: {
 }
 
 /**
- * Immediate 09:15–15:15 IST Static Entry Range Execution (Zero 09:20 Wait):
- * - Final 1–4 stocks & their Static Entry Range [entryMin, entryMax], Static SL, Static Target
- *   are locked by 09:14 IST and NEVER mutated.
- * - Immediately from 09:15:00 IST (market open), any 5m bar overlapping [entryMin, entryMax]
- *   or live LTP inside [entryMin, entryMax] triggers immediately (TRIGGERED).
+ * v3.3 09:20–11:30 IST Set-&-Forget SL-Limit Entry Execution:
+ * - Final 1–4 stocks & their Static SL-Limit Trigger/Limit, SL, Target are locked at 09:20:05 IST
+ *   from the completed 09:15–09:20 5m candle and NEVER mutated.
+ * - Entry trigger window is strictly 09:20–11:30 IST (09:15 setup bar excluded!).
+ * - Conservative fillPrice: if a 5m bar gaps past trigger into limit, fill at limitPrice; else triggerPrice.
  * - Protects against circuit lock (CIRCUIT_AT_ENTRY) and gap-away SL/Target touches that
- *   never traded inside the Static Entry Range (SL_TOUCHED_PRE_ENTRY / TARGET_TOUCHED_PRE_ENTRY).
- * - If still untouched by 15:15 IST hard exit, marks OUT_OF_RANGE (excluded from Win Rate).
+ *   never filled the SL-Limit order (SL_TOUCHED_PRE_ENTRY / TARGET_TOUCHED_PRE_ENTRY).
+ * - Any call still PENDING at/after 11:30 IST is marked OUT_OF_RANGE (no stale afternoon entries).
  */
 export function evaluateSingleShotEntry0920V32(params: {
   call: NewsIntradayCall;
@@ -1100,14 +1233,14 @@ export function evaluateSingleShotEntry0920V32(params: {
   const { call, nowUtcMs, interval5mBars, ltp } = params;
 
   const ist = getIstClock(nowUtcMs);
-  const entryStartMin = cfg.ENTRY_WINDOW_START_MIN; // 09:15 IST (market open)
-  const entryEndMin = Math.min(cfg.HARD_EXIT_MIN, cfg.ENTRY_WINDOW_END_MIN || cfg.HARD_EXIT_MIN); // 15:15 IST
+  const entryStartMin = cfg.ENTRY_WINDOW_START_MIN; // 09:20 IST
+  const entryEndMin = Math.min(cfg.HARD_EXIT_MIN, cfg.ENTRY_WINDOW_END_MIN || 11 * 60 + 30); // 11:30 IST
 
-  // Before 09:15:00 IST -> stay PENDING (09:14 Final List ready for market open)
+  // Before 09:20:00 IST -> stay PENDING waiting for 09:20 SL-Limit activation
   if (ist.minutesOfDay < entryStartMin) {
     return {
       status: 'PENDING',
-      statusReason: '09:14 Final Locked — 09:15 IST market open par Static Entry Range active hogi.',
+      statusReason: '09:20 IST Static SL-Limit Lock aur Entry Window ka wait.',
     };
   }
 
@@ -1117,26 +1250,22 @@ export function evaluateSingleShotEntry0920V32(params: {
     !isPositiveFinite(call.sl) ||
     !isPositiveFinite(call.target) ||
     !isPositiveFinite(call.risk) ||
-    !isPositiveFinite(call.atr14) ||
-    !isPositiveFinite(call.preOpenPrice)
+    !isPositiveFinite(call.atr14)
   ) {
     return {
       status: 'DATA_MISSING_AT_ENTRY',
-      statusReason: 'SKIP: Locked pre-open/ATR levels missing hain.',
+      statusReason: 'SKIP: Locked SL-Limit / ATR levels missing hain.',
       exitTime: new Date(nowUtcMs).toISOString(),
     };
   }
 
-  const entry = call.entry;
+  const trigger = call.entry;
   const sl = call.sl;
   const target = call.target;
-  const lockedRisk = call.risk;
   const atr14 = call.atr14;
-  const preOpenPrice = call.preOpenPrice;
-  const staticRR = isPositiveFinite(call.rr) ? call.rr : r2(Math.abs(target - entry) / lockedRisk);
 
-  // Static Entry Range locked at 09:12–09:14 IST
-  const maxDist = cfg.TRIGGER_CHASE_MAX_ATR_MULT * atr14;
+  // SL-Limit Trigger & Limit range locked at 09:20 IST
+  const limitBuffer = cfg.SL_LIMIT_BUFFER_ATR_MULT * atr14;
   const hasExplicitRange =
     isPositiveFinite(call.entryMin) &&
     isPositiveFinite(call.entryMax) &&
@@ -1144,23 +1273,24 @@ export function evaluateSingleShotEntry0920V32(params: {
   const rangeMin = hasExplicitRange
     ? call.entryMin!
     : call.side === 'BUY'
-      ? r2(Math.max(preOpenPrice, entry - maxDist))
-      : r2(entry - maxDist);
+      ? trigger
+      : roundTickDown(trigger - limitBuffer);
   const rangeMax = hasExplicitRange
     ? call.entryMax!
     : call.side === 'BUY'
-      ? r2(entry + maxDist)
-      : r2(Math.min(preOpenPrice, entry + maxDist));
-  const rangeLabel = `Range ₹${rangeMin}–₹${rangeMax}`;
+      ? roundTickUp(trigger + limitBuffer)
+      : trigger;
+  const limitPrice = call.side === 'BUY' ? rangeMax : rangeMin;
+  const rangeLabel = `SL-Limit ₹${trigger}–₹${limitPrice}`;
 
-  // Filter today's 5m bars from 09:15 IST onwards up to 15:15 IST
+  // Filter today's 5m bars strictly inside [09:20, 11:30) IST (09:15–09:20 setup bar excluded!)
   const sessionBars = interval5mBars
     .filter((b) => {
       const bIst = getIstClock(b.startUtcMs);
       return (
         bIst.dateIso === call.tradeDate &&
         bIst.minutesOfDay >= entryStartMin &&
-        bIst.minutesOfDay <= entryEndMin
+        bIst.minutesOfDay < entryEndMin
       );
     })
     .sort((a, b) => a.startUtcMs - b.startUtcMs);
@@ -1170,13 +1300,13 @@ export function evaluateSingleShotEntry0920V32(params: {
     if (ist.minutesOfDay >= entryEndMin) {
       return {
         status: 'DATA_MISSING_AT_ENTRY',
-        statusReason: 'SKIP: Market hours (09:15–15:15) me live price data nahi mila.',
+        statusReason: 'SKIP: 09:20–11:30 IST entry window me live price data nahi mila.',
         exitTime: new Date(nowUtcMs).toISOString(),
       };
     }
     return {
       status: 'PENDING',
-      statusReason: `Live quote ka wait — Static Entry ${rangeLabel} active (09:15–15:15).`,
+      statusReason: `Live quote ka wait — ${rangeLabel} active (09:20–11:30 IST).`,
     };
   }
 
@@ -1186,7 +1316,7 @@ export function evaluateSingleShotEntry0920V32(params: {
     ? ltp
     : sessionBars.length > 0
       ? sessionBars[sessionBars.length - 1].close
-      : entry;
+      : trigger;
   const flatOhlcCircuit =
     isPositiveFinite(params.dayHigh) &&
     isPositiveFinite(params.dayLow) &&
@@ -1209,80 +1339,108 @@ export function evaluateSingleShotEntry0920V32(params: {
       call.side === 'BUY'
         ? sl > 0 && sl < fill && fill < target
         : target > 0 && target < fill && fill < sl;
-    if (!hierarchyValid || staticRR < cfg.MIN_REAL_RR) {
+    const actualRisk = r2(Math.abs(fill - sl));
+    const plannedRisk = r2(Math.abs(trigger - sl));
+    const actualRr = actualRisk > 0 ? r2(Math.abs(target - fill) / actualRisk) : 0;
+    const limitFillPlannedRr = plannedRisk > 0 ? r2(Math.abs(target - fill) / plannedRisk) : 0;
+    if (!hierarchyValid || actualRisk <= 0 || limitFillPlannedRr < cfg.MIN_LIMIT_REAL_RR) {
       return {
         status: 'RR_FAILED_AT_ENTRY',
-        statusReason: `SKIP: Static levels invalid for fill ₹${fill} (SL ₹${sl}, Target ₹${target}, R:R 1:${staticRR.toFixed(2)}).`,
+        statusReason: `SKIP: Fill ₹${fill} par real R:R 1:${actualRr.toFixed(2)} < ${cfg.MIN_LIMIT_REAL_RR.toFixed(2)} (SL ₹${sl}, Target ₹${target}).`,
         exitTime: triggerIso,
         exitPrice: fill,
       };
     }
     return {
       status: 'TRIGGERED',
-      entry,
+      entry: trigger,
       sl,
       target,
-      risk: lockedRisk,
-      rr: staticRR,
+      risk: actualRisk,
+      rr: actualRr,
       triggeredAt: triggerIso,
       triggerPrice: fill,
-      statusReason: `Entry Fill @ ₹${fill} (${rangeLabel}) | Static SL ₹${sl} | Static Target ₹${target} (R:R 1:${staticRR.toFixed(2)})`,
+      statusReason: `SL-Limit Filled @ ₹${fill} (${rangeLabel}) | SL ₹${sl} | Target ₹${target} (Real R:R 1:${actualRr.toFixed(2)})`,
     };
   };
 
-  // Scan 09:15+ 5-min bars chronologically:
-  // If a bar overlaps Static Entry Range [rangeMin, rangeMax], trigger immediately on that bar!
-  // If a bar gaps straight past SL or Target WITHOUT ever touching the Entry Range, skip safely.
+  // Scan 09:20–11:30 5-min bars chronologically for SL-Limit execution
   for (const bar of sessionBars) {
-    const overlapsRange = bar.low <= rangeMax + 1e-9 && bar.high >= rangeMin - 1e-9;
-    if (overlapsRange) {
-      const overlapLow = Math.max(bar.low, rangeMin);
-      const overlapHigh = Math.min(bar.high, rangeMax);
-      const fillPx = Math.max(overlapLow, Math.min(overlapHigh, entry));
-      return buildTriggerResult(fillPx, new Date(bar.startUtcMs).toISOString());
-    }
-    const slTouchedBeforeEntry = call.side === 'BUY' ? bar.low <= sl : bar.high >= sl;
-    if (slTouchedBeforeEntry) {
-      return {
-        status: 'SL_TOUCHED_PRE_ENTRY',
-        statusReason: `SL_TOUCHED_PRE_ENTRY: Entry Range (${rangeLabel}) me aaye bina locked SL ₹${sl} touch ho gaya.`,
-        exitTime: new Date(bar.startUtcMs).toISOString(),
-        exitPrice: r2(refPrice),
-      };
-    }
-    const targetTouchedBeforeEntry = call.side === 'BUY' ? bar.high >= target : bar.low <= target;
-    if (targetTouchedBeforeEntry) {
-      return {
-        status: 'TARGET_TOUCHED_PRE_ENTRY',
-        statusReason: `TARGET_TOUCHED_PRE_ENTRY: Entry Range (${rangeLabel}) me aaye bina locked Target ₹${target} touch ho gaya.`,
-        exitTime: new Date(bar.startUtcMs).toISOString(),
-        exitPrice: r2(refPrice),
-      };
+    if (call.side === 'BUY') {
+      // BUY SL-Limit triggers when bar trades >= trigger AND low <= limitPrice
+      const triggeredAndFilled = bar.high >= trigger - 1e-9 && bar.low <= limitPrice + 1e-9;
+      if (triggeredAndFilled) {
+        const gappedPastTrigger =
+          (isPositiveFinite(bar.open) && bar.open > trigger + 1e-9) || bar.low > trigger + 1e-9;
+        const fillPx = gappedPastTrigger ? limitPrice : trigger;
+        return buildTriggerResult(fillPx, new Date(bar.startUtcMs).toISOString());
+      }
+      if (bar.low <= sl) {
+        return {
+          status: 'SL_TOUCHED_PRE_ENTRY',
+          statusReason: `SL_TOUCHED_PRE_ENTRY: ${rangeLabel} trigger hue bina SL ₹${sl} touch ho gaya.`,
+          exitTime: new Date(bar.startUtcMs).toISOString(),
+          exitPrice: r2(refPrice),
+        };
+      }
+      if (bar.high >= target) {
+        return {
+          status: 'TARGET_TOUCHED_PRE_ENTRY',
+          statusReason: `TARGET_TOUCHED_PRE_ENTRY: ${rangeLabel} fill hue bina Target ₹${target} touch ho gaya.`,
+          exitTime: new Date(bar.startUtcMs).toISOString(),
+          exitPrice: r2(refPrice),
+        };
+      }
+    } else {
+      // SELL SL-Limit triggers when bar trades <= trigger AND high >= limitPrice
+      const triggeredAndFilled = bar.low <= trigger + 1e-9 && bar.high >= limitPrice - 1e-9;
+      if (triggeredAndFilled) {
+        const gappedPastTrigger =
+          (isPositiveFinite(bar.open) && bar.open < trigger - 1e-9) || bar.high < trigger - 1e-9;
+        const fillPx = gappedPastTrigger ? limitPrice : trigger;
+        return buildTriggerResult(fillPx, new Date(bar.startUtcMs).toISOString());
+      }
+      if (bar.high >= sl) {
+        return {
+          status: 'SL_TOUCHED_PRE_ENTRY',
+          statusReason: `SL_TOUCHED_PRE_ENTRY: ${rangeLabel} trigger hue bina SL ₹${sl} touch ho gaya.`,
+          exitTime: new Date(bar.startUtcMs).toISOString(),
+          exitPrice: r2(refPrice),
+        };
+      }
+      if (bar.low <= target) {
+        return {
+          status: 'TARGET_TOUCHED_PRE_ENTRY',
+          statusReason: `TARGET_TOUCHED_PRE_ENTRY: ${rangeLabel} fill hue bina Target ₹${target} touch ho gaya.`,
+          exitTime: new Date(bar.startUtcMs).toISOString(),
+          exitPrice: r2(refPrice),
+        };
+      }
     }
   }
 
-  // Check current live LTP directly (handles immediate 09:15:02 open fill before first 5m candle closes)
-  if (isPositiveFinite(ltp)) {
+  // Check current live LTP directly ONLY inside [09:20, 11:30) IST
+  if (isPositiveFinite(ltp) && ist.minutesOfDay < entryEndMin) {
     const withinRange = ltp >= rangeMin - 1e-9 && ltp <= rangeMax + 1e-9;
     if (withinRange) {
       return buildTriggerResult(ltp, new Date(nowUtcMs).toISOString());
     }
   }
 
-  // If 15:15 IST reached without price ever entering Static Entry Range -> close cleanly as OUT_OF_RANGE
+  // At/after 11:30 IST without SL-Limit fill -> mark OUT_OF_RANGE (no stale afternoon entries)
   if (ist.minutesOfDay >= entryEndMin) {
     return {
       status: 'OUT_OF_RANGE',
-      statusReason: `OUT_OF_RANGE: Static Entry ${rangeLabel} poore session (09:15–15:15) touch nahi hui (LTP ₹${r2(refPrice)}).`,
+      statusReason: `OUT_OF_RANGE: ${rangeLabel} 09:20–11:30 IST window me trigger nahi hua (LTP ₹${r2(refPrice)}).`,
       exitTime: new Date(nowUtcMs).toISOString(),
       exitPrice: r2(refPrice),
     };
   }
 
-  // Still inside 09:15–15:14 IST session -> stay PENDING waiting for price inside Static Entry Range
+  // Still inside 09:20–11:29 IST -> stay PENDING
   return {
     status: 'PENDING',
-    statusReason: `Static Entry ${rangeLabel} active (LTP ₹${r2(refPrice)} — range touch hote hi trigger hoga).`,
+    statusReason: `${rangeLabel} active (09:20–11:30 IST | LTP ₹${r2(refPrice)}).`,
   };
 }
 
@@ -1483,12 +1641,18 @@ export function evaluateIntradayExecutionStepV3(params: {
   const entryStartMin =
     call.source === 'LIVE' ? cfg.LIVE_ENTRY_START_MIN : cfg.ENTRY_WINDOW_START_MIN;
 
-  const entry = isPositiveFinite(call.triggerPrice) ? call.triggerPrice : call.entry;
+  const fillPrice = isPositiveFinite(call.triggerPrice) ? call.triggerPrice : call.entry;
   const sl = call.sl;
   const target = call.target;
-  const risk = call.risk;
+  const actualRisk = r2(Math.abs(fillPrice - sl));
+  const risk = actualRisk > 0 ? actualRisk : call.risk;
+  const callCostR = isPositiveFinite(call.costR)
+    ? call.costR
+    : call.tag === 'LOW LIQUIDITY'
+      ? cfg.COST_R_LOW_LIQUIDITY
+      : cfg.COST_R_LIQUID;
   const triggeredAt = call.triggeredAt ?? null;
-  const triggerPrice = call.triggerPrice ?? call.entry;
+  const triggerPrice = fillPrice;
 
   const todayBars = interval5mBars
     .filter((b) => getIstClock(b.startUtcMs).dateIso === call.tradeDate)
@@ -1504,12 +1668,30 @@ export function evaluateIntradayExecutionStepV3(params: {
   });
 
   for (const bar of postTriggerBars) {
+    const isTriggerBar = triggerBarFloorMs > 0 && bar.startUtcMs === triggerBarFloorMs;
     const slBreached = call.side === 'BUY' ? bar.low <= sl : bar.high >= sl;
     const targetBreached = call.side === 'BUY' ? bar.high >= target : bar.low <= target;
 
-    // CONSERVATIVE RULE: Same 5-min bar breaches BOTH Target & SL => SL_HIT!
+    // P0 NO-LOOKAHEAD RULE (v3.3): On the triggering 5m bar, check ONLY SL_HIT (never credit TARGET_HIT on entry bar!)
+    if (isTriggerBar) {
+      if (slBreached) {
+        const res = computeRResult({ side: call.side, entry: fillPrice, exitPrice: sl, risk, costR: callCostR });
+        return {
+          status: 'SL_HIT',
+          statusReason: `Triggering 5m bar breached Stoploss ₹${sl} (conservative no-lookahead)`,
+          triggeredAt,
+          triggerPrice,
+          exitTime: new Date(bar.startUtcMs).toISOString(),
+          exitPrice: sl,
+          ...res,
+        };
+      }
+      continue;
+    }
+
+    // CONSERVATIVE RULE (subsequent 5m bars): Same 5m bar breaches BOTH Target & SL => SL_HIT!
     if (slBreached && targetBreached) {
-      const res = computeRResult({ side: call.side, entry, exitPrice: sl, risk, costR: cfg.COST_R });
+      const res = computeRResult({ side: call.side, entry: fillPrice, exitPrice: sl, risk, costR: callCostR });
       return {
         status: 'SL_HIT',
         statusReason: `Same 5m bar breached both Target & SL — conservatively marked SL_HIT at ₹${sl}`,
@@ -1521,7 +1703,7 @@ export function evaluateIntradayExecutionStepV3(params: {
       };
     }
     if (slBreached) {
-      const res = computeRResult({ side: call.side, entry, exitPrice: sl, risk, costR: cfg.COST_R });
+      const res = computeRResult({ side: call.side, entry: fillPrice, exitPrice: sl, risk, costR: callCostR });
       return {
         status: 'SL_HIT',
         statusReason: `Stoploss ₹${sl} hit`,
@@ -1533,7 +1715,7 @@ export function evaluateIntradayExecutionStepV3(params: {
       };
     }
     if (targetBreached) {
-      const res = computeRResult({ side: call.side, entry, exitPrice: target, risk, costR: cfg.COST_R });
+      const res = computeRResult({ side: call.side, entry: fillPrice, exitPrice: target, risk, costR: callCostR });
       return {
         status: 'TARGET_HIT',
         statusReason: `Target ₹${target} achieved (100% exit)`,
@@ -1547,11 +1729,13 @@ export function evaluateIntradayExecutionStepV3(params: {
   }
 
   // Evaluate live LTP between 5-min bar closes
+  // Conservative no-lookahead: live LTP SL checked immediately; live LTP TARGET only after trigger 5m bar finishes
   if (isPositiveFinite(ltp)) {
     const ltpSl = call.side === 'BUY' ? ltp <= sl : ltp >= sl;
     const ltpTarget = call.side === 'BUY' ? ltp >= target : ltp <= target;
+    const afterTriggerBar = triggerBarFloorMs === 0 || nowUtcMs >= triggerBarFloorMs + 5 * 60_000;
     if (ltpSl) {
-      const res = computeRResult({ side: call.side, entry, exitPrice: sl, risk, costR: cfg.COST_R });
+      const res = computeRResult({ side: call.side, entry: fillPrice, exitPrice: sl, risk, costR: callCostR });
       return {
         status: 'SL_HIT',
         statusReason: `Live LTP breached Stoploss ₹${sl}`,
@@ -1562,8 +1746,8 @@ export function evaluateIntradayExecutionStepV3(params: {
         ...res,
       };
     }
-    if (ltpTarget) {
-      const res = computeRResult({ side: call.side, entry, exitPrice: target, risk, costR: cfg.COST_R });
+    if (ltpTarget && afterTriggerBar) {
+      const res = computeRResult({ side: call.side, entry: fillPrice, exitPrice: target, risk, costR: callCostR });
       return {
         status: 'TARGET_HIT',
         statusReason: `Live LTP reached Target ₹${target} (100% exit)`,
@@ -1582,8 +1766,8 @@ export function evaluateIntradayExecutionStepV3(params: {
       ? r2(ltp)
       : postTriggerBars.length > 0
         ? r2(postTriggerBars[postTriggerBars.length - 1].close)
-        : entry;
-    const res = computeRResult({ side: call.side, entry, exitPrice: exitPx, risk, costR: cfg.COST_R });
+        : fillPrice;
+    const res = computeRResult({ side: call.side, entry: fillPrice, exitPrice: exitPx, risk, costR: callCostR });
     return {
       status: 'CLOSED_1515',
       statusReason: `Hard square-off at 15:15 IST @ ₹${exitPx}`,
@@ -1610,6 +1794,7 @@ export function evaluateIntradayExecutionStepV3(params: {
 export function computeSkipCountsV32(calls: ReadonlyArray<NewsIntradayCall>) {
   const outOfRange = calls.filter((c) => c.status === 'OUT_OF_RANGE').length;
   const skippedCap = calls.filter((c) => c.status === 'SKIPPED_CAP').length;
+  const skippedKillSwitch = calls.filter((c) => c.status === 'SKIPPED_KILL_SWITCH').length;
   const slTouchedPreEntry = calls.filter((c) => c.status === 'SL_TOUCHED_PRE_ENTRY').length;
   const targetTouchedPreEntry = calls.filter((c) => c.status === 'TARGET_TOUCHED_PRE_ENTRY').length;
   const circuitAtEntry = calls.filter((c) => c.status === 'CIRCUIT_AT_ENTRY').length;
@@ -1618,6 +1803,7 @@ export function computeSkipCountsV32(calls: ReadonlyArray<NewsIntradayCall>) {
   const totalSkipped =
     outOfRange +
     skippedCap +
+    skippedKillSwitch +
     slTouchedPreEntry +
     targetTouchedPreEntry +
     circuitAtEntry +
@@ -1627,6 +1813,7 @@ export function computeSkipCountsV32(calls: ReadonlyArray<NewsIntradayCall>) {
     totalSkipped,
     outOfRange,
     skippedCap,
+    skippedKillSwitch,
     slTouchedPreEntry,
     targetTouchedPreEntry,
     circuitAtEntry,
@@ -1652,6 +1839,18 @@ export function computeLedgerMetricsV3(
   const winsCount = decided.filter((c) => c.outcome === 'WIN').length;
   const lossesCount = decided.filter((c) => c.outcome === 'LOSS').length;
 
+  const resolveCallCostR = (c: NewsIntradayCall): number =>
+    isPositiveFinite(c.costR)
+      ? c.costR
+      : c.tag === 'LOW LIQUIDITY'
+        ? cfg.COST_R_LOW_LIQUIDITY
+        : cfg.COST_R_LIQUID;
+
+  const avgCostR =
+    decidedCount > 0
+      ? r2(decided.reduce((acc, c) => acc + resolveCallCostR(c), 0) / decidedCount)
+      : cfg.COST_R;
+
   const rrSamples = decided
     .map((c) => c.rr)
     .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
@@ -1660,16 +1859,17 @@ export function computeLedgerMetricsV3(
       ? r2(rrSamples.reduce((acc, v) => acc + v, 0) / rrSamples.length)
       : null;
 
-  // Dynamic break-even win rate from ledger avg R:R: (1 + COST_R) / (1 + avgRR)
+  // Dynamic break-even win rate from ledger avg R:R: (1 + avgCostR) / (1 + avgRR)
   const breakEvenWinRate =
-    avgRR !== null ? r2(((1 + cfg.COST_R) / (1 + avgRR)) * 100) : null;
+    avgRR !== null ? r2(((1 + avgCostR) / (1 + avgRR)) * 100) : null;
 
   const netRValues = decided.map((c) => {
+    const cCost = resolveCallCostR(c);
     if (typeof c.netR === 'number' && Number.isFinite(c.netR)) return c.netR;
-    if (typeof c.grossR === 'number' && Number.isFinite(c.grossR)) return r2(c.grossR - cfg.COST_R);
-    if (c.status === 'TARGET_HIT' && typeof c.rr === 'number') return r2(c.rr - cfg.COST_R);
-    if (c.status === 'SL_HIT') return r2(-1 - cfg.COST_R);
-    return r2(-cfg.COST_R);
+    if (typeof c.grossR === 'number' && Number.isFinite(c.grossR)) return r2(c.grossR - cCost);
+    if (c.status === 'TARGET_HIT' && typeof c.rr === 'number') return r2(c.rr - cCost);
+    if (c.status === 'SL_HIT') return r2(-1 - cCost);
+    return r2(-cCost);
   });
 
   const netR = r2(netRValues.reduce((acc, v) => acc + v, 0));
@@ -1694,7 +1894,7 @@ export function computeLedgerMetricsV3(
     avgR,
     netR,
     breakEvenWinRate,
-    costR: cfg.COST_R,
+    costR: avgCostR,
     skipCounts,
   };
 }
@@ -1739,9 +1939,14 @@ export function computeDayRiskStateV3(
   const todaySlHits = decidedToday.filter((c) => c.status === 'SL_HIT').length;
   const todayNetR = r2(
     decidedToday.reduce((sum, c) => {
+      const cCost = isPositiveFinite(c.costR)
+        ? c.costR
+        : c.tag === 'LOW LIQUIDITY'
+          ? cfg.COST_R_LOW_LIQUIDITY
+          : cfg.COST_R_LIQUID;
       if (typeof c.netR === 'number' && Number.isFinite(c.netR)) return sum + c.netR;
-      if (c.status === 'SL_HIT') return sum - 1 - cfg.COST_R;
-      if (c.status === 'TARGET_HIT' && typeof c.rr === 'number') return sum + c.rr - cfg.COST_R;
+      if (c.status === 'SL_HIT') return sum - 1 - cCost;
+      if (c.status === 'TARGET_HIT' && typeof c.rr === 'number') return sum + c.rr - cCost;
       return sum;
     }, 0)
   );

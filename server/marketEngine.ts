@@ -356,6 +356,8 @@ export interface LiveFundamentals {
   operatingMarginPct?: number | null;
   operatingCashflowCr?: number | null;
   freeCashflowCr?: number | null;
+  netIncomeToCommonCr?: number | null;
+  cfoToPatRatio?: number | null;
   returnOnAssetsPct?: number | null;
   grossNpaPct?: number | null;
   netNpaPct?: number | null;
@@ -374,6 +376,8 @@ export interface LiveFundamentals {
   beta: number | null;
   targetMeanPrice: number | null;
   analystCount: number | null;
+  /** Upcoming earnings date (IST YYYY-MM-DD) from Yahoo calendarEvents, or null if unavailable. */
+  nextEarningsDateIso?: string | null;
 }
 
 interface YahooCrumbSession {
@@ -453,7 +457,7 @@ export async function fetchLiveFundamentals(
 
     const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(
       targetYahooSymbol
-    )}?modules=financialData,defaultKeyStatistics,summaryDetail,price&crumb=${encodeURIComponent(session.crumb)}`;
+    )}?modules=financialData,defaultKeyStatistics,summaryDetail,price,calendarEvents&crumb=${encodeURIComponent(session.crumb)}`;
 
     try {
       const res = await fetch(url, {
@@ -475,6 +479,11 @@ export async function fetchLiveFundamentals(
               currency?: string;
               regularMarketPrice?: { raw?: number };
               marketCap?: { raw?: number };
+            };
+            calendarEvents?: {
+              earnings?: {
+                earningsDate?: Array<{ raw?: number; fmt?: string }>;
+              };
             };
           }>;
         };
@@ -499,11 +508,13 @@ export async function fetchLiveFundamentals(
       const opmRaw = num(fin.operatingMargins);
       const ocfRaw = num(fin.operatingCashflow);
       const fcfRaw = num(fin.freeCashflow);
+      const netIncomeRaw = num(stats.netIncomeToCommon);
       const mcapRaw = num(sum.marketCap) ?? num(priceMod.marketCap);
       const sharesOutstanding = num(stats.sharesOutstanding);
       const livePrice = num(priceMod.regularMarketPrice) ?? num(fin.currentPrice);
       const apiCurrency = priceMod.currency || 'INR';
       const divRaw = num(sum.dividendYield);
+      const trailingEpsVal = num(stats.trailingEps);
 
       const mcapChecked = convertMarketCapToCrores({
         rawMarketCap: mcapRaw,
@@ -511,6 +522,45 @@ export async function fetchLiveFundamentals(
         livePrice,
         sharesOutstanding,
       });
+
+      const operatingCashflowCr = ocfRaw !== null ? round2(ocfRaw / 1e7) : null;
+      const derivedNetIncomeCr =
+        netIncomeRaw !== null
+          ? round2(netIncomeRaw / 1e7)
+          : trailingEpsVal !== null &&
+              trailingEpsVal > 0 &&
+              sharesOutstanding !== null &&
+              sharesOutstanding > 0
+            ? round2((trailingEpsVal * sharesOutstanding) / 1e7)
+            : null;
+      const cfoToPatRatio =
+        operatingCashflowCr !== null && derivedNetIncomeCr !== null && derivedNetIncomeCr > 0
+          ? round2(operatingCashflowCr / derivedNetIncomeCr)
+          : null;
+
+      const earningsArr = r.calendarEvents?.earnings?.earningsDate || [];
+      let nextEarningsDateIso: string | null = null;
+      if (Array.isArray(earningsArr) && earningsArr.length > 0) {
+        const todayIstIso = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Kolkata',
+        }).format(new Date());
+        const parsedDates = earningsArr
+          .map((item) => {
+            if (typeof item?.raw === 'number' && Number.isFinite(item.raw) && item.raw > 0) {
+              return new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Kolkata',
+              }).format(new Date(item.raw * 1000));
+            }
+            if (typeof item?.fmt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.fmt)) {
+              return item.fmt;
+            }
+            return null;
+          })
+          .filter((d): d is string => Boolean(d))
+          .sort();
+        const upcoming = parsedDates.find((d) => d >= todayIstIso);
+        nextEarningsDateIso = upcoming ?? parsedDates[0] ?? null;
+      }
 
       const data: LiveFundamentals = {
         roePct: roeRaw !== null ? round2(roeRaw * 100) : null,
@@ -520,15 +570,17 @@ export async function fetchLiveFundamentals(
         debtToEquityRatio: dteRaw !== null ? round2(dteRaw / 100) : null,
         profitMarginPct: pmRaw !== null ? round2(pmRaw * 100) : null,
         operatingMarginPct: opmRaw !== null ? round2(opmRaw * 100) : null,
-        operatingCashflowCr: ocfRaw !== null ? round2(ocfRaw / 1e7) : null,
+        operatingCashflowCr,
         freeCashflowCr: fcfRaw !== null ? round2(fcfRaw / 1e7) : null,
+        netIncomeToCommonCr: derivedNetIncomeCr,
+        cfoToPatRatio,
         returnOnAssetsPct: roaRaw !== null ? round2(roaRaw * 100) : null,
         grossNpaPct: null,
         netNpaPct: null,
         capitalAdequacyPct: null,
         trailingPe: num(sum.trailingPE) !== null ? round2(num(sum.trailingPE) as number) : null,
         forwardPe: num(sum.forwardPE) !== null ? round2(num(sum.forwardPE) as number) : null,
-        trailingEps: num(stats.trailingEps) !== null ? round2(num(stats.trailingEps) as number) : null,
+        trailingEps: trailingEpsVal !== null ? round2(trailingEpsVal) : null,
         forwardEps: num(stats.forwardEps) !== null ? round2(num(stats.forwardEps) as number) : null,
         priceToBook: num(stats.priceToBook) !== null ? round2(num(stats.priceToBook) as number) : null,
         bookValue: num(stats.bookValue) !== null ? round2(num(stats.bookValue) as number) : null,
@@ -540,6 +592,7 @@ export async function fetchLiveFundamentals(
         beta: num(stats.beta) !== null ? round2(num(stats.beta) as number) : null,
         targetMeanPrice: num(fin.targetMeanPrice) !== null ? round2(num(fin.targetMeanPrice) as number) : null,
         analystCount: num(fin.numberOfAnalystOpinions),
+        nextEarningsDateIso,
       };
       return { status: 200, data };
     } catch {
@@ -613,7 +666,7 @@ export function computeFundamentalFairValue(
   f: LiveFundamentals | null,
   sector: string,
   companyName = ''
-): { fairValue: number; upsidePct: number; basisLabel: string } {
+): { fairValue: number; upsidePct: number; basisLabel: string; hasFundamentalBasis: boolean } {
   const isFin = isFinancialSector(sector, companyName);
   const isSmallcap =
     f?.marketCapCr !== null &&
@@ -709,8 +762,9 @@ export function computeFundamentalFairValue(
     fairValue = round2(Math.min(fairValue, m.currentPrice * 1.45));
   }
 
+  const hasFundamentalBasis = Boolean(analystFair || modelFair);
   const upsidePct = m.currentPrice > 0 ? round2(((fairValue - m.currentPrice) / m.currentPrice) * 100) : 0;
-  return { fairValue, upsidePct, basisLabel };
+  return { fairValue, upsidePct, basisLabel, hasFundamentalBasis };
 }
 
 export function round2(n: number): number {

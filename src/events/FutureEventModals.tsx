@@ -79,7 +79,7 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
     editingItem?.record.eventStage ?? 'BOARD_APPROVED'
   );
   const [announceDate, setAnnounceDate] = useState(
-    editingItem?.record.announceDate ?? todayIso
+    editingItem ? (editingItem.record.announceDate ?? '') : todayIso
   );
   const [boardMeetingDate, setBoardMeetingDate] = useState(
     editingItem?.record.boardMeetingDate ?? ''
@@ -100,7 +100,7 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
 
   // Strategy specific
   const [offerType, setOfferType] = useState<BuybackOfferType>(
-    editingItem?.record.offerType ?? 'TENDER'
+    editingItem?.record.offerType ?? 'UNKNOWN'
   );
   const [buybackPrice, setBuybackPrice] = useState(
     editingItem?.record.buybackPrice ? String(editingItem.record.buybackPrice) : '2350'
@@ -109,7 +109,11 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
     editingItem?.record.promoterParticipating ?? false
   );
   const [acceptanceRatioPct, setAcceptanceRatioPct] = useState(
-    editingItem?.record.acceptanceRatioPct ? String(editingItem.record.acceptanceRatioPct) : '50'
+    editingItem?.record.estAcceptanceRatio != null
+      ? String(editingItem.record.estAcceptanceRatio)
+      : editingItem?.record.acceptanceRatioPct != null
+        ? String(editingItem.record.acceptanceRatioPct)
+        : '30'
   );
 
   const [splitRatioLabel, setSplitRatioLabel] = useState(
@@ -137,7 +141,7 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
     editingItem ? (editingItem.record.distanceFrom52WHighPct ?? 4) <= 10 : true
   );
 
-  // Universal 7 Filters (V2)
+  // Universal Safety Gate & V2 Filters (FY 2026-27)
   const [aboveEma50And200, setAboveEma50And200] = useState(
     editingItem ? editingItem.record.aboveEma50 && editingItem.record.aboveEma200 : true
   );
@@ -150,6 +154,9 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
   const [entryGapPct, setEntryGapPct] = useState(
     editingItem ? String(editingItem.record.entryDayGapUpPct) : '2.0'
   );
+  const [priceBandPct, setPriceBandPct] = useState(
+    editingItem?.record.priceBandPct != null ? String(editingItem.record.priceBandPct) : '20'
+  );
   const [promoterPledgePct, setPromoterPledgePct] = useState(
     editingItem
       ? editingItem.record.promoterPledgePct != null
@@ -160,10 +167,13 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
   const [netProfitPositive, setNetProfitPositive] = useState(
     editingItem?.record.netProfitPositive ?? true
   );
+  const [operatingCashflowPositive, setOperatingCashflowPositive] = useState(
+    editingItem?.record.operatingCashflowPositive ?? true
+  );
   const [upperCircuitLocked, setUpperCircuitLocked] = useState(
     editingItem?.record.upperCircuitLocked ?? false
   );
-  // NEW V2 All-Market Fields
+  // All-Market Fields
   const [marketCapCr, setMarketCapCr] = useState(
     editingItem
       ? editingItem.record.marketCapCr != null
@@ -196,10 +206,10 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
   const derivedDates = useMemo(
     () =>
       deriveFutureEventDates({
-        announceDate: announceDate || todayIso,
+        announceDate: announceDate.trim() || null,
         declaredRecordOrExDate: declaredExDate,
       }),
-    [announceDate, declaredExDate, todayIso]
+    [announceDate, declaredExDate]
   );
 
   const previewRecord: CorporateEventRecord = useMemo(() => {
@@ -212,6 +222,8 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
     const parsedDelivery = parseOptionalNumber(avgDelivery5dPct);
     const parsedPre15d = parseOptionalNumber(preAnnounce15dReturnPct);
     const parsedRoe = parseOptionalNumber(roePct);
+    const parsedBand = parseOptionalNumber(priceBandPct);
+    const parsedEstAcc = parseOptionalNumber(acceptanceRatioPct);
 
     const effectiveStage: CorporateEventStage =
       eventStage === 'BOARD_APPROVED' && derivedDates.recordDateConfirmed
@@ -230,7 +242,7 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
       combinedDilutionRedFlag,
       strictAllIndiaV2: true,
       sourceFilingUrl: editingItem?.record.sourceFilingUrl,
-      announceDate: announceDate || todayIso,
+      announceDate: announceDate.trim() || null,
       boardMeetingDate: boardMeetingDate.trim() || undefined,
       finalApprovalDate: finalApprovalDate.trim() || undefined,
       boardMeetingPrice:
@@ -262,6 +274,10 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
       notes: notes.trim() || undefined,
 
       upperCircuitLocked,
+      priceBandPct: parsedBand,
+      tradingSeries: editingItem?.record.tradingSeries ?? null,
+      bseGroup: editingItem?.record.bseGroup ?? null,
+      isTradeToTrade: editingItem?.record.isTradeToTrade ?? null,
       entryDayGapUpPct: Number(entryGapPct) || 0,
       avgDailyValueCr: Number(avgDailyValueCr) || 0,
       aboveEma50: aboveEma50And200,
@@ -269,7 +285,13 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
       rsi14: Number(rsi14) || 64,
       promoterPledgePct: parsedPledge,
       netProfitPositive,
+      operatingCashflowPositive,
+      operatingCashflowCr: editingItem?.record.operatingCashflowCr ?? null,
       asmGsmFlag,
+      asmGsmDetail: editingItem?.record.asmGsmDetail ?? null,
+      asmStageLabel: editingItem?.record.asmStageLabel ?? null,
+      gsmStageLabel: editingItem?.record.gsmStageLabel ?? null,
+      irpFlag: editingItem?.record.irpFlag ?? null,
       marketCapCr: parsedMcap,
       avgDelivery5dPct: parsedDelivery,
       preAnnounce15dReturnPct: parsedPre15d,
@@ -278,7 +300,8 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
       buybackPrice: bbPrice,
       promoterParticipating,
       sebiRetailQuotaApplicable: offerType === 'TENDER',
-      acceptanceRatioPct: Number(acceptanceRatioPct) || 50,
+      acceptanceRatioPct: parsedEstAcc ?? 30,
+      estAcceptanceRatio: parsedEstAcc ?? 30,
       preRecordPeakPrice: Math.round(bbPrice * 0.95 * 100) / 100,
       lowestPreRecordPrice: Math.round(cmp * 0.97 * 100) / 100,
       postRecordExitPrice: Math.round(cmp * 1.03 * 100) / 100,
@@ -292,7 +315,7 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
       bonusRatioLabel,
       bonusRatioValue: parseBonusRatioValue(bonusRatioLabel),
       roePct: parsedRoe,
-      healthyFreeReserves: parsedRoe !== null ? parsedRoe > 15 : null,
+      healthyFreeReserves: parsedRoe !== null ? parsedRoe >= 12 : null,
       high52W,
       distanceFrom52WHighPct: dist52W,
       aboveEma20: aboveEma50And200,
@@ -313,6 +336,14 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
     editingItem?.record.announceToFinalPct,
     editingItem?.record.finalToTodayPct,
     editingItem?.record.announceToTodayPct,
+    editingItem?.record.tradingSeries,
+    editingItem?.record.bseGroup,
+    editingItem?.record.isTradeToTrade,
+    editingItem?.record.operatingCashflowCr,
+    editingItem?.record.asmGsmDetail,
+    editingItem?.record.asmStageLabel,
+    editingItem?.record.gsmStageLabel,
+    editingItem?.record.irpFlag,
     stockName,
     symbol,
     exchange,
@@ -322,17 +353,18 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
     announceDate,
     boardMeetingDate,
     finalApprovalDate,
-    todayIso,
     derivedDates,
     entryPrice,
     notes,
     upperCircuitLocked,
+    priceBandPct,
     entryGapPct,
     avgDailyValueCr,
     aboveEma50And200,
     rsi14,
     promoterPledgePct,
     netProfitPositive,
+    operatingCashflowPositive,
     asmGsmFlag,
     marketCapCr,
     avgDelivery5dPct,
@@ -542,10 +574,9 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
               />
             </div>
             <div>
-              <label className={labelCls}>Announce Date *</label>
+              <label className={labelCls}>Announce Date (Notice)</label>
               <input
                 type="date"
-                required
                 value={announceDate}
                 onChange={(e) => setAnnounceDate(e.target.value)}
                 className={inputCls}
@@ -595,7 +626,8 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
                     onChange={(e) => setOfferType(e.target.value as BuybackOfferType)}
                     className={`${inputCls} font-sans`}
                   >
-                    <option value="TENDER">Tender Offer</option>
+                    <option value="TENDER">Confirmed Tender Offer</option>
+                    <option value="UNKNOWN">Unconfirmed / Unknown (VERIFY)</option>
                     <option value="OPEN_MARKET">Open Market (SKIP)</option>
                   </select>
                 </div>
@@ -609,7 +641,7 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
                   />
                 </div>
                 <div>
-                  <label className={labelCls}>Est. Acceptance %</label>
+                  <label className={labelCls}>Est. Acceptance % (≥40% Tender)</label>
                   <input
                     type="number"
                     min="0"
@@ -698,7 +730,7 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
                   </select>
                 </div>
                 <div>
-                  <label className={labelCls}>Company ROE % (&gt; 15%)</label>
+                  <label className={labelCls}>Company ROE % (≥ 12% Bonus)</label>
                   <input
                     type="number"
                     step="0.5"
@@ -723,24 +755,24 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
             )}
           </div>
 
-          {/* 7 Universal V2 All-Market Filters */}
+          {/* Universal Safety Gate & FY 2026-27 Filters */}
           <div className="space-y-3">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              7 Universal All-India V2 Filters (Blank = Pending Verification)
+              FY 2026-27 Universal Safety Gate &amp; Filters (Blank = Pending Verification)
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div>
-                <label className={labelCls}>20D Value (₹ Cr)</label>
+                <label className={labelCls}>20D Med. Turnover (₹ Cr)</label>
                 <input
                   type="number"
-                  step="1"
+                  step="0.5"
                   value={avgDailyValueCr}
                   onChange={(e) => setAvgDailyValueCr(e.target.value)}
                   className={inputCls}
                 />
               </div>
               <div>
-                <label className={labelCls}>RSI (14) [55–78]</label>
+                <label className={labelCls}>RSI (14) [≤ 70]</label>
                 <input
                   type="number"
                   step="0.5"
@@ -750,7 +782,7 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
                 />
               </div>
               <div>
-                <label className={labelCls}>Entry Gap % (&lt;=8%)</label>
+                <label className={labelCls}>Entry Gap % (≤ 5%)</label>
                 <input
                   type="number"
                   step="0.5"
@@ -760,21 +792,21 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
                 />
               </div>
               <div>
-                <label className={labelCls}>Pledge % (&lt;10%)</label>
+                <label className={labelCls}>Price Band % (≥ 10%)</label>
                 <input
                   type="number"
-                  step="0.5"
-                  value={promoterPledgePct}
-                  onChange={(e) => setPromoterPledgePct(e.target.value)}
-                  placeholder="Blank = Verify"
+                  step="1"
+                  value={priceBandPct}
+                  onChange={(e) => setPriceBandPct(e.target.value)}
+                  placeholder="20 / 10"
                   className={inputCls}
                 />
               </div>
               <div>
-                <label className={labelCls}>Market Cap (₹ Cr &gt;=500)</label>
+                <label className={labelCls}>Market Cap (₹ Cr ≥ 1000)</label>
                 <input
                   type="number"
-                  step="10"
+                  step="50"
                   value={marketCapCr}
                   onChange={(e) => setMarketCapCr(e.target.value)}
                   placeholder="Blank = Verify"
@@ -782,24 +814,24 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
                 />
               </div>
               <div>
-                <label className={labelCls}>5D Delivery % (&gt;=40%)</label>
-                <input
-                  type="number"
-                  step="1"
-                  value={avgDelivery5dPct}
-                  onChange={(e) => setAvgDelivery5dPct(e.target.value)}
-                  placeholder="Blank = Verify"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Pre-15D Return % (&lt;25%)</label>
+                <label className={labelCls}>Pre-15D Return % (≤ 15%)</label>
                 <input
                   type="number"
                   step="0.5"
                   value={preAnnounce15dReturnPct}
                   onChange={(e) => setPreAnnounce15dReturnPct(e.target.value)}
                   placeholder="Blank = Verify"
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Pledge % (&lt; 10%)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={promoterPledgePct}
+                  onChange={(e) => setPromoterPledgePct(e.target.value)}
+                  placeholder="Optional"
                   className={inputCls}
                 />
               </div>
@@ -833,7 +865,16 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
                   onChange={(e) => setNetProfitPositive(e.target.checked)}
                   className="rounded border-slate-300 text-blue-600"
                 />
-                <span>Operating Net Profit +ve</span>
+                <span>Net Profit +ve</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={operatingCashflowPositive}
+                  onChange={(e) => setOperatingCashflowPositive(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600"
+                />
+                <span>Operating Cash Flow +ve</span>
               </label>
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
@@ -854,7 +895,7 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
                   className="rounded border-slate-300 text-red-600"
                 />
                 <span className={asmGsmFlag ? 'text-red-700 dark:text-red-400 font-semibold' : ''}>
-                  SEBI ASM 2-4 / GSM (SKIP)
+                  ASM / GSM / IRP / T2T (SKIP)
                 </span>
               </label>
               <label className="flex items-center gap-1.5 cursor-pointer">
@@ -865,7 +906,7 @@ export const AddEditUpcomingEventModal: React.FC<AddEditUpcomingEventModalProps>
                   className="rounded border-slate-300 text-red-600"
                 />
                 <span className={combinedDilutionRedFlag ? 'text-red-700 dark:text-red-400 font-semibold' : ''}>
-                  QIP / Rights / Warrant Dilution (SKIP)
+                  QIP / Rights / Warrant Dilution ±60d (SKIP)
                 </span>
               </label>
             </div>
@@ -1302,11 +1343,11 @@ export const MarkExitedModal: React.FC<MarkExitedModalProps> = ({
               <span className="font-mono">{formatInr(preview.grossPnl, true)}</span>
             </div>
             <div className="flex justify-between text-amber-700 dark:text-amber-400">
-              <span>Statutory Cost, STT, DP &amp; Slippage (0.35%)</span>
+              <span>Statutory Cost, STT, DP &amp; Slippage (0.45%)</span>
               <span className="font-mono">-{formatInr(preview.cost)}</span>
             </div>
             <div className="flex justify-between text-red-700 dark:text-red-400">
-              <span>STCG Tax (20% on Positive Gain)</span>
+              <span>STCG Tax + 4% Cess (20.8% on Positive Gain)</span>
               <span className="font-mono">-{formatInr(preview.stcgTax)}</span>
             </div>
             <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-slate-700 text-sm font-bold">

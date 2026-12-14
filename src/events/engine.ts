@@ -15,39 +15,49 @@ import type {
   YearPerformanceRow,
 } from './types';
 
-// === Short-Term (5–15 Day) All-India Corporate Events Constants (V2.1) ===
-export const UNIVERSAL_MAX_GAP_UP_PCT = 8;
-export const UNIVERSAL_MIN_DAILY_VALUE_CR = 2;
+// === FY 2026-27 Production All-India Corporate Events Constants ===
+export const UNIVERSAL_MAX_GAP_UP_PCT = 5; // T+1 Entry-day gap-up hard blocker (> +5% = SKIP)
+export const UNIVERSAL_MAX_CMP_ABOVE_ANNOUNCE_PCT = 6; // Hard blocker if CMP > +6% above announcement close
+export const UNIVERSAL_MIN_DAILY_VALUE_CR = 5; // 20-Day Median Daily Turnover >= ₹5.0 Cr (Split & Bonus)
+export const UNIVERSAL_MIN_DAILY_VALUE_BUYBACK_CR = 3; // 20-Day Median Daily Turnover >= ₹3.0 Cr (Buyback)
+export const UNIVERSAL_MIN_PRICE_BAND_PCT = 10; // Reject 2% and 5% circuit-band stocks
 export const UNIVERSAL_RSI_MIN = 45;
-export const UNIVERSAL_RSI_MAX = 85;
+export const UNIVERSAL_RSI_MAX = 70;
 export const UNIVERSAL_MAX_PROMOTER_PLEDGE_PCT = 10;
-export const UNIVERSAL_MIN_MARKET_CAP_CR = 250;
-export const UNIVERSAL_MIN_DELIVERY_5D_PCT = 40; // Informational / conviction boost (non-blocking for short-term swings)
-export const UNIVERSAL_MAX_PRE_ANNOUNCE_15D_RETURN_PCT = 30;
+export const UNIVERSAL_MIN_MARKET_CAP_CR = 1000; // Hard blocker: Market Cap >= ₹1,000 Cr
+export const UNIVERSAL_MIN_DELIVERY_5D_PCT = 40; // Informational / conviction boost
+export const UNIVERSAL_MAX_PRE_ANNOUNCE_15D_RETURN_PCT = 15;
 
 export const DEFAULT_MAX_INVEST_PER_TRADE = 50_000;
 export const BUYBACK_MAX_INVESTMENT_CAP = 185_000;
 export const SEBI_RETAIL_BUYBACK_LIMIT = 200_000;
+export const SEBI_RETAIL_QUOTA_BUFFER_LIMIT = 190_000; // Buffer against Record-Date closing spike
 export const BUYBACK_MIN_PREMIUM_PCT = 20;
-export const BUYBACK_MAX_TICKET_PRICE = 1500;
+export const BUYBACK_MAX_TICKET_PRICE = 6000;
+export const BUYBACK_MIN_AFFORDABLE_SHARES = 5;
 export const BUYBACK_MAX_PRE_15D_GAIN_PCT = 15;
 export const BUYBACK_MAX_RSI_14 = 70;
 export const BUYBACK_MIN_VOLUME_MULT = 1.3;
-export const BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT = 18;
+export const BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT = 15;
+export const BUYBACK_DUAL_EXIT_MIN_ACCEPTANCE_PCT = 40;
+export const BUYBACK_DEFAULT_ACCEPTANCE_PCT = 30; // Conservative default (< 40%) until verified
 export const BUYBACK_TARGET_PCT_OF_OFFER = 0.95;
 export const BUYBACK_STOP_LOSS_PCT = 7;
 
-export const SPLIT_MIN_CMP = 50;
-export const SPLIT_MAX_ANNOUNCEMENT_PRICE = 300;
-export const SPLIT_MIN_FACTOR = 5;
+export const SPLIT_MIN_CMP = 250;
+export const SPLIT_MIN_ANNOUNCEMENT_PRICE = 250;
+export const SPLIT_MAX_ANNOUNCEMENT_PRICE = 5000;
+export const SPLIT_MIN_FACTOR = 2; // >= 2:1 (reject reverse splits)
+export const SPLIT_MIN_ROE_PCT = 0; // ROE > 0%
 export const SPLIT_MIN_VOLUME_MULT = 1.5;
-export const SPLIT_MAX_ENTRY_GAP_UP_PCT = 8;
+export const SPLIT_MAX_ENTRY_GAP_UP_PCT = 5;
 export const SPLIT_STOP_LOSS_PCT = 5;
 export const SPLIT_TRAILING_TARGET_PCT = 12;
 
-export const BONUS_MIN_RATIO_VALUE = 5;
-export const BONUS_MAX_ANNOUNCEMENT_PRICE = 300;
-export const BONUS_MIN_ROE_PCT = 0;
+export const BONUS_MIN_RATIO_VALUE = 1; // >= 1:1 (1:1, 2:1, 3:1, etc.)
+export const BONUS_MIN_ANNOUNCEMENT_PRICE = 300;
+export const BONUS_MAX_ANNOUNCEMENT_PRICE = 6000;
+export const BONUS_MIN_ROE_PCT = 12; // ROE >= 12% + positive Net Profit / OCF
 export const BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT = 15;
 export const BONUS_SPLIT_MAX_RSI_14 = 70;
 export const BONUS_SPLIT_MIN_VOLUME_MULT = 1.5;
@@ -55,10 +65,12 @@ export const BONUS_MAX_DISTANCE_52W_HIGH_PCT = 20;
 export const BONUS_STOP_LOSS_PCT = 6;
 export const BONUS_TARGET_PCT = 14;
 
-// FY 2026-27 Realistic Indian Statutory Costs & Tax
-export const BROKERAGE_SLIPPAGE_RATE = 0.0035; // 0.35% (0.20% delivery STT + stamp duty + exchange + DP + slippage)
-export const STCG_TAX_RATE = 0.2; // 20% flat STCG on positive profit after cost
+// FY 2026-27 Realistic Indian Statutory Costs & Finance Act 2026 STCG Tax
+export const BROKERAGE_SLIPPAGE_RATE = 0.0045; // 0.45% (delivery STT + charges + midcap slippage)
+export const STCG_TAX_RATE = 0.208; // 20.8% (20% STCG + 4% Health & Education Cess)
 export const BENCHMARK_MIN_WIN_RATE_PCT = 60;
+
+const T2T_SERIES_AND_GROUPS = new Set(['BE', 'BZ', 'Z', 'ZP', 'T', 'XT', 'MT', 'ST', 'TS']);
 
 function round2(n: number): number {
   return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
@@ -172,29 +184,42 @@ export function parseBonusRatioValue(label: string): number {
 
 /**
  * Dual-Action Strategy Verdict Logic for Passed Buyback Stocks (evaluated up to T-1):
- * - Mode 1 ("BOOK PROFIT AT T-1"): Remaining Buyback Premium < 18% -> exit 100% open market at T-1.
- * - Mode 2 ("HOLD FOR FULL TENDER BUYBACK"): Remaining Buyback Premium >= 18% & Retail Quota <= ₹2L -> hold through Record Date & tender.
+ * - Mode 2 ("HOLD FOR FULL TENDER BUYBACK"): ONLY IF Remaining Buyback Premium >= 15%
+ *   AND Estimated Retail Acceptance Ratio >= 40% AND within SEBI <= ₹2L Retail Quota.
+ * - Mode 1 ("BOOK PROFIT AT T-1 (3:15 PM IST)"): Otherwise exit 100% open market at T-1.
  */
 export function computeBuybackDualExitVerdict(params: {
   buybackPrice: number;
   currentPrice: number;
+  estAcceptanceRatio?: number;
   sebiRetailQuotaApplicable?: boolean;
   sebiBuybackValueAtOfferPrice?: number;
 }): {
   mode: BuybackDualExitMode;
   badge: string;
   remainingPremiumPct: number;
+  estAcceptanceRatio: number;
   advice: string;
 } {
   const offer = Math.max(0, Number(params.buybackPrice) || 0);
   const cmp = Math.max(0, Number(params.currentPrice) || 0);
   const remainingPremiumPct = offer > 0 && cmp > 0 ? round2(((offer - cmp) / cmp) * 100) : 0;
+  const estAcceptanceRatio = Math.max(
+    0,
+    Math.min(
+      100,
+      Number.isFinite(params.estAcceptanceRatio)
+        ? Number(params.estAcceptanceRatio)
+        : BUYBACK_DEFAULT_ACCEPTANCE_PCT
+    )
+  );
   const quotaApplicable = params.sebiRetailQuotaApplicable !== false;
   const valueAtOffer = Number(params.sebiBuybackValueAtOfferPrice ?? 0);
   const withinRetailCap = valueAtOffer <= 0 || valueAtOffer <= SEBI_RETAIL_BUYBACK_LIMIT;
 
   if (
     remainingPremiumPct >= BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT &&
+    estAcceptanceRatio >= BUYBACK_DUAL_EXIT_MIN_ACCEPTANCE_PCT &&
     quotaApplicable &&
     withinRetailCap
   ) {
@@ -202,18 +227,241 @@ export function computeBuybackDualExitVerdict(params: {
       mode: 'HOLD_FOR_FULL_TENDER',
       badge: 'HOLD FOR FULL TENDER BUYBACK',
       remainingPremiumPct,
-      advice: `Remaining Buyback Premium is ${remainingPremiumPct.toFixed(1)}% (>= ${BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT}%) with Small Shareholder Retail Quota (<= ₹2L) — hold through Record Date to tender shares in the Buyback.`,
+      estAcceptanceRatio,
+      advice: `Remaining Premium ${remainingPremiumPct.toFixed(1)}% (>= ${BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT}%) & Est. Retail Acceptance ${estAcceptanceRatio.toFixed(0)}% (>= ${BUYBACK_DUAL_EXIT_MIN_ACCEPTANCE_PCT}%) within SEBI ₹2L Quota — hold through Record Date to tender.`,
     };
+  }
+
+  const reasons: string[] = [];
+  if (remainingPremiumPct < BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT) {
+    reasons.push(
+      `Remaining Premium ${remainingPremiumPct.toFixed(1)}% < ${BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT}%`
+    );
+  }
+  if (estAcceptanceRatio < BUYBACK_DUAL_EXIT_MIN_ACCEPTANCE_PCT) {
+    reasons.push(
+      `Est. Acceptance ${estAcceptanceRatio.toFixed(0)}% < ${BUYBACK_DUAL_EXIT_MIN_ACCEPTANCE_PCT}%`
+    );
+  }
+  if (!quotaApplicable || !withinRetailCap) {
+    reasons.push('SEBI <= ₹2L Retail Quota not met');
   }
 
   return {
     mode: 'BOOK_PROFIT_T_MINUS_1',
-    badge: 'BOOK PROFIT AT T-1',
+    badge: 'BOOK PROFIT AT T-1 (3:15 PM IST)',
     remainingPremiumPct,
-    advice:
-      remainingPremiumPct < BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT
-        ? `Remaining Buyback Premium dropped to ${remainingPremiumPct.toFixed(1)}% (< ${BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT}%) — exit 100% in open market 1 trading day before Record/Ex-Date (T-1).`
-        : 'Small Shareholder Retail Quota (<= ₹2L) not met — exit 100% in open market 1 trading day before Record/Ex-Date (T-1).',
+    estAcceptanceRatio,
+    advice: `${reasons.join(' · ')} — book 100% profit in open market at T-1 (3:15 PM IST).`,
+  };
+}
+
+export interface UniversalSafetyGateResult {
+  passed: boolean;
+  circuitPass: boolean;
+  liquidityPass: boolean;
+  asmGsmPass: boolean;
+  dilutionPass: boolean;
+  marketCapPass: boolean;
+  gapUpPass: boolean;
+  rules: RuleCheckItem[];
+  missingFields: string[];
+}
+
+/**
+ * Shared Universal Surveillance, Circuit, Liquidity, Market Cap, Dilution & Gap-Up Gate.
+ * Runs deterministically across ALL stages (INTIMATION_ONLY, BOARD_APPROVED, RECORD_DATE_DECLARED).
+ */
+export function runUniversalSafetyGate(record: CorporateEventRecord): UniversalSafetyGateResult {
+  const rules: RuleCheckItem[] = [];
+  const missingFields: string[] = [];
+  const isIntimation = record.eventStage === 'INTIMATION_ONLY';
+  const strictV2 = Boolean(record.strictAllIndiaV2);
+  const entryPrice = Math.max(0.05, Number(record.entryPrice) || 0);
+
+  // 1. Surveillance & Trade-to-Trade Gate (ANY ASM stage, ANY GSM stage, IRP, BE/BZ/Z, BSE T/XT/Z)
+  const cleanSeries = String(record.tradingSeries || '').trim().toUpperCase();
+  const cleanGroup = String(record.bseGroup || '').trim().toUpperCase();
+  const isT2t =
+    Boolean(record.isTradeToTrade) ||
+    (Boolean(cleanSeries) && T2T_SERIES_AND_GROUPS.has(cleanSeries)) ||
+    (Boolean(cleanGroup) && T2T_SERIES_AND_GROUPS.has(cleanGroup));
+  const isAsm = Boolean(record.asmStageLabel);
+  const isGsm = Boolean(record.gsmStageLabel);
+  const isIrp = Boolean(record.irpFlag);
+  const asmGsmBlocked = record.asmGsmFlag === true || isAsm || isGsm || isIrp || isT2t;
+  const asmGsmPass = !asmGsmBlocked;
+
+  let surveillanceReason = 'Clean (No ASM/GSM/IRP/T2T)';
+  let surveillanceTag = 'ASM / GSM Blocked';
+  if (asmGsmBlocked) {
+    if (record.asmStageLabel) {
+      surveillanceReason = record.asmStageLabel;
+      surveillanceTag = `${record.asmStageLabel} Blocked`;
+    } else if (record.gsmStageLabel) {
+      surveillanceReason = record.gsmStageLabel;
+      surveillanceTag = `${record.gsmStageLabel} Blocked`;
+    } else if (isIrp) {
+      surveillanceReason = 'IRP / Insolvency Surveillance';
+      surveillanceTag = 'IRP / Insolvency Blocked';
+    } else if (isT2t) {
+      const code = cleanSeries || cleanGroup || 'T2T';
+      surveillanceReason = `Trade-to-Trade (${code})`;
+      surveillanceTag = `T2T Series (${code}) Blocked`;
+    } else if (record.asmGsmDetail) {
+      surveillanceReason = record.asmGsmDetail;
+      surveillanceTag = `${record.asmGsmDetail} Blocked`;
+    } else {
+      surveillanceReason = 'ASM / GSM / Surveillance Flagged';
+      surveillanceTag = 'ASM / GSM Blocked';
+    }
+  }
+  rules.push({
+    id: 'safety_asm_gsm_t2t',
+    factor: 'Fundamental',
+    label: 'Safety · Surveillance & T2T Gate',
+    required: 'No ASM (any stage), GSM, IRP, or T2T (BE/BZ/Z)',
+    actual: surveillanceReason,
+    passed: asmGsmPass,
+    rejectionTag: surveillanceTag,
+  });
+
+  // 2. Circuit Lock & Daily Price Band Gate (reject upperCircuitLocked OR band < 10%)
+  const bandVal =
+    typeof record.priceBandPct === 'number' && Number.isFinite(record.priceBandPct) && record.priceBandPct > 0
+      ? record.priceBandPct
+      : null;
+  const narrowBandBlocked = bandVal !== null && bandVal < UNIVERSAL_MIN_PRICE_BAND_PCT;
+  const circuitBlocked = Boolean(record.upperCircuitLocked) || narrowBandBlocked;
+  const circuitPass = !circuitBlocked;
+  const circuitTag = record.upperCircuitLocked
+    ? 'Upper Circuit Locked'
+    : narrowBandBlocked && bandVal !== null
+      ? `Price Band ${bandVal}% < ${UNIVERSAL_MIN_PRICE_BAND_PCT}% Min`
+      : 'Circuit / Band Blocked';
+  rules.push({
+    id: 'safety_circuit_band',
+    factor: 'Price Action',
+    label: 'Safety · Circuit & Price Band Gate',
+    required: `No Upper Circuit & Band >= ${UNIVERSAL_MIN_PRICE_BAND_PCT}%`,
+    actual: record.upperCircuitLocked
+      ? `Upper Circuit Locked${bandVal !== null ? ` (${bandVal}% band)` : ''}`
+      : bandVal !== null
+        ? `${bandVal}% Daily Band`
+        : 'Unlocked (Normal Band)',
+    passed: circuitPass,
+    rejectionTag: circuitTag,
+  });
+
+  // 3. Liquidity Gate (20-day median daily turnover >= ₹5.0 Cr Split/Bonus, >= ₹3.0 Cr Buyback)
+  const minTurnoverCr =
+    record.eventType === 'BUYBACK'
+      ? UNIVERSAL_MIN_DAILY_VALUE_BUYBACK_CR
+      : UNIVERSAL_MIN_DAILY_VALUE_CR;
+  const turnoverVal = Number(record.avgDailyValueCr);
+  const hasTurnover = Number.isFinite(turnoverVal) && turnoverVal >= 0;
+  const liquidityPass = hasTurnover && turnoverVal >= minTurnoverCr;
+  rules.push({
+    id: 'safety_liquidity',
+    factor: 'Price Action',
+    label: `Safety · 20D Median Turnover (>= ₹${minTurnoverCr} Cr)`,
+    required: `>= ₹${minTurnoverCr.toFixed(1)} Cr / day`,
+    actual: hasTurnover ? `₹${turnoverVal.toFixed(1)} Cr` : 'Turnover N/A',
+    passed: liquidityPass,
+    rejectionTag: hasTurnover
+      ? `Turnover ₹${turnoverVal.toFixed(1)} Cr < ₹${minTurnoverCr} Cr`
+      : `Turnover N/A (< ₹${minTurnoverCr} Cr)`,
+  });
+
+  // 4. Market Cap Gate (>= ₹1,000 Cr)
+  const hasMcap = typeof record.marketCapCr === 'number' && Number.isFinite(record.marketCapCr) && record.marketCapCr > 0;
+  const mcapVal = hasMcap ? Number(record.marketCapCr) : null;
+  const mcapUnverified = mcapVal === null && strictV2 && !isIntimation;
+  if (mcapUnverified) missingFields.push('market_cap_cr');
+  const marketCapPass =
+    mcapVal !== null ? mcapVal >= UNIVERSAL_MIN_MARKET_CAP_CR : !strictV2;
+  rules.push({
+    id: 'safety_mcap',
+    factor: 'Fundamental',
+    label: `Safety · Market Cap (>= ₹${UNIVERSAL_MIN_MARKET_CAP_CR.toLocaleString('en-IN')} Cr)`,
+    required: `>= ₹${UNIVERSAL_MIN_MARKET_CAP_CR.toLocaleString('en-IN')} Cr`,
+    actual: mcapVal !== null ? `₹${Math.round(mcapVal).toLocaleString('en-IN')} Cr` : 'Market Cap Unverified',
+    passed: marketCapPass,
+    unverified: mcapVal === null && strictV2,
+    rejectionTag:
+      mcapVal !== null
+        ? `MCap ₹${Math.round(mcapVal).toLocaleString('en-IN')} Cr < ₹${UNIVERSAL_MIN_MARKET_CAP_CR.toLocaleString('en-IN')} Cr`
+        : 'Market Cap Unverified',
+  });
+
+  // 5. Combined Dilution Flag (Split/Bonus alongside QIP, Rights Issue, or Preferential Warrants within ±60d)
+  const dilutionBlocked =
+    (record.eventType === 'SPLIT' || record.eventType === 'BONUS') &&
+    Boolean(record.combinedDilutionRedFlag);
+  const dilutionPass = !dilutionBlocked;
+  if (record.eventType === 'SPLIT' || record.eventType === 'BONUS') {
+    rules.push({
+      id: 'safety_dilution',
+      factor: 'Event',
+      label: 'Safety · Combined Dilution Check (±60d)',
+      required: 'No QIP / Rights / Preferential Warrants within ±60d',
+      actual: dilutionBlocked
+        ? record.combinedDilutionDetail || 'QIP / Rights / Warrants Flagged'
+        : 'Clean (No Dilution)',
+      passed: dilutionPass,
+      rejectionTag: record.combinedDilutionDetail
+        ? `Combined Dilution Flag (${record.combinedDilutionDetail})`
+        : 'Combined Dilution Flag',
+    });
+  }
+
+  // 6. Entry-Day Gap-Up Exhaustion Hard Blocker (T+1 gap-up > +5% OR CMP > +6% above announcement close)
+  const gapUpPct = Number(record.entryDayGapUpPct ?? 0);
+  const announceClose =
+    typeof record.finalApprovalPrice === 'number' && record.finalApprovalPrice > 0
+      ? record.finalApprovalPrice
+      : typeof record.boardMeetingPrice === 'number' && record.boardMeetingPrice > 0
+        ? record.boardMeetingPrice
+        : null;
+  const cmpAboveAnnouncePct =
+    announceClose !== null && announceClose > 0 && entryPrice > 0
+      ? round2(((entryPrice - announceClose) / announceClose) * 100)
+      : null;
+
+  const gapExceeds5 = !isIntimation && Number.isFinite(gapUpPct) && gapUpPct > UNIVERSAL_MAX_GAP_UP_PCT;
+  const cmpExceeds6 =
+    !isIntimation &&
+    cmpAboveAnnouncePct !== null &&
+    cmpAboveAnnouncePct > UNIVERSAL_MAX_CMP_ABOVE_ANNOUNCE_PCT;
+  const gapUpPass = !gapExceeds5 && !cmpExceeds6;
+  const gapUpTag = gapExceeds5
+    ? `Gap-Up +${gapUpPct.toFixed(1)}% > +${UNIVERSAL_MAX_GAP_UP_PCT}%`
+    : cmpExceeds6 && cmpAboveAnnouncePct !== null
+      ? `CMP +${cmpAboveAnnouncePct.toFixed(1)}% > +${UNIVERSAL_MAX_CMP_ABOVE_ANNOUNCE_PCT}% vs Notice`
+      : 'Gap-Up Exhaustion';
+
+  if (!isIntimation) {
+    rules.push({
+      id: 'safety_gap_up',
+      factor: 'Price Action',
+      label: `Safety · Entry Gap-Up Guard (<= +${UNIVERSAL_MAX_GAP_UP_PCT}% / +${UNIVERSAL_MAX_CMP_ABOVE_ANNOUNCE_PCT}%)`,
+      required: `T+1 Gap <= +${UNIVERSAL_MAX_GAP_UP_PCT}% & CMP <= +${UNIVERSAL_MAX_CMP_ABOVE_ANNOUNCE_PCT}% vs Notice Close`,
+      actual: `${gapUpPct >= 0 ? '+' : ''}${gapUpPct.toFixed(1)}% Day Gap${cmpAboveAnnouncePct !== null ? ` · ${cmpAboveAnnouncePct >= 0 ? '+' : ''}${cmpAboveAnnouncePct.toFixed(1)}% vs Notice` : ''}`,
+      passed: gapUpPass,
+      rejectionTag: gapUpTag,
+    });
+  }
+
+  return {
+    passed: asmGsmPass && circuitPass && liquidityPass && marketCapPass && dilutionPass && gapUpPass,
+    circuitPass,
+    liquidityPass,
+    asmGsmPass,
+    dilutionPass,
+    marketCapPass,
+    gapUpPass,
+    rules,
+    missingFields,
   };
 }
 
@@ -284,9 +532,19 @@ export function evaluateCorporateEvent(
   );
   const bearishRegime = Boolean(config.marketRegimeBearish);
   const strictV2 = Boolean(record.strictAllIndiaV2);
-  const year = Number(record.announceDate.slice(0, 4)) || 2026;
+  const yearSource =
+    record.announceDate ||
+    record.boardMeetingDate ||
+    record.finalApprovalDate ||
+    record.recordOrExDate ||
+    '2026';
+  const year = Number(String(yearSource).slice(0, 4)) || 2026;
   const entryPrice = Math.max(0.05, Number(record.entryPrice) || 0);
-  const buyDate = record.buyDate || addBusinessDaysIso(record.announceDate, 1);
+  const effectiveNoticeDate =
+    record.announceDate || record.boardMeetingDate || record.finalApprovalDate || null;
+  const buyDate =
+    record.buyDate ||
+    (effectiveNoticeDate ? addBusinessDaysIso(effectiveNoticeDate, 1) : record.recordOrExDate || '');
   const sellDate = record.tMinus1ExitDate || addBusinessDaysIso(record.recordOrExDate, -1);
   const holdingCalendarDays = diffCalendarDays(buyDate, sellDate);
 
@@ -296,41 +554,74 @@ export function evaluateCorporateEvent(
   const isIntimationStage = record.eventStage === 'INTIMATION_ONLY';
 
   // =========================================================================
-  // B. STRATEGY 1: BUYBACK (Exact 4 Backtested Rules + Dual-Action T-1 Verdict)
+  // A. UNIVERSAL SURVEILLANCE, CIRCUIT, LIQUIDITY, MCAP, DILUTION & GAP GATE (ALL STAGES)
+  // =========================================================================
+  const safetyGate = runUniversalSafetyGate(record);
+  rules.push(...safetyGate.rules);
+  for (const mf of safetyGate.missingFields) {
+    if (!missingUnverifiedFields.includes(mf)) missingUnverifiedFields.push(mf);
+  }
+
+  // Block faked T0 when historical announcement date is missing on confirmed V2 live records
+  const missingNoticeDate = strictV2 && !isIntimationStage && !effectiveNoticeDate;
+  if (missingNoticeDate) {
+    missingUnverifiedFields.push('announce_date');
+    rules.push({
+      id: 'notice_date_anchor',
+      factor: 'Event',
+      label: 'Notice Date Anchor (T0 Verification)',
+      required: 'Verified BSE/NSE Board Meeting or Corp. Action Date',
+      actual: 'Announcement Date Unresolved — Volume Anchor Blocked',
+      passed: false,
+      unverified: true,
+      rejectionTag: 'Announcement Date Missing',
+    });
+  }
+
+  // =========================================================================
+  // B. STRATEGY 1: BUYBACK (FY 2026-27 Rules + Dual-Action T-1 Verdict)
   // =========================================================================
   if (record.eventType === 'BUYBACK') {
-    const offerType = record.offerType ?? 'TENDER';
+    const offerType = record.offerType ?? (strictV2 ? 'UNKNOWN' : 'TENDER');
     const buybackPrice = Math.max(0, Number(record.buybackPrice) || 0);
     const premiumPct = entryPrice > 0 ? round2(((buybackPrice - entryPrice) / entryPrice) * 100) : 0;
     const retailQuotaOk = record.sebiRetailQuotaApplicable !== false;
 
     const hasRunup =
+      !missingNoticeDate &&
       typeof record.preAnnounce15dReturnPct === 'number' &&
       Number.isFinite(record.preAnnounce15dReturnPct);
     const ret15 = hasRunup ? Number(record.preAnnounce15dReturnPct) : null;
     const hasRsi = typeof record.rsi14 === 'number' && Number.isFinite(record.rsi14) && record.rsi14 > 0;
     const rsiVal = hasRsi ? Number(record.rsi14) : null;
-    const volMult = Number(record.announcementVolumeMultiple ?? 0);
+    const volMult = missingNoticeDate ? 0 : Number(record.announcementVolumeMultiple ?? 0);
     const hasVol = Number.isFinite(volMult) && volMult > 0;
 
-    // 1. Buyback Route Filter: Route MUST be Tender Offer (reject Open Market)
+    // 1. Buyback Route Filter: Confirmed TENDER only (OPEN_MARKET = hard reject; UNKNOWN = PENDING_VERIFICATION)
+    const isUnknownRoute = offerType === 'UNKNOWN';
+    if (isUnknownRoute && !isIntimationStage) missingUnverifiedFields.push('buyback_route');
     rules.push({
       id: 'bb_route',
       factor: 'Event',
-      label: '1 · Buyback Route Filter (Tender Offer Only)',
-      required: 'Tender Offer (Reject Open Market)',
+      label: '1 · Buyback Route Filter (Confirmed Tender Only)',
+      required: 'Confirmed Tender Offer (Reject Open Market; Verify Unknown)',
       actual:
-        isIntimationStage && offerType !== 'OPEN_MARKET'
-          ? 'Meeting Pending (Trigger: Tender Offer)'
-          : offerType === 'TENDER'
-            ? 'Tender Offer'
-            : 'Open Market',
+        offerType === 'TENDER'
+          ? 'Confirmed Tender Offer'
+          : offerType === 'OPEN_MARKET'
+            ? 'Open Market (Blocked)'
+            : isIntimationStage
+              ? 'Route TBA (Verify Tender on Outcome)'
+              : 'Route Unconfirmed — Verify Tender vs Open Market',
       passed: offerType === 'TENDER',
-      rejectionTag: 'Open Market Buyback',
+      unverified: isUnknownRoute,
+      rejectionTag:
+        offerType === 'OPEN_MARKET'
+          ? 'Open Market Buyback Blocked'
+          : 'Buyback Route Unconfirmed (VERIFY)',
     });
 
     // 2. Offer Premium Filter: Buyback Offer Price MUST be >= 20% higher than CMP
-    //    (Held until Board Meeting Outcome during INTIMATION_ONLY stage)
     const hasOfferPrice = buybackPrice > 0;
     const holdOfferForMeeting = isIntimationStage && !hasOfferPrice;
     if (!hasOfferPrice && strictV2 && !isIntimationStage) missingUnverifiedFields.push('buyback_offer_price');
@@ -347,36 +638,44 @@ export function evaluateCorporateEvent(
       passed: hasOfferPrice && premiumPct >= BUYBACK_MIN_PREMIUM_PCT,
       unverified: holdOfferForMeeting || (!hasOfferPrice && strictV2),
       rejectionTag: hasOfferPrice
-        ? `Offer Premium < ${BUYBACK_MIN_PREMIUM_PCT}%`
+        ? `Offer Premium ${premiumPct.toFixed(1)}% < ${BUYBACK_MIN_PREMIUM_PCT}%`
         : 'Buyback Offer Price Missing',
     });
 
-    // 3. Ticket Price Filter: Current stock price MUST be <= ₹1,500
+    // 3. Ticket Price & SEBI ₹1.9L Affordability Filter: CMP <= ₹6,000 AND floor(190000 / max(Offer, CMP*1.05)) >= 5 shares
+    const sebiBufferPrice = Math.max(buybackPrice, entryPrice * 1.05);
+    const maxSebiQuotaShares =
+      sebiBufferPrice > 0 ? Math.max(0, Math.floor(SEBI_RETAIL_QUOTA_BUFFER_LIMIT / sebiBufferPrice)) : 0;
+    const ticketPriceOk =
+      entryPrice > 0 &&
+      entryPrice <= BUYBACK_MAX_TICKET_PRICE &&
+      maxSebiQuotaShares >= BUYBACK_MIN_AFFORDABLE_SHARES;
     rules.push({
       id: 'bb_ticket_price',
       factor: 'Price Action',
-      label: '3 · Ticket Price Filter (<= ₹1,500)',
-      required: `CMP <= ₹${BUYBACK_MAX_TICKET_PRICE.toLocaleString('en-IN')}`,
-      actual: formatPrice(entryPrice),
-      passed: entryPrice > 0 && entryPrice <= BUYBACK_MAX_TICKET_PRICE,
-      rejectionTag: `Price > ₹${BUYBACK_MAX_TICKET_PRICE.toLocaleString('en-IN')}`,
+      label: `3 · Ticket Price & Quota Affordability (<= ₹${BUYBACK_MAX_TICKET_PRICE.toLocaleString('en-IN')}, >= ${BUYBACK_MIN_AFFORDABLE_SHARES} Qty)`,
+      required: `CMP <= ₹${BUYBACK_MAX_TICKET_PRICE.toLocaleString('en-IN')} & >= ${BUYBACK_MIN_AFFORDABLE_SHARES} shares in ₹1.9L buffer`,
+      actual: `${formatPrice(entryPrice)} (${maxSebiQuotaShares} max retail shares)`,
+      passed: ticketPriceOk,
+      rejectionTag:
+        entryPrice > BUYBACK_MAX_TICKET_PRICE
+          ? `Buyback Price ₹${Math.round(entryPrice).toLocaleString('en-IN')} > ₹${BUYBACK_MAX_TICKET_PRICE.toLocaleString('en-IN')} Max`
+          : `SEBI ₹1.9L Quota < ${BUYBACK_MIN_AFFORDABLE_SHARES} Shares (${maxSebiQuotaShares} qty)`,
     });
 
     // 4. Pre-Rally & Volume Filter: 15D Gain <= +15%, RSI(14) <= 70, Post-Notice Vol >= 1.3x 20D Avg
-    //    During INTIMATION_ONLY: enforce 15D Gain <= +15% & RSI <= 70 now (reject already pumped stocks!),
-    //    and hold Post-Notice Vol >= 1.3x until after Board Outcome.
     const pre15Ok = ret15 !== null && ret15 <= BUYBACK_MAX_PRE_15D_GAIN_PCT;
     const rsiOk = rsiVal !== null && rsiVal <= BUYBACK_MAX_RSI_14;
     const volOk = hasVol && volMult >= BUYBACK_MIN_VOLUME_MULT;
     const preRallyVolPassed = isIntimationStage ? pre15Ok && rsiOk : pre15Ok && rsiOk && volOk;
     const preRallyVolReasons: string[] = [];
     if (ret15 === null) preRallyVolReasons.push('15D Pre-Gain N/A');
-    else if (!pre15Ok) preRallyVolReasons.push(`15D Pre-Gain > +${BUYBACK_MAX_PRE_15D_GAIN_PCT}%`);
+    else if (!pre15Ok) preRallyVolReasons.push(`15D +${ret15.toFixed(1)}% > +${BUYBACK_MAX_PRE_15D_GAIN_PCT}%`);
     if (rsiVal === null) preRallyVolReasons.push('RSI(14) N/A');
-    else if (!rsiOk) preRallyVolReasons.push(`RSI(14) > ${BUYBACK_MAX_RSI_14}`);
+    else if (!rsiOk) preRallyVolReasons.push(`RSI ${rsiVal.toFixed(1)} > ${BUYBACK_MAX_RSI_14}`);
     if (!isIntimationStage) {
       if (!hasVol) preRallyVolReasons.push('Post-Notice Vol N/A');
-      else if (!volOk) preRallyVolReasons.push(`Volume < ${BUYBACK_MIN_VOLUME_MULT}x 20D Avg`);
+      else if (!volOk) preRallyVolReasons.push(`Vol ${volMult.toFixed(2)}x < ${BUYBACK_MIN_VOLUME_MULT}x`);
     }
 
     rules.push({
@@ -390,33 +689,21 @@ export function evaluateCorporateEvent(
         : `15D <= +${BUYBACK_MAX_PRE_15D_GAIN_PCT}% · RSI <= ${BUYBACK_MAX_RSI_14} · Vol >= ${BUYBACK_MIN_VOLUME_MULT}x`,
       actual: `${ret15 !== null ? `15D ${ret15 >= 0 ? '+' : ''}${ret15.toFixed(1)}%` : '15D N/A'} · ${rsiVal !== null ? `RSI ${rsiVal.toFixed(1)}` : 'RSI N/A'}${isIntimationStage ? ' · Vol check on Outcome' : ` · ${hasVol ? `Vol ${volMult.toFixed(2)}x` : 'Vol N/A'}`}`,
       passed: preRallyVolPassed,
+      unverified: missingNoticeDate && !isIntimationStage,
       rejectionTag: preRallyVolReasons.join(' · ') || 'Pre-Rally / Volume Filter Failed',
     });
 
-    if (isIntimationStage && record.asmGsmFlag === true) {
-      rules.push({
-        id: 'pre_asm_gsm',
-        factor: 'Fundamental',
-        label: 'Pre-Check · ASM / GSM Clean',
-        required: 'No SEBI ASM Stage 2–4 / GSM surveillance',
-        actual: 'ASM / GSM Flagged',
-        passed: false,
-        rejectionTag: 'ASM / GSM Surveillance Trap',
-      });
-    }
-
     const allocatedCapitalCap = Math.min(capital, BUYBACK_MAX_INVESTMENT_CAP, maxInvestCap);
     const rawQuantityBeforeTrim = Math.floor(allocatedCapitalCap / entryPrice);
-    const rawValueAtOffer = round2(rawQuantityBeforeTrim * buybackPrice);
-    const needsSebiTrim = buybackPrice > 0 && rawValueAtOffer > SEBI_RETAIL_BUYBACK_LIMIT;
-    const quantity = needsSebiTrim
-      ? Math.max(0, Math.floor(SEBI_RETAIL_BUYBACK_LIMIT / buybackPrice))
-      : rawQuantityBeforeTrim;
+    // SEBI ₹2,00,000 Retail Quota Buffer: floor(190000 / Math.max(OfferPrice, CMP * 1.05))
+    const rawValueAtBuffer = round2(rawQuantityBeforeTrim * sebiBufferPrice);
+    const needsSebiTrim = sebiBufferPrice > 0 && rawQuantityBeforeTrim > maxSebiQuotaShares;
+    const quantity = needsSebiTrim ? maxSebiQuotaShares : rawQuantityBeforeTrim;
     const investedAmount = round2(quantity * entryPrice);
-    const sebiBuybackValueAtOfferPrice = round2(quantity * buybackPrice);
+    const sebiBuybackValueAtOfferPrice = round2(quantity * Math.max(buybackPrice, entryPrice));
 
     const sebiLimitWarning = needsSebiTrim
-      ? `SEBI ₹2,00,000 Retail Cap Guard: ${rawQuantityBeforeTrim} qty × ${formatPrice(buybackPrice)} = ${formatInr(rawValueAtOffer)} (> ₹2L). Quantity auto-trimmed to ${quantity} shares (${formatInr(sebiBuybackValueAtOfferPrice)} at Buyback Price) taaki aap 15% Retail Category me safe rahein.`
+      ? `SEBI ₹2,00,000 Retail Buffer Guard (₹1.9L safe cap): ${rawQuantityBeforeTrim} qty × ${formatPrice(sebiBufferPrice)} = ${formatInr(rawValueAtBuffer)}. Quantity auto-trimmed to ${quantity} shares (${formatInr(round2(quantity * sebiBufferPrice))} buffered) to stay safely under ₹2,00,000 on Record Date.`
       : undefined;
 
     const target95Price = round2(buybackPrice * BUYBACK_TARGET_PCT_OF_OFFER);
@@ -424,7 +711,13 @@ export function evaluateCorporateEvent(
     const stopLossPrice = round2(entryPrice * (1 - BUYBACK_STOP_LOSS_PCT / 100));
     const maxRiskInr = round2(Math.max(0, (entryPrice - stopLossPrice) * quantity));
 
-    const acceptancePct = Math.max(0, Math.min(100, Number(record.acceptanceRatioPct ?? 50)));
+    const acceptancePct = Math.max(
+      0,
+      Math.min(
+        100,
+        Number(record.estAcceptanceRatio ?? record.acceptanceRatioPct ?? BUYBACK_DEFAULT_ACCEPTANCE_PCT)
+      )
+    );
     const acceptedShares = Math.min(quantity, Math.round((quantity * acceptancePct) / 100));
     const unacceptedShares = Math.max(0, quantity - acceptedShares);
     const estCost = round2(investedAmount * BROKERAGE_SLIPPAGE_RATE);
@@ -437,6 +730,7 @@ export function evaluateCorporateEvent(
       ? computeBuybackDualExitVerdict({
           buybackPrice,
           currentPrice: entryPrice,
+          estAcceptanceRatio: acceptancePct,
           sebiRetailQuotaApplicable: retailQuotaOk,
           sebiBuybackValueAtOfferPrice,
         })
@@ -578,6 +872,7 @@ export function evaluateCorporateEvent(
       buybackDualExitMode: dualExit?.mode,
       buybackDualExitBadge: dualExit?.badge,
       buybackRemainingPremiumPct: dualExit?.remainingPremiumPct,
+      buybackEstAcceptanceRatioPct: dualExit?.estAcceptanceRatio,
       buybackDualExitAdvice: dualExit?.advice,
       exitType,
       exitLabel,
@@ -594,11 +889,15 @@ export function evaluateCorporateEvent(
   }
 
   // =========================================================================
-  // C. STRATEGY 2: STOCK SPLIT (Exact 5-Rule Selection Filter)
+  // C. STRATEGY 2: STOCK SPLIT (FY 2026-27 Production Rules)
   // =========================================================================
   if (record.eventType === 'SPLIT') {
-    const splitFactor =
-      typeof record.splitFactor === 'number' && record.splitFactor > 0
+    const isReverseSplit =
+      /\b(reverse|consolidat)/i.test(record.splitRatioLabel || '') ||
+      (typeof record.splitFactor === 'number' && record.splitFactor > 0 && record.splitFactor < 1);
+    const splitFactor = isReverseSplit
+      ? 0
+      : typeof record.splitFactor === 'number' && record.splitFactor > 0
         ? record.splitFactor
         : parseSplitRatioFactor(record.splitRatioLabel || '');
     const announcementPrice =
@@ -612,41 +911,54 @@ export function evaluateCorporateEvent(
           ? record.finalApprovalPrice
           : entryPrice;
     const hasRunup =
+      !missingNoticeDate &&
       typeof record.preAnnounce15dReturnPct === 'number' &&
       Number.isFinite(record.preAnnounce15dReturnPct);
     const ret15 = hasRunup ? Number(record.preAnnounce15dReturnPct) : null;
     const hasRsi = typeof record.rsi14 === 'number' && Number.isFinite(record.rsi14) && record.rsi14 > 0;
     const rsiVal = hasRsi ? Number(record.rsi14) : null;
-    const volMult = Number(record.announcementVolumeMultiple ?? 0);
+    const volMult = missingNoticeDate ? 0 : Number(record.announcementVolumeMultiple ?? 0);
     const hasVol = Number.isFinite(volMult) && volMult > 0;
     const hasRoe = typeof record.roePct === 'number' && Number.isFinite(record.roePct);
     const roeVal = hasRoe ? Number(record.roePct) : null;
 
-    // 1. Ratio Filter: Split ratio MUST be >= 5:1 (held until Board Outcome during INTIMATION_ONLY if ratio TBA)
-    const hasExplicitSplitRatio = Boolean(record.splitRatioLabel && record.splitRatioLabel.trim()) || (typeof record.splitFactor === 'number' && record.splitFactor > 0);
+    // 1. Ratio Filter: Split ratio MUST be >= 2:1 (reject reverse splits)
+    const hasExplicitSplitRatio =
+      Boolean(record.splitRatioLabel && record.splitRatioLabel.trim()) ||
+      (typeof record.splitFactor === 'number' && record.splitFactor > 0);
     const holdSplitRatioForMeeting = isIntimationStage && !hasExplicitSplitRatio;
     rules.push({
       id: 'sp_ratio',
       factor: 'Event',
-      label: '1 · Ratio Filter (>= 5:1)',
-      required: '>= 5:1 (e.g., 5:1, 10:1)',
+      label: '1 · Ratio Filter (>= 2:1)',
+      required: '>= 2:1 (₹10→₹5/₹2/₹1; reject reverse splits)',
       actual: holdSplitRatioForMeeting
-        ? 'Board Meeting Pending — Trigger: Split >= 5:1'
-        : record.splitRatioLabel || `${splitFactor}:1`,
-      passed: !holdSplitRatioForMeeting && splitFactor >= SPLIT_MIN_FACTOR,
+        ? 'Board Meeting Pending — Trigger: Split >= 2:1'
+        : isReverseSplit
+          ? `Reverse Split (${record.splitRatioLabel || 'Consolidation'})`
+          : record.splitRatioLabel || `${splitFactor}:1`,
+      passed: !holdSplitRatioForMeeting && !isReverseSplit && splitFactor >= SPLIT_MIN_FACTOR,
       unverified: holdSplitRatioForMeeting,
-      rejectionTag: 'Split Ratio < 5:1',
+      rejectionTag: isReverseSplit
+        ? 'Reverse Split Blocked'
+        : `Split Ratio ${record.splitRatioLabel || `${splitFactor}:1`} < 2:1`,
     });
 
-    // 2. Price Filter: Stock price at announcement MUST be <= ₹300
+    // 2. Price Filter: ₹250 – ₹5,000 (eliminates penny operator traps below ₹250)
+    const splitPricePass =
+      announcementPrice >= SPLIT_MIN_ANNOUNCEMENT_PRICE &&
+      announcementPrice <= SPLIT_MAX_ANNOUNCEMENT_PRICE;
     rules.push({
-      id: 'sb_price_max_300',
+      id: 'sb_price_range',
       factor: 'Price Action',
-      label: '2 · Announcement Price Filter',
-      required: `<= ₹${SPLIT_MAX_ANNOUNCEMENT_PRICE} at announcement`,
+      label: `2 · Split Price Range (₹${SPLIT_MIN_ANNOUNCEMENT_PRICE} – ₹${SPLIT_MAX_ANNOUNCEMENT_PRICE.toLocaleString('en-IN')})`,
+      required: `₹${SPLIT_MIN_ANNOUNCEMENT_PRICE} – ₹${SPLIT_MAX_ANNOUNCEMENT_PRICE.toLocaleString('en-IN')}`,
       actual: formatPrice(announcementPrice),
-      passed: announcementPrice > 0 && announcementPrice <= SPLIT_MAX_ANNOUNCEMENT_PRICE,
-      rejectionTag: `Price > ₹${SPLIT_MAX_ANNOUNCEMENT_PRICE} at Announcement`,
+      passed: splitPricePass,
+      rejectionTag:
+        announcementPrice < SPLIT_MIN_ANNOUNCEMENT_PRICE
+          ? `Split Price ₹${Math.round(announcementPrice)} < ₹${SPLIT_MIN_ANNOUNCEMENT_PRICE} Min`
+          : `Split Price ₹${Math.round(announcementPrice).toLocaleString('en-IN')} > ₹${SPLIT_MAX_ANNOUNCEMENT_PRICE.toLocaleString('en-IN')} Max`,
     });
 
     // 3. Pre-Rally Filter: 15-trading-day gain prior to announcement <= +15% AND RSI(14) <= 70
@@ -659,12 +971,12 @@ export function evaluateCorporateEvent(
       ret15 === null
         ? '15D Pre-Gain Data N/A'
         : ret15 > BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT && (rsiVal === null || rsiVal > BONUS_SPLIT_MAX_RSI_14)
-          ? `15D Gain > +${BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT}% & RSI > ${BONUS_SPLIT_MAX_RSI_14}`
+          ? `15D +${ret15.toFixed(1)}% > +${BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT}% & RSI ${rsiVal?.toFixed(0) ?? 'N/A'} > ${BONUS_SPLIT_MAX_RSI_14}`
           : ret15 > BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT
-            ? `15D Pre-Gain > +${BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT}%`
+            ? `15D Pre-Gain +${ret15.toFixed(1)}% > +${BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT}%`
             : rsiVal === null
               ? 'RSI(14) Data N/A'
-              : `RSI(14) > ${BONUS_SPLIT_MAX_RSI_14}`;
+              : `RSI ${rsiVal.toFixed(1)} > ${BONUS_SPLIT_MAX_RSI_14}`;
     rules.push({
       id: 'sb_pre_rally',
       factor: 'Technical',
@@ -672,10 +984,11 @@ export function evaluateCorporateEvent(
       required: `15D Pre-Gain <= +${BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT}% & RSI(14) <= ${BONUS_SPLIT_MAX_RSI_14}`,
       actual: `${ret15 !== null ? `15D ${ret15 >= 0 ? '+' : ''}${ret15.toFixed(1)}%` : '15D N/A'} · ${rsiVal !== null ? `RSI ${rsiVal.toFixed(1)}` : 'RSI N/A'}`,
       passed: preRallyPassed,
+      unverified: missingNoticeDate && !isIntimationStage,
       rejectionTag: preRallyRejection,
     });
 
-    // 4. Volume Confirmation Filter: Post-announcement volume spike >= 1.5x vs 20D avg (held until Board Outcome during INTIMATION_ONLY)
+    // 4. Volume Confirmation Filter: Post-announcement volume spike >= 1.5x vs 20D avg
     rules.push({
       id: 'sb_volume_spike',
       factor: 'Price Action',
@@ -687,9 +1000,9 @@ export function evaluateCorporateEvent(
           ? `${volMult.toFixed(2)}x 20D Avg Vol`
           : 'Volume Spike N/A',
       passed: !isIntimationStage && hasVol && volMult >= BONUS_SPLIT_MIN_VOLUME_MULT,
-      unverified: isIntimationStage,
+      unverified: isIntimationStage || missingNoticeDate,
       rejectionTag: hasVol
-        ? `Volume Spike < ${BONUS_SPLIT_MIN_VOLUME_MULT}x 20D Avg`
+        ? `Vol ${volMult.toFixed(2)}x < ${BONUS_SPLIT_MIN_VOLUME_MULT}x Min`
         : 'Volume Data N/A',
     });
 
@@ -700,22 +1013,10 @@ export function evaluateCorporateEvent(
       label: '5 · Quality Filter (ROE > 0%)',
       required: 'ROE > 0%',
       actual: roeVal !== null ? `ROE ${roeVal.toFixed(1)}%` : 'ROE N/A',
-      passed: roeVal !== null && roeVal > BONUS_MIN_ROE_PCT,
+      passed: roeVal !== null && roeVal > SPLIT_MIN_ROE_PCT,
       unverified: isIntimationStage && roeVal === null,
-      rejectionTag: roeVal !== null ? 'ROE <= 0%' : 'ROE Data N/A',
+      rejectionTag: roeVal !== null ? `ROE ${roeVal.toFixed(1)}% <= 0%` : 'ROE Data N/A',
     });
-
-    if (isIntimationStage && record.asmGsmFlag === true) {
-      rules.push({
-        id: 'pre_asm_gsm',
-        factor: 'Fundamental',
-        label: 'Pre-Check · ASM / GSM Clean',
-        required: 'No SEBI ASM Stage 2–4 / GSM surveillance',
-        actual: 'ASM / GSM Flagged',
-        passed: false,
-        rejectionTag: 'ASM / GSM Surveillance Trap',
-      });
-    }
 
     const baseCap = Math.min(capital, round2(capital * (allocPct / 100)), maxInvestCap);
     const allocatedCapitalCap = bearishRegime ? round2(baseCap * 0.5) : baseCap;
@@ -861,7 +1162,7 @@ export function evaluateCorporateEvent(
   }
 
   // =========================================================================
-  // D. STRATEGY 3: BONUS ISSUE (Exact 5-Rule Selection Filter)
+  // D. STRATEGY 3: BONUS ISSUE (FY 2026-27 Production Rules)
   // =========================================================================
   const bonusVal =
     typeof record.bonusRatioValue === 'number' && record.bonusRatioValue > 0
@@ -878,41 +1179,50 @@ export function evaluateCorporateEvent(
         ? record.finalApprovalPrice
         : entryPrice;
   const hasRunup =
+    !missingNoticeDate &&
     typeof record.preAnnounce15dReturnPct === 'number' &&
     Number.isFinite(record.preAnnounce15dReturnPct);
   const ret15 = hasRunup ? Number(record.preAnnounce15dReturnPct) : null;
   const hasRsi = typeof record.rsi14 === 'number' && Number.isFinite(record.rsi14) && record.rsi14 > 0;
   const rsiVal = hasRsi ? Number(record.rsi14) : null;
-  const volMult = Number(record.announcementVolumeMultiple ?? 0);
+  const volMult = missingNoticeDate ? 0 : Number(record.announcementVolumeMultiple ?? 0);
   const hasVol = Number.isFinite(volMult) && volMult > 0;
   const hasRoe = typeof record.roePct === 'number' && Number.isFinite(record.roePct);
   const roeVal = hasRoe ? Number(record.roePct) : null;
 
-  // 1. Ratio Filter: Bonus ratio MUST be >= 5:1 (held until Board Outcome during INTIMATION_ONLY if ratio TBA)
-  const hasExplicitBonusRatio = Boolean(record.bonusRatioLabel && record.bonusRatioLabel.trim()) || (typeof record.bonusRatioValue === 'number' && record.bonusRatioValue > 0);
+  // 1. Ratio Filter: Bonus ratio MUST be >= 1:1 (1:1, 2:1, 3:1, etc.)
+  const hasExplicitBonusRatio =
+    Boolean(record.bonusRatioLabel && record.bonusRatioLabel.trim()) ||
+    (typeof record.bonusRatioValue === 'number' && record.bonusRatioValue > 0);
   const holdBonusRatioForMeeting = isIntimationStage && !hasExplicitBonusRatio;
   rules.push({
     id: 'bn_ratio',
     factor: 'Event',
-    label: '1 · Ratio Filter (>= 5:1)',
-    required: '>= 5:1 (e.g., 5:1, 10:1)',
+    label: '1 · Ratio Filter (>= 1:1)',
+    required: '>= 1:1 (1:1, 2:1, 3:1, etc.)',
     actual: holdBonusRatioForMeeting
-      ? 'Board Meeting Pending — Trigger: Bonus >= 5:1'
+      ? 'Board Meeting Pending — Trigger: Bonus >= 1:1'
       : record.bonusRatioLabel || `${bonusVal}:1`,
     passed: !holdBonusRatioForMeeting && bonusVal >= BONUS_MIN_RATIO_VALUE,
     unverified: holdBonusRatioForMeeting,
-    rejectionTag: 'Bonus Ratio < 5:1',
+    rejectionTag: `Bonus Ratio ${record.bonusRatioLabel || `${bonusVal}:1`} < 1:1`,
   });
 
-  // 2. Price Filter: Stock price at announcement MUST be <= ₹300
+  // 2. Price Filter: ₹300 – ₹6,000
+  const bonusPricePass =
+    announcementPrice >= BONUS_MIN_ANNOUNCEMENT_PRICE &&
+    announcementPrice <= BONUS_MAX_ANNOUNCEMENT_PRICE;
   rules.push({
-    id: 'sb_price_max_300',
+    id: 'sb_price_range',
     factor: 'Price Action',
-    label: '2 · Announcement Price Filter',
-    required: `<= ₹${BONUS_MAX_ANNOUNCEMENT_PRICE} at announcement`,
+    label: `2 · Bonus Price Range (₹${BONUS_MIN_ANNOUNCEMENT_PRICE} – ₹${BONUS_MAX_ANNOUNCEMENT_PRICE.toLocaleString('en-IN')})`,
+    required: `₹${BONUS_MIN_ANNOUNCEMENT_PRICE} – ₹${BONUS_MAX_ANNOUNCEMENT_PRICE.toLocaleString('en-IN')}`,
     actual: formatPrice(announcementPrice),
-    passed: announcementPrice > 0 && announcementPrice <= BONUS_MAX_ANNOUNCEMENT_PRICE,
-    rejectionTag: `Price > ₹${BONUS_MAX_ANNOUNCEMENT_PRICE} at Announcement`,
+    passed: bonusPricePass,
+    rejectionTag:
+      announcementPrice < BONUS_MIN_ANNOUNCEMENT_PRICE
+        ? `Bonus Price ₹${Math.round(announcementPrice)} < ₹${BONUS_MIN_ANNOUNCEMENT_PRICE} Min`
+        : `Bonus Price ₹${Math.round(announcementPrice).toLocaleString('en-IN')} > ₹${BONUS_MAX_ANNOUNCEMENT_PRICE.toLocaleString('en-IN')} Max`,
   });
 
   // 3. Pre-Rally Filter: 15-trading-day gain prior to announcement <= +15% AND RSI(14) <= 70
@@ -925,12 +1235,12 @@ export function evaluateCorporateEvent(
     ret15 === null
       ? '15D Pre-Gain Data N/A'
       : ret15 > BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT && (rsiVal === null || rsiVal > BONUS_SPLIT_MAX_RSI_14)
-        ? `15D Gain > +${BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT}% & RSI > ${BONUS_SPLIT_MAX_RSI_14}`
+        ? `15D +${ret15.toFixed(1)}% > +${BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT}% & RSI ${rsiVal?.toFixed(0) ?? 'N/A'} > ${BONUS_SPLIT_MAX_RSI_14}`
         : ret15 > BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT
-          ? `15D Pre-Gain > +${BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT}%`
+          ? `15D Pre-Gain +${ret15.toFixed(1)}% > +${BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT}%`
           : rsiVal === null
             ? 'RSI(14) Data N/A'
-            : `RSI(14) > ${BONUS_SPLIT_MAX_RSI_14}`;
+            : `RSI ${rsiVal.toFixed(1)} > ${BONUS_SPLIT_MAX_RSI_14}`;
   rules.push({
     id: 'sb_pre_rally',
     factor: 'Technical',
@@ -938,10 +1248,11 @@ export function evaluateCorporateEvent(
     required: `15D Pre-Gain <= +${BONUS_SPLIT_MAX_PRE_15D_GAIN_PCT}% & RSI(14) <= ${BONUS_SPLIT_MAX_RSI_14}`,
     actual: `${ret15 !== null ? `15D ${ret15 >= 0 ? '+' : ''}${ret15.toFixed(1)}%` : '15D N/A'} · ${rsiVal !== null ? `RSI ${rsiVal.toFixed(1)}` : 'RSI N/A'}`,
     passed: preRallyPassed,
+    unverified: missingNoticeDate && !isIntimationStage,
     rejectionTag: preRallyRejection,
   });
 
-  // 4. Volume Confirmation Filter: Post-announcement volume spike >= 1.5x vs 20D avg (held until Board Outcome during INTIMATION_ONLY)
+  // 4. Volume Confirmation Filter: Post-announcement volume spike >= 1.5x vs 20D avg
   rules.push({
     id: 'sb_volume_spike',
     factor: 'Price Action',
@@ -953,35 +1264,46 @@ export function evaluateCorporateEvent(
         ? `${volMult.toFixed(2)}x 20D Avg Vol`
         : 'Volume Spike N/A',
     passed: !isIntimationStage && hasVol && volMult >= BONUS_SPLIT_MIN_VOLUME_MULT,
-    unverified: isIntimationStage,
+    unverified: isIntimationStage || missingNoticeDate,
     rejectionTag: hasVol
-      ? `Volume Spike < ${BONUS_SPLIT_MIN_VOLUME_MULT}x 20D Avg`
+      ? `Vol ${volMult.toFixed(2)}x < ${BONUS_SPLIT_MIN_VOLUME_MULT}x Min`
       : 'Volume Data N/A',
   });
 
-  // 5. Quality Filter: Return on Equity (ROE) MUST be > 0%
+  // 5. Quality Filter: ROE >= 12% + Positive Net Profit / Operating Cash Flow
+  const roeOk = roeVal !== null && roeVal >= BONUS_MIN_ROE_PCT;
+  const profitFailed = record.netProfitPositive === false;
+  const ocfFailed = record.operatingCashflowPositive === false;
+  const bonusQualityPassed = roeOk && !profitFailed && !ocfFailed;
+  const bonusQualityTag = profitFailed
+    ? 'Net Profit Negative'
+    : ocfFailed
+      ? 'Operating Cash Flow Negative'
+      : roeVal !== null
+        ? `ROE ${roeVal.toFixed(1)}% < ${BONUS_MIN_ROE_PCT}% Min`
+        : 'ROE Data N/A';
+  const profitLabel =
+    record.netProfitPositive === true
+      ? 'PAT +ve'
+      : record.netProfitPositive === false
+        ? 'PAT -ve'
+        : 'PAT N/A';
+  const ocfLabel =
+    record.operatingCashflowPositive === true
+      ? 'OCF +ve'
+      : record.operatingCashflowPositive === false
+        ? 'OCF -ve'
+        : null;
   rules.push({
     id: 'sb_quality_roe',
     factor: 'Fundamental',
-    label: '5 · Quality Filter (ROE > 0%)',
-    required: 'ROE > 0%',
-    actual: roeVal !== null ? `ROE ${roeVal.toFixed(1)}%` : 'ROE N/A',
-    passed: roeVal !== null && roeVal > BONUS_MIN_ROE_PCT,
-    unverified: isIntimationStage && roeVal === null,
-    rejectionTag: roeVal !== null ? 'ROE <= 0%' : 'ROE Data N/A',
+    label: `5 · Quality Filter (ROE >= ${BONUS_MIN_ROE_PCT}% & +ve PAT/OCF)`,
+    required: `ROE >= ${BONUS_MIN_ROE_PCT}% & Positive Net Profit / OCF`,
+    actual: `${roeVal !== null ? `ROE ${roeVal.toFixed(1)}%` : 'ROE N/A'} · ${profitLabel}${ocfLabel ? ` · ${ocfLabel}` : ''}`,
+    passed: bonusQualityPassed,
+    unverified: isIntimationStage && roeVal === null && !profitFailed && !ocfFailed,
+    rejectionTag: bonusQualityTag,
   });
-
-  if (isIntimationStage && record.asmGsmFlag === true) {
-    rules.push({
-      id: 'pre_asm_gsm',
-      factor: 'Fundamental',
-      label: 'Pre-Check · ASM / GSM Clean',
-      required: 'No SEBI ASM Stage 2–4 / GSM surveillance',
-      actual: 'ASM / GSM Flagged',
-      passed: false,
-      rejectionTag: 'ASM / GSM Surveillance Trap',
-    });
-  }
 
   const baseCap = Math.min(capital, round2(capital * (allocPct / 100)), maxInvestCap);
   const allocatedCapitalCap = bearishRegime ? round2(baseCap * 0.5) : baseCap;
@@ -1142,7 +1464,7 @@ export function buildEventV2DecisionJson(
     'bb_pre_rally_vol',
     'sp_ratio',
     'bn_ratio',
-    'sb_price_max_300',
+    'sb_price_range',
     'sb_pre_rally',
     'sb_volume_spike',
     'sb_quality_roe',
@@ -1198,19 +1520,33 @@ export function buildEventV2DecisionJson(
 
   const trailingOrTender =
     record.eventType === 'BUYBACK'
-      ? `95% Open-Market Target (${formatPrice(evaluated.targetPrice)}) ya Record Date par 100% Tender (SEBI ₹2L limit guard)`
+      ? evaluated.buybackDualExitBadge ||
+        `T-1 Dual-Exit: Hold Tender only if Rem. Premium >= ${BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT}% & Est. Acceptance >= ${BUYBACK_DUAL_EXIT_MIN_ACCEPTANCE_PCT}%; else BOOK PROFIT AT T-1 (3:15 PM IST)`
       : record.eventType === 'SPLIT'
-        ? `50% book @ +10%–12% (${formatPrice(evaluated.targetPrice)}), baki 50% ko 10-EMA / Prev Day Low (Cost floor) par T-1 3:15 PM tak trail karein`
-        : `+14% (${formatPrice(evaluated.targetPrice)}) full exit ya T-1 @ 3:15 PM IST compulsory Golden Exit`;
+        ? `50% book @ +12% (${formatPrice(evaluated.targetPrice)}), trail remaining 50% via 10-EMA / Prev Day Low (Cost floor) until T-1 3:15 PM IST`
+        : `+14% (${formatPrice(evaluated.targetPrice)}) full exit or T-1 @ 3:15 PM IST compulsory Golden Exit`;
 
   const summaryHinglish =
     bucket === 'WATCHLIST_BUY_READY'
-      ? `${record.symbol} ne saare V2 All-India filters pass kar liye hain (Score ${evaluated.aiConvictionScore}/100). 9:45–10:15 AM IST par VWAP ke upar ${evaluated.quantity} qty (${formatInr(evaluated.investedAmount)}) plan karein with strict ${formatPrice(evaluated.stopLossPrice)} SL.`
+      ? `${record.symbol} ne saare FY 2026-27 safety & strategy gates pass kar liye hain (Score ${evaluated.aiConvictionScore}/100). 9:45–10:15 AM IST par VWAP ke upar ${evaluated.quantity} qty (${formatInr(evaluated.investedAmount)}) plan karein with strict ${formatPrice(evaluated.stopLossPrice)} SL.`
       : bucket === 'PRE_WATCHLIST'
-        ? `${record.symbol} abhi sirf Board Meeting Intimation stage par hai — abhi fresh BUY block hai. Board Approval aane ke baad hi entry trigger hogi.`
+        ? `${record.symbol} abhi Board Meeting Intimation stage par hai — fresh BUY locked hai. Board Outcome ke baad entry unlock hogi.`
         : bucket === 'PENDING_VERIFICATION'
-          ? `${record.symbol} me kuch All-India metrics unverified hain (${evaluated.missingUnverifiedFields.join(', ')}). Bina verify kiye BUY block hai — AI Audit ya Edit se confirm karein.`
-          : `${record.symbol} V2 risk gate se SKIP hua hai (${evaluated.rejectionTags.slice(0, 3).join(', ') || 'Filter fail'}). Capital bachayein aur trap avoid karein.`;
+          ? `${record.symbol} me verification pending hai (${evaluated.missingUnverifiedFields.join(', ')}). Confirm hone tak BUY blocked hai.`
+          : `${record.symbol} safety/strategy gate se SKIP hua hai (${evaluated.rejectionTags.slice(0, 3).join(' · ') || 'Filter fail'}). Trap avoid karein.`;
+
+  // Direct deterministic mapping (no legacy mismatched aliases)
+  const circuitPass = rulePass('safety_circuit_band', true);
+  const liquidityPass = rulePass('safety_liquidity', true);
+  const asmGsmPass = rulePass('safety_asm_gsm_t2t', true);
+  const dilutionPass = rulePass('safety_dilution', true);
+  const marketCapPass = rulePass('safety_mcap', true);
+  const gapUpPass = rulePass('safety_gap_up', true);
+  const timingPass = opts?.timingPass ?? rulePass('timing_entry_window_closed', true);
+  const preRallyAndRsiPass =
+    record.eventType === 'BUYBACK'
+      ? rulePass('bb_pre_rally_vol', false)
+      : rulePass('sb_pre_rally', false);
 
   return {
     stock_info: {
@@ -1228,7 +1564,9 @@ export function buildEventV2DecisionJson(
         record.eventType === 'BUYBACK'
           ? record.offerType === 'OPEN_MARKET'
             ? 'OPEN_MARKET'
-            : 'TENDER_OFFER'
+            : record.offerType === 'TENDER'
+              ? 'TENDER_OFFER'
+              : 'UNKNOWN'
           : 'NA',
       promoter_participating:
         record.eventType === 'BUYBACK'
@@ -1242,34 +1580,25 @@ export function buildEventV2DecisionJson(
         opts?.recordDateConfirmed === false ? 'TBA' : record.tMinus1ExitDate || 'TBA',
       combined_dilution_red_flag: Boolean(record.combinedDilutionRedFlag),
     },
+    safety_gate_audit: {
+      circuit_pass: circuitPass,
+      liquidity_pass: liquidityPass,
+      asm_gsm_pass: asmGsmPass,
+      dilution_pass: dilutionPass,
+      market_cap_pass: marketCapPass,
+      gap_up_pass: gapUpPass,
+      timing_t_minus_2_pass: timingPass,
+      pre_rally_and_rsi_pass: preRallyAndRsiPass,
+      missing_unverified_fields: evaluated.missingUnverifiedFields,
+    },
     universal_7_filters_audit: {
-      f1_circuit_and_gap_pass:
-        record.eventType === 'BUYBACK'
-          ? rulePass('bb_ticket_price', false)
-          : rulePass('sb_price_max_300', false),
-      f2_liquidity_5cr_pass:
-        record.eventType === 'BUYBACK'
-          ? rulePass('bb_pre_rally_vol', false)
-          : rulePass('sb_volume_spike', false),
-      f3_ema_and_rsi_55_78_pass:
-        record.eventType === 'BUYBACK'
-          ? rulePass('bb_pre_rally_vol', false)
-          : rulePass('sb_pre_rally', false),
-      f4_pledge_profit_asm_pass:
-        record.eventType === 'BUYBACK'
-          ? rulePass('bb_route', false)
-          : rulePass('sb_quality_roe', false),
-      f5_timing_t_minus_2_pass: opts?.timingPass ?? rulePass('timing_entry_window_closed', true),
-      f6_mcap_500cr_and_delivery_40pct_pass:
-        record.eventType === 'BUYBACK'
-          ? rulePass('bb_spread', false)
-          : record.eventType === 'SPLIT'
-            ? rulePass('sp_ratio', false)
-            : rulePass('bn_ratio', false),
-      f7_pre_15d_runup_under_25pct_pass:
-        record.eventType === 'BUYBACK'
-          ? rulePass('bb_pre_rally_vol', false)
-          : rulePass('sb_pre_rally', false),
+      f1_circuit_and_gap_pass: circuitPass && gapUpPass,
+      f2_liquidity_5cr_pass: liquidityPass,
+      f3_ema_and_rsi_55_78_pass: preRallyAndRsiPass,
+      f4_pledge_profit_asm_pass: asmGsmPass && dilutionPass,
+      f5_timing_t_minus_2_pass: timingPass,
+      f6_mcap_500cr_and_delivery_40pct_pass: marketCapPass,
+      f7_pre_15d_runup_under_25pct_pass: preRallyAndRsiPass,
       missing_unverified_fields: evaluated.missingUnverifiedFields,
     },
     strategy_specific_filters_pass: strategyPass,
@@ -1481,8 +1810,8 @@ export function exportLedgerToCsv(trades: EvaluatedEventTrade[]): string {
     'Quantity',
     'Capital Deployed (INR)',
     'Gross P&L (INR)',
-    'Statutory Cost, STT & Slippage 0.35% (INR)',
-    'STCG Tax 20% (INR)',
+    'Statutory Cost, STT & Slippage 0.45% (INR)',
+    'STCG Tax 20.8% (INR)',
     'Net ROI % (After Tax & Slippage)',
     'Net P&L (INR)',
     'Failed Rules',
@@ -1499,7 +1828,7 @@ export function exportLedgerToCsv(trades: EvaluatedEventTrade[]): string {
       t.record.stockName,
       t.record.symbol,
       eventTypeLabel(t.record.eventType),
-      t.record.announceDate,
+      t.record.announceDate || 'N/A',
       t.record.buyDate,
       t.record.tMinus1ExitDate,
       t.holdingCalendarDays,

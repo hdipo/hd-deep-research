@@ -13,6 +13,8 @@ export interface MarketEventItem {
   symbol: string;
   companyName: string;
   scripCode?: string;
+  isin?: string;
+  series?: string;
   isNifty500: boolean;
   category: MarketEventCategory;
   categoryLabel: string;

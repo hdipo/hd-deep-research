@@ -75,11 +75,11 @@ export function buildRejectReasonHinglishMap(
     LOW_LIQUIDITY: `Daily turnover ₹${cfg.MIN_TURNOVER_SKIP_CR} Cr minimum se kam tha, liquidity guard me ruk gaya.`,
     PRICED_IN: `Stock pehle hi news ki direction me chal chuka tha (${cfg.PRICED_IN_GAP_ATR_MULT}x ATR / ${cfg.TEN_DAY_LOOKBACK_DAYS}-din guard), chase nahi kiya.`,
     NEWS_IGNORED: `News ke baad price ulta chala (${Math.abs(cfg.NEWS_IGNORED_DROP_PCT)}%+ opposite move), isliye entry nahi.`,
-    LEVELS_OR_RR_FAILED: `Path-clear ya minimum R:R 1:${cfg.MIN_REAL_RR} pura nahi hua, isliye call lock nahi hui.`,
-    DATA_MISSING: 'Zaroori price, ATR ya pre-open data nahi mila, bina data ke call nahi banayi.',
+    LEVELS_OR_RR_FAILED: `5m exhaustion, path-clear ya R:R (trigger >= 1:${cfg.MIN_REAL_RR}, limit >= 1:${cfg.MIN_LIMIT_REAL_RR}) pura nahi hua, isliye call lock nahi hui.`,
+    DATA_MISSING: 'Zaroori 09:15–09:20 5m candle, ATR ya price data nahi mila, bina data ke call nahi banayi.',
     FALLBACK_NOT_LOCKED: `${fallbackTime} IST tak call lock nahi ho payi, isliye active list se hata di gayi.`,
-    MISSED_MOVE: `Price locked Static Entry Range (±${cfg.TRIGGER_CHASE_MAX_ATR_MULT}x ATR) me aaye bina aage nikal gaya, chase nahi kiya.`,
-    NOT_TRIGGERED: `Poore session (09:15–15:15) Static Entry Range touch nahi hui (OUT_OF_RANGE / SKIPPED_CAP).`,
+    MISSED_MOVE: `Price SL-Limit buffer (±${cfg.SL_LIMIT_BUFFER_ATR_MULT}x ATR) ke bahar nikal gaya, chase nahi kiya.`,
+    NOT_TRIGGERED: `Entry window (${formatIstMinutes24h(cfg.ENTRY_WINDOW_START_MIN)}–${entryEnd} IST) me SL-Limit trigger nahi hua (OUT_OF_RANGE / SKIPPED_CAP / KILL_SWITCH).`,
     CROSS_TAB_DUPLICATE: 'Stock aaj ki Morning list me pehle se tha, duplicate nahi banaya.',
     OTHER: 'Filter shart poori nahi hui, isliye aaj entry nahi.',
   };
@@ -110,18 +110,18 @@ export function classifyRejectReasonToWaitInfo(
   else if (/SELL blocked on cash-only/i.test(r)) code = 'SELL_NON_FNO';
   else if (/Score\s+[\d.]+\s*<|Score\s*<|Live score\s*</i.test(r)) code = 'LOW_SCORE';
   else if (/Outside Stage 1|shortlist cap/i.test(r)) code = 'STAGE1_CAP';
-  else if (/top-10|morning lock cap|Exceeded morning/i.test(r)) code = 'MORNING_CAP';
+  else if (/top-10|top-4|morning lock cap|Exceeded morning|Sector cap reached/i.test(r)) code = 'MORNING_CAP';
   else if (/Market Regime Guard/i.test(r)) code = 'MARKET_REGIME_GUARD';
   else if (/ASM\/GSM|T2T|circuit-locked/i.test(r)) code = 'SAFETY_SURVEILLANCE';
   else if (/Daily turnover/i.test(r)) code = 'LOW_LIQUIDITY';
   else if (/PRICED_IN|already moved|already dropped|partly priced/i.test(r)) code = 'PRICED_IN';
   else if (/NEWS_IGNORED/i.test(r)) code = 'NEWS_IGNORED';
-  else if (/path-clear|R:R|intraday levels|Live levels/i.test(r)) code = 'LEVELS_OR_RR_FAILED';
-  else if (/DATA_MISSING|Missing required/i.test(r)) code = 'DATA_MISSING';
-  else if (/09:16 cleanup|not locked in pre-open/i.test(r)) code = 'FALLBACK_NOT_LOCKED';
+  else if (/5m Exhaustion|path-clear|R:R|intraday levels|Live levels|Limit fill R:R/i.test(r)) code = 'LEVELS_OR_RR_FAILED';
+  else if (/DATA_MISSING|Missing required|Missing completed/i.test(r)) code = 'DATA_MISSING';
+  else if (/09:16 cleanup|09:23 cleanup|not locked in|lock window miss/i.test(r)) code = 'FALLBACK_NOT_LOCKED';
   else if (/Trigger chase guard|spike already covered|MISSED_MOVE/i.test(r)) code = 'MISSED_MOVE';
-  else if (/was not triggered|never triggered|NOT_TRIGGERED/i.test(r)) code = 'NOT_TRIGGERED';
-  else if (/verified category|rumor|board meeting|filler|unverified|no clear/i.test(r)) {
+  else if (/was not triggered|never triggered|NOT_TRIGGERED|OUT_OF_RANGE|SKIPPED_KILL_SWITCH|SKIPPED_CAP/i.test(r)) code = 'NOT_TRIGGERED';
+  else if (/AI_UNVERIFIED|AI_FILTER|verified category|rumor|board meeting|filler|unverified|no clear/i.test(r)) {
     code = 'UNVERIFIED_OR_NOISE';
   }
 
@@ -270,7 +270,7 @@ export function getLifecycleCardGuidanceTextV2(params: {
   const { call, serverMinutesIst } = params;
 
   if (call.status === 'WATCHLIST') {
-    return 'Pending 09:12 — Pre-open price ke baad 09:12–09:14 IST par levels lock honge.';
+    return 'Pending 09:20 — 09:15–09:20 5m candle complete hote hi 09:20 IST par SL-Limit levels lock honge.';
   }
 
   if (call.status === 'TRIGGERED') {
@@ -287,17 +287,14 @@ export function getLifecycleCardGuidanceTextV2(params: {
   }
 
   if (call.status === 'PENDING') {
-    if (
-      serverMinutesIst >= cfg.STAGE2_LOCK_START_MIN &&
-      serverMinutesIst < cfg.ENTRY_WINDOW_START_MIN
-    ) {
-      return `09:14 Final Locked — ${formatIstMinutes24h(cfg.ENTRY_WINDOW_START_MIN)} market open par Static Entry Range active hogi.`;
+    if (serverMinutesIst < cfg.ENTRY_WINDOW_START_MIN) {
+      return `09:20 IST par SL-Limit levels lock honge (${formatIstMinutes24h(cfg.ENTRY_WINDOW_START_MIN)}–${formatIstMinutes24h(cfg.ENTRY_WINDOW_END_MIN)} window).`;
     }
     if (
       serverMinutesIst >= cfg.ENTRY_WINDOW_START_MIN &&
-      serverMinutesIst < cfg.HARD_EXIT_MIN
+      serverMinutesIst < cfg.ENTRY_WINDOW_END_MIN
     ) {
-      return `Static Entry Range (${formatIstMinutes24h(cfg.ENTRY_WINDOW_START_MIN)}–${formatIstMinutes24h(cfg.HARD_EXIT_MIN)}) live chal rahi hai.`;
+      return `SL-Limit Entry Window (${formatIstMinutes24h(cfg.ENTRY_WINDOW_START_MIN)}–${formatIstMinutes24h(cfg.ENTRY_WINDOW_END_MIN)} IST) active hai — Set & Forget order lagao.`;
     }
   }
 
@@ -361,15 +358,28 @@ export function computeEntryOnlyLedgerMetricsV2(
       ? r2(rrSamples.reduce((acc, v) => acc + v, 0) / rrSamples.length)
       : null;
 
+  const resolveCostR = (c: NewsIntradayCall): number =>
+    typeof c.costR === 'number' && Number.isFinite(c.costR) && c.costR > 0
+      ? c.costR
+      : c.tag === 'LOW LIQUIDITY'
+        ? cfg.COST_R_LOW_LIQUIDITY
+        : cfg.COST_R_LIQUID;
+
+  const avgCostR =
+    triggeredCount > 0
+      ? r2(triggeredDecided.reduce((acc, c) => acc + resolveCostR(c), 0) / triggeredCount)
+      : cfg.COST_R;
+
   const breakEvenWinRate =
-    avgRR !== null ? r2(((1 + cfg.COST_R) / (1 + avgRR)) * 100) : null;
+    avgRR !== null ? r2(((1 + avgCostR) / (1 + avgRR)) * 100) : null;
 
   const netRValues = triggeredDecided.map((c) => {
+    const cCost = resolveCostR(c);
     if (typeof c.netR === 'number' && Number.isFinite(c.netR)) return c.netR;
-    if (typeof c.grossR === 'number' && Number.isFinite(c.grossR)) return r2(c.grossR - cfg.COST_R);
-    if (c.status === 'TARGET_HIT' && typeof c.rr === 'number') return r2(c.rr - cfg.COST_R);
-    if (c.status === 'SL_HIT') return r2(-1 - cfg.COST_R);
-    return r2(-cfg.COST_R);
+    if (typeof c.grossR === 'number' && Number.isFinite(c.grossR)) return r2(c.grossR - cCost);
+    if (c.status === 'TARGET_HIT' && typeof c.rr === 'number') return r2(c.rr - cCost);
+    if (c.status === 'SL_HIT') return r2(-1 - cCost);
+    return r2(-cCost);
   });
 
   const netR = r2(netRValues.reduce((acc, v) => acc + v, 0));
@@ -385,6 +395,7 @@ export function computeEntryOnlyLedgerMetricsV2(
   const skipCounts = {
     outOfRange: calls.filter((c) => c.status === 'OUT_OF_RANGE').length,
     skippedCap: calls.filter((c) => c.status === 'SKIPPED_CAP').length,
+    skippedKillSwitch: calls.filter((c) => c.status === 'SKIPPED_KILL_SWITCH').length,
     slTouchedPreEntry: calls.filter((c) => c.status === 'SL_TOUCHED_PRE_ENTRY').length,
     targetTouchedPreEntry: calls.filter((c) => c.status === 'TARGET_TOUCHED_PRE_ENTRY').length,
     circuitAtEntry: calls.filter((c) => c.status === 'CIRCUIT_AT_ENTRY').length,
@@ -395,6 +406,7 @@ export function computeEntryOnlyLedgerMetricsV2(
   skipCounts.totalSkipped =
     skipCounts.outOfRange +
     skipCounts.skippedCap +
+    skipCounts.skippedKillSwitch +
     skipCounts.slTouchedPreEntry +
     skipCounts.targetTouchedPreEntry +
     skipCounts.circuitAtEntry +
@@ -416,7 +428,7 @@ export function computeEntryOnlyLedgerMetricsV2(
     avgR,
     netR,
     breakEvenWinRate,
-    costR: cfg.COST_R,
+    costR: avgCostR,
     skipCounts,
   };
 }

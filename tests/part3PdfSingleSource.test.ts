@@ -27,7 +27,7 @@ test('3.1: Flag PDF_V2_SINGLE_SOURCE_ENABLED defaults OFF', () => {
   assert.equal(isPdfV2SingleSourceEnabled('true'), true);
 });
 
-test('3.2: Top 4 boxes have clean single-line value + smaller sub-line (LOCK WINDOW & 09:15 ENTRY & CAPS exact)', () => {
+test('3.2: Top 4 boxes have clean single-line value + smaller sub-line (LOCK WINDOW & SL-LIMIT & CAPS exact)', () => {
   const { spec, renderedLines } = renderNewsDeskRulesV2PdfDocument(NEWS_DESK_CONFIG, {
     datePart: '2026-06-15',
     generatedLabel: 'Generated: 15 Jun 2026 IST',
@@ -36,12 +36,12 @@ test('3.2: Top 4 boxes have clean single-line value + smaller sub-line (LOCK WIN
 
   const lockBox = spec.highlights.find((h) => h.label === 'LOCK WINDOW');
   assert.ok(lockBox);
-  assert.equal(lockBox?.value, '09:12-09:14');
-  assert.equal(lockBox?.subValue, 'fallback 09:15');
+  assert.equal(lockBox?.value, '09:20-09:23');
+  assert.equal(lockBox?.subValue, 'cleanup 09:23');
 
-  const entryBox = spec.highlights.find((h) => h.label === '09:15 ENTRY & CAPS');
+  const entryBox = spec.highlights.find((h) => h.label === 'SL-LIMIT & CAPS');
   assert.ok(entryBox);
-  assert.equal(entryBox?.value, '09:15-15:15');
+  assert.equal(entryBox?.value, '09:20-11:30');
   assert.equal(entryBox?.subValue, 'max 4 | <=2.0% | 2/sec');
 
   // Every highlight value and subValue stays on 1 clean line with zero newline/brackets mixed into value
@@ -68,7 +68,7 @@ test('3.3: Point 2 & Point 4 exact Hinglish sentences + every rule has a Hinglis
   const point2 = spec.rules[1];
   assert.ok(
     point2.simpleNote?.includes(
-      '9:15 AM par bachi calls 9:15 ke open price se lock hoti hain; phir bhi jo lock na ho wo hat jati hain.'
+      '9:20 se 9:23 AM ke beech 9:15 ke baad bani pehli 5m candle se top 4 calls lock hoti hain; 9:23 AM par jo lock na ho wo hat jati hain.'
     ),
     `Unexpected Point 2 note: ${point2.simpleNote}`
   );
@@ -76,7 +76,7 @@ test('3.3: Point 2 & Point 4 exact Hinglish sentences + every rule has a Hinglis
   const point4 = spec.rules[3];
   assert.ok(
     point4.simpleNote?.includes(
-      'Pichle 10 din me stock news ki direction me pehle hi 2x ATR se zyada chal chuka ho to chhod do; 1x-2x ATR ho to sirf score 8+ par lo.'
+      'Pichle 10 din me stock news ki direction me pehle hi 2x ATR se zyada chal chuka ho to chhod do; 1x-2x ATR ho to sirf score 7.8+ par lo.'
     ),
     `Unexpected Point 4 note: ${point4.simpleNote}`
   );
@@ -195,8 +195,8 @@ test('3.5: Mutated config propagates 100% into PDF (proves ZERO hardcoded number
   const fullText = renderedLines.join(' ');
 
   assert.equal(spec.highlights[1].value, '09:13-09:15');
-  assert.equal(spec.highlights[1].subValue, 'fallback 09:18');
-  assert.equal(spec.highlights[2].value, '09:15-15:15');
+  assert.equal(spec.highlights[1].subValue, 'cleanup 09:18');
+  assert.equal(spec.highlights[2].value, '09:20-11:30');
   assert.equal(spec.highlights[2].subValue, 'max 5 | <=2.5% | 3/sec');
   assert.equal(spec.highlights[3].subValue, '120d TTL | 0.2R cost');
 

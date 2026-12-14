@@ -58,6 +58,8 @@ function mergeLiveBseItems(prev: FutureRadarItem[], liveItems: FutureRadarItem[]
       exchange: match.record.exchange,
       scripCode: match.record.bseScripCode,
       isin: match.record.isin,
+      prevClose: match.livePrevClose,
+      dayChangePct: match.liveDayChangePct,
       gapPct: match.record.entryDayGapUpPct,
       aboveEma20: match.record.aboveEma20,
       aboveEma50: match.record.aboveEma50,
@@ -69,14 +71,26 @@ function mergeLiveBseItems(prev: FutureRadarItem[], liveItems: FutureRadarItem[]
       volumeMultiple: match.record.announcementVolumeMultiple,
       closeInTop30PctRange: match.record.closeInTop30PctRange,
       upperCircuitLocked: match.record.upperCircuitLocked,
+      priceBandPct: match.record.priceBandPct ?? null,
       marketCapCr: match.record.marketCapCr,
       avgDelivery5dPct: match.record.avgDelivery5dPct,
       preAnnounce15dReturnPct: match.record.preAnnounce15dReturnPct,
       asmGsmFlag: match.record.asmGsmFlag,
+      asmGsmDetail: match.record.asmGsmDetail ?? null,
+      asmStageLabel: match.record.asmStageLabel ?? null,
+      gsmStageLabel: match.record.gsmStageLabel ?? null,
+      irpFlag: match.record.irpFlag ?? null,
+      bseGroup: match.record.bseGroup ?? null,
+      tradingSeries: match.record.tradingSeries ?? null,
+      isTradeToTrade: match.record.isTradeToTrade ?? null,
       roePct: match.record.roePct,
       netProfitPositive: match.record.netProfitPositive,
+      operatingCashflowCr: match.record.operatingCashflowCr ?? null,
+      operatingCashflowPositive: match.record.operatingCashflowPositive ?? null,
       yoyGrowthPositive: match.record.yoyGrowthPositive,
       healthyFreeReserves: match.record.healthyFreeReserves,
+      combinedDilutionRedFlag: match.record.combinedDilutionRedFlag ?? null,
+      combinedDilutionDetail: match.record.combinedDilutionDetail ?? null,
       boardMeetingDate: match.record.boardMeetingDate ?? null,
       finalApprovalDate: match.record.finalApprovalDate ?? null,
       boardMeetingPrice: match.record.boardMeetingPrice ?? null,
@@ -89,15 +103,19 @@ function mergeLiveBseItems(prev: FutureRadarItem[], liveItems: FutureRadarItem[]
           ? match.record.buybackPrice
           : null,
       buybackOfferType:
-        match.record.eventType === 'BUYBACK' && match.record.offerType
+        match.record.eventType === 'BUYBACK' &&
+        (match.record.offerType === 'TENDER' || match.record.offerType === 'OPEN_MARKET')
           ? match.record.offerType
           : null,
     });
 
-    // Preserve newly discovered Filing PDF URL or official Buyback Offer Price if missing locally
+    // Preserve newly discovered Filing PDF URL, real Announce Date, or official Buyback Offer Price if missing locally
     const nextRec = { ...patched.record };
     if (!nextRec.sourceFilingUrl && match.record.sourceFilingUrl) {
       nextRec.sourceFilingUrl = match.record.sourceFilingUrl;
+    }
+    if (!nextRec.announceDate && match.record.announceDate) {
+      nextRec.announceDate = match.record.announceDate;
     }
     if (
       nextRec.eventType === 'BUYBACK' &&
@@ -179,6 +197,27 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
       initializedDefaults: true,
     });
   }, [config, radarItems]);
+
+  // Stamp exact date when a stock first passes the filter into BUY / Upcoming list
+  useEffect(() => {
+    const todayIso = getTodayIso();
+    let changed = false;
+    const stamped = radarItems.map((it) => {
+      if (it.passedDate) return it;
+      const ev = evaluateRadarItem(it, config, todayIso);
+      if (ev.evaluated.status === 'PASS' || ev.evaluated.status === 'PRE_WATCHLIST') {
+        changed = true;
+        const createdIso = /^\d{4}-\d{2}-\d{2}/.test(it.createdAt || '')
+          ? it.createdAt.slice(0, 10)
+          : todayIso;
+        return { ...it, passedDate: createdIso || todayIso };
+      }
+      return it;
+    });
+    if (changed) {
+      setRadarItems(stamped);
+    }
+  }, [radarItems, config]);
 
   // Sync live NSE/BSE prices, V2 Technicals/Fundamentals & Market Regime
   const syncLivePricesForItems = async (targetItems: FutureRadarItem[], showToast: boolean) => {
@@ -434,10 +473,12 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
   ): Promise<EventV2DecisionJson | null> => {
     setAiAuditingIds((prev) => ({ ...prev, [item.id]: true }));
     try {
+      const deterministicEval = evaluateRadarItem(item, config, getTodayIso());
       const { decision: result, auditedAt } = await runEventV2AiAuditRequest({
         payload: {
           record: item.record,
           config,
+          safety_gate_audit: deterministicEval.v2DecisionJson.safety_gate_audit,
         },
         filingText,
         remoteApiBaseUrl,
@@ -460,6 +501,18 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
           }
           if (typeof result.extracted_event_details.promoter_participating === 'boolean') {
             nextRec.promoterParticipating = result.extracted_event_details.promoter_participating;
+          }
+          if (
+            nextRec.eventType === 'BUYBACK' &&
+            (result.extracted_event_details.buyback_route === 'TENDER_OFFER' ||
+              result.extracted_event_details.buyback_route === 'OPEN_MARKET')
+          ) {
+            nextRec.offerType =
+              result.extracted_event_details.buyback_route === 'TENDER_OFFER'
+                ? 'TENDER'
+                : 'OPEN_MARKET';
+            nextRec.sebiRetailQuotaApplicable =
+              result.extracted_event_details.buyback_route === 'TENDER_OFFER';
           }
           if (
             nextRec.eventType === 'BUYBACK' &&

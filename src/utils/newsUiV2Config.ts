@@ -75,14 +75,14 @@ export function getNewsUiV2StatusStyle(status: NewsIntradayStatus): UiV2StatusSt
       };
     case 'WATCHLIST':
       return {
-        label: 'WATCH · 09:12',
+        label: 'WATCH · 09:20',
         semanticColor: 'yellow',
         badgeClasses:
           'bg-amber-100 text-amber-950 border border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800',
       };
     case 'PENDING':
       return {
-        label: 'READY · 09:15',
+        label: 'SL-LIMIT 09:20',
         semanticColor: 'yellow',
         badgeClasses:
           'bg-amber-100 text-amber-950 border border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800',
@@ -121,6 +121,13 @@ export function getNewsUiV2StatusStyle(status: NewsIntradayStatus): UiV2StatusSt
         semanticColor: 'yellow',
         badgeClasses:
           'bg-slate-100 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
+      };
+    case 'SKIPPED_KILL_SWITCH':
+      return {
+        label: 'KILL SWITCH',
+        semanticColor: 'red',
+        badgeClasses:
+          'bg-red-100 text-red-900 border border-red-300 dark:bg-red-950/70 dark:text-red-200 dark:border-red-800',
       };
     case 'RR_FAILED_AT_ENTRY':
       return {
@@ -165,7 +172,7 @@ export function formatNewsCardLevelV2(
   call: Pick<NewsIntradayCall, 'status'>,
   value: number | null | undefined
 ): string {
-  if (call.status === 'WATCHLIST') return '09:12';
+  if (call.status === 'WATCHLIST') return '09:20';
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     return 'DATA NOT AVAILABLE';
   }

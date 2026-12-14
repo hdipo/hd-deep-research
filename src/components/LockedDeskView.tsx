@@ -888,7 +888,15 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
 
         {/* Compact Market Regime + Sync + Cloud Lock Strip */}
         <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-          {reportV2Active ? (
+          {data?.marketRegime === 'REGIME_UNKNOWN' ? (
+            <div className="flex items-center gap-1.5 min-w-0 text-amber-800 dark:text-amber-300 font-semibold">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="leading-snug truncate">
+                {data?.marketNote ||
+                  `Benchmark regime unavailable (REGIME_UNKNOWN) — new ${isSwing ? 'Swing' : 'Long Term'} discovery paused (fail-closed).`}
+              </span>
+            </div>
+          ) : reportV2Active ? (
             <div className="min-w-0">
               <MarketLineBannerV2
                 line={formatMarketLineV2(data?.benchRet1M)}
@@ -1185,9 +1193,37 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                             </div>
                           </div>
                         ) : (
-                          <div className="mt-0.5 text-[10px] font-medium text-slate-400 dark:text-slate-500">
-                            Entry nahi li ({call.daysHeld}d)
-                          </div>
+                          (() => {
+                            const entryMovePct =
+                              refMid > 0 && displayPrice > 0
+                                ? ((displayPrice - refMid) / refMid) * 100
+                                : call.liveReturnPct;
+                            const moveUp = entryMovePct >= 0;
+                            return (
+                              <div className="mt-0.5 space-y-0.5">
+                                <div
+                                  className={`inline-flex items-center justify-end gap-0.5 text-xs font-bold tabular-nums ${
+                                    moveUp
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-red-600 dark:text-red-400'
+                                  }`}
+                                >
+                                  {moveUp ? (
+                                    <TrendingUp className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <TrendingDown className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{fmtSignedPct(entryMovePct)}</span>
+                                  <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500 ml-0.5">
+                                    ({call.daysHeld}d)
+                                  </span>
+                                </div>
+                                <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                  Entry se {moveUp ? 'upar' : 'neeche'}
+                                </div>
+                              </div>
+                            );
+                          })()
                         )
                       ) : (
                         <div
@@ -1299,6 +1335,53 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                       </div>
                     )
                   )}
+                  {call.section === 'long_term' &&
+                    call.thesisStatus === 'FUNDAMENTAL_BREAK' && (
+                      <div className="rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/45 px-2.5 py-1.5 text-[11px] leading-snug text-red-900 dark:text-red-200 space-y-0.5 text-left">
+                        <div className="flex items-center gap-1.5 font-bold">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>FUNDAMENTAL BREAK · EXIT SUGGESTED (90d Audit)</span>
+                        </div>
+                        {call.fundamentalBreakReasons && call.fundamentalBreakReasons.length > 0 && (
+                          <div className="opacity-95 text-[10.5px]">
+                            {call.fundamentalBreakReasons.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                  {call.section === 'long_term' &&
+                    (typeof call.cfoToPatRatio === 'number' ||
+                      call.cfoMissingFlag ||
+                      call.valuationStretchedFlag) && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                        {typeof call.cfoToPatRatio === 'number' && (
+                          <span>CFO/PAT {call.cfoToPatRatio.toFixed(2)}x</span>
+                        )}
+                        {call.cfoMissingFlag && (
+                          <span className="text-amber-700 dark:text-amber-400">
+                            CFO N/A (Review)
+                          </span>
+                        )}
+                        {call.valuationStretchedFlag && (
+                          <span className="text-amber-700 dark:text-amber-400">
+                            Valuation Stretched
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  {call.section === 'swing' &&
+                    (call.earningsDateMissingFlag || call.nextEarningsDateIso) && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                        {call.earningsDateMissingFlag ? (
+                          <span className="text-amber-700 dark:text-amber-400">
+                            Earnings Date N/A (Review)
+                          </span>
+                        ) : call.nextEarningsDateIso ? (
+                          <span>Next Results: {call.nextEarningsDateIso}</span>
+                        ) : null}
+                      </div>
+                    )}
                 </button>
 
                 {/* Compact 2x2 Levels Box */}
@@ -1320,8 +1403,15 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                   </div>
 
                   <div className="px-2 py-1.5">
-                    <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
-                      Stoploss
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                      <span>Stoploss</span>
+                      {!call.isClosed &&
+                        typeof call.activeTrailingSl === 'number' &&
+                        call.activeTrailingSl > call.stopLoss && (
+                          <span className="text-[9.5px] font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                            Trail {fmtPrice(call.activeTrailingSl, call.currency)}
+                          </span>
+                        )}
                     </div>
                     <div className="mt-0.5 flex items-baseline gap-1 tabular-nums whitespace-nowrap">
                       <span className="text-[12px] font-bold text-red-600 dark:text-red-400">
@@ -1402,6 +1492,15 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                         </strong>{' '}
                         {call.closedReason}
                       </div>
+                      {typeof call.netReturnPct === 'number' && (
+                        <div className="text-[10.5px] font-semibold opacity-95 tabular-nums">
+                          Net Return (after {(call.deliveryCostPct ?? 0.45).toFixed(2)}% delivery cost):{' '}
+                          {fmtSignedPct(call.netReturnPct)}
+                          {typeof call.netR === 'number'
+                            ? ` · Net ${call.netR >= 0 ? '+' : ''}${call.netR.toFixed(2)}R`
+                            : ''}
+                        </div>
+                      )}
                       {isManualClosed && (
                         <div
                           className={`text-[10.5px] font-semibold ${
@@ -1421,10 +1520,28 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
 
                 {!call.isClosed && call.status === 'TARGET_1_HIT' && (() => {
                   const t1Time = fmtIstHitTime(call.t1HitAt);
+                  const usesBreakevenTrail =
+                    call.section === 'long_term' ||
+                    call.swingPolicyVersion === 'v2' ||
+                    (typeof call.activeTrailingSl === 'number' &&
+                      call.activeTrailingSl >= call.entryPriceRef);
+                  const fallbackSl = usesBreakevenTrail
+                    ? Math.round(call.entryPriceRef * 1.005 * 100) / 100
+                    : Math.round(
+                        (call.stopLoss + 0.5 * (call.entryPriceRef - call.stopLoss)) * 100
+                      ) / 100;
+                  const displayTrailSl =
+                    typeof call.activeTrailingSl === 'number' &&
+                    call.activeTrailingSl > call.stopLoss
+                      ? call.activeTrailingSl
+                      : fallbackSl;
                   return (
                     <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 px-2.5 py-2 text-[11.5px] text-emerald-900 dark:text-emerald-200 font-medium leading-snug">
                       T1 hit ({call.t1HitDateLabel}
-                      {t1Time ? `, ${t1Time}` : ''}) — 30% profit book karke SL ko 50% upar Entry ki taraf ({fmtPrice(Math.round((call.stopLoss + 0.5 * (call.entryPriceRef - call.stopLoss)) * 100) / 100, call.currency)}) par trail rakhein.
+                      {t1Time ? `, ${t1Time}` : ''}) —{' '}
+                      {usesBreakevenTrail
+                        ? `30% profit book karke SL ko Breakeven + Charges (${fmtPrice(displayTrailSl, call.currency)}) par trail rakhein.`
+                        : `30% profit book karke SL ko 50% upar Entry ki taraf (${fmtPrice(displayTrailSl, call.currency)}) par trail rakhein.`}
                     </div>
                   );
                 })()}
@@ -1487,6 +1604,25 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
           })}
         </div>
       )}
+
+      {/* SEBI Retail Research Compliance Footer (Swing & Long Term Desks) */}
+      <footer className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400 space-y-0.5">
+        <div className="font-semibold text-slate-700 dark:text-slate-300">
+          {data?.complianceDisclaimer ||
+            'Rule-Based Quantitative Model / Educational Research Output — Not SEBI-Registered Investment Advice'}
+        </div>
+        <div className="text-[10.5px] opacity-90">
+          {data?.dataSourceNote ||
+            'Data Source: NSE/BSE Official Surveillance + Yahoo Finance Market Feeds'}
+          {data?.syncedAt ? ` · Last Synced: ${fmtCallDateTimeIst(data.syncedAt)}` : ''}
+          {typeof summary?.avgNetReturnPct === 'number'
+            ? ` · Avg Closed Net Return (after ${(summary.deliveryCostPct ?? 0.45).toFixed(2)}% cost): ${fmtSignedPct(summary.avgNetReturnPct)}`
+            : ''}
+          {typeof summary?.expectancyR === 'number'
+            ? ` · Expectancy: ${summary.expectancyR >= 0 ? '+' : ''}${summary.expectancyR.toFixed(2)}R`
+            : ''}
+        </div>
+      </footer>
 
       {/* Full Call Reason & Research Sheet / Modal */}
       {selectedCall && (
@@ -1650,6 +1786,33 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                       </div>
                     )}
 
+                    {selectedCall.section === 'long_term' &&
+                      selectedCall.thesisStatus === 'FUNDAMENTAL_BREAK' && (
+                        <div className="rounded-2xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/45 px-3.5 py-2.5 text-xs text-red-900 dark:text-red-200 space-y-1">
+                          <div className="flex items-center gap-1.5 font-bold">
+                            <AlertTriangle className="w-4 h-4 shrink-0" />
+                            <span>FUNDAMENTAL BREAK · 90-Day Periodic Re-Audit</span>
+                          </div>
+                          {selectedCall.fundamentalBreakReasons &&
+                            selectedCall.fundamentalBreakReasons.length > 0 && (
+                              <ul className="list-disc pl-4 text-[11px] space-y-0.5 opacity-95">
+                                {selectedCall.fundamentalBreakReasons.map((reason, idx) => (
+                                  <li key={idx}>{reason}</li>
+                                ))}
+                              </ul>
+                            )}
+                          {typeof selectedCall.activeTrailingSl === 'number' &&
+                            selectedCall.activeTrailingSl > selectedCall.stopLoss && (
+                              <div className="text-[11px] font-semibold">
+                                Active Tightened Trailed SL:{' '}
+                                {fmtPrice(selectedCall.activeTrailingSl, selectedCall.currency)}{' '}
+                                (Locked original SL remains{' '}
+                                {fmtPrice(selectedCall.stopLoss, selectedCall.currency)})
+                              </div>
+                            )}
+                        </div>
+                      )}
+
                     {/* Section 1: Live Price & Exact Price Levels */}
                     <div className="rounded-2xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-3">
                       <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/70 dark:border-slate-800">
@@ -1679,14 +1842,35 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                                 </div>
                               </>
                             ) : (
-                              <>
-                                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                  Live P&amp;L
-                                </div>
-                                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                                  {selEnteredPnlV2.baseLabel}
-                                </div>
-                              </>
+                              (() => {
+                                const selEntryRef =
+                                  selectedCall.entryPriceRef ||
+                                  (selectedCall.entryMin + selectedCall.entryMax) / 2;
+                                const selMovePct =
+                                  selEntryRef > 0 && selDisplayPrice > 0
+                                    ? ((selDisplayPrice - selEntryRef) / selEntryRef) * 100
+                                    : selectedCall.liveReturnPct;
+                                const selMoveUp = selMovePct >= 0;
+                                return (
+                                  <>
+                                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                      Entry se {selMoveUp ? 'Upar' : 'Neeche'} ({selectedCall.daysHeld}d)
+                                    </div>
+                                    <div
+                                      className={`text-base font-extrabold tabular-nums ${
+                                        selMoveUp
+                                          ? 'text-emerald-700 dark:text-emerald-400'
+                                          : 'text-red-600 dark:text-red-400'
+                                      }`}
+                                    >
+                                      {fmtSignedPct(selMovePct)}
+                                    </div>
+                                    <div className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                                      {selEnteredPnlV2.baseLabel}
+                                    </div>
+                                  </>
+                                );
+                              })()
                             )
                           ) : (
                             <>

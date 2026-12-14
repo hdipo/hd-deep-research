@@ -349,11 +349,11 @@ function runProRulesLogicChecks(): AuditCheckItem[] {
     });
   }
 
-  // 4. Master Spec v3.1.1: NSE Holiday Calendar, 2-Stage Lock, No-Default Skip & 1-Entry/1-SL/1-Target
+  // 4. Master Spec v3.3: NSE Holiday Calendar, 09:20:05 5m SL-Limit Lock, No-Default Skip & F&O SELL
   try {
     const fridayNightUtc = parseIstDateTimeToUtcMs('2026-12-04', 21, 0); // Friday 21:00 IST -> Monday 2026-12-07
     const fridayTradeDate = resolveNewsTradeDate(fridayNightUtc);
-    const stage2Utc = parseIstDateTimeToUtcMs('2026-12-07', 9, 13); // Monday 09:13 IST -> STAGE2_LOCK
+    const stage2Utc = parseIstDateTimeToUtcMs('2026-12-07', 9, 20, 30); // Monday 09:20:30 IST -> STAGE2_LOCK
     const stage2Info = getPipelineStageAtUtcMs(stage2Utc);
     const republicDayHoliday = !isNseTradingDay('2026-01-26');
     const missingAtr = computeMorningIntradayLevelsV3({
@@ -364,8 +364,12 @@ function runProRulesLogicChecks(): AuditCheckItem[] {
     const validBuy = computeMorningIntradayLevelsV3({
       side: 'BUY',
       preOpenPrice: 1000,
+      first5mOpen: 999,
+      first5mHigh: 1006,
+      first5mLow: 997,
+      first5mClose: 1005,
       atr14: 20,
-      prevDayHigh: 1050,
+      prevDayHigh: 1060,
       prevDayLow: 980,
     });
     const cashSellBlocked = !validateSideEligibilityV3('SMALLCAPCASH', 'SELL').passed;
@@ -383,18 +387,19 @@ function runProRulesLogicChecks(): AuditCheckItem[] {
       validBuy.sl < validBuy.entry &&
       validBuy.entry < validBuy.target &&
       (validBuy.rr ?? 0) >= 1.5 &&
+      (validBuy.limitRr ?? 0) >= 1.4 &&
       cashSellBlocked &&
       fnoSellAllowed;
 
     checks.push({
       id: 'logic_news_v3_pipeline',
       category: 'Pro Logic & Rules',
-      name: 'Intraday News v3.1.1 (Holiday Calendar, 09:12 Lock, No-Default & F&O SELL)',
+      name: 'Intraday News v3.3 (Holiday Calendar, 09:20 SL-Limit Lock, No-Default & F&O SELL)',
       status: ok ? 'PASS' : 'FAIL',
       module: 'server/newsDeskConfig.ts & server/newsIntradayEngine.ts',
       detail: ok
-        ? `Verified Fri night -> ${fridayTradeDate}, 09:13 -> ${stage2Info.stage}, missing ATR skipped, cash SELL blocked, 1-Entry/1-SL/1-Target (${validBuy.entry}/${validBuy.sl}/${validBuy.target}, R:R ${validBuy.rr}).`
-        : `v3.1.1 check failed: tradeDate=${fridayTradeDate}, stage=${stage2Info.stage}, missingAtr=${missingAtr.passed}, validBuy=${validBuy.passed}, cashSellBlocked=${cashSellBlocked}.`,
+        ? `Verified Fri night -> ${fridayTradeDate}, 09:20:30 -> ${stage2Info.stage}, missing ATR skipped, cash SELL blocked, SL-Limit Trigger/Limit/SL/Target (${validBuy.entryMin}–${validBuy.entryMax}/${validBuy.sl}/${validBuy.target}, R:R ${validBuy.rr}, Limit R:R ${validBuy.limitRr}).`
+        : `v3.3 check failed: tradeDate=${fridayTradeDate}, stage=${stage2Info.stage}, missingAtr=${missingAtr.passed}, validBuy=${validBuy.passed}, cashSellBlocked=${cashSellBlocked}.`,
       fixHint: !ok
         ? 'Inspect resolveNewsTradeDate, getPipelineStageAtUtcMs, validateSideEligibilityV3, and computeMorningIntradayLevelsV3.'
         : undefined,
@@ -403,10 +408,10 @@ function runProRulesLogicChecks(): AuditCheckItem[] {
     checks.push({
       id: 'logic_news_v3_pipeline',
       category: 'Pro Logic & Rules',
-      name: 'Intraday News v3.1.1 (Holiday Calendar, 09:12 Lock, No-Default & F&O SELL)',
+      name: 'Intraday News v3.3 (Holiday Calendar, 09:20 SL-Limit Lock, No-Default & F&O SELL)',
       status: 'FAIL',
       module: 'server/newsIntradayEngine.ts',
-      detail: `Exception in v3.1.1 News pipeline check: ${err instanceof Error ? err.message : String(err)}`,
+      detail: `Exception in v3.3 News pipeline check: ${err instanceof Error ? err.message : String(err)}`,
     });
   }
 
@@ -491,7 +496,7 @@ function runProRulesLogicChecks(): AuditCheckItem[] {
     });
   }
 
-  // 7. Scheduler Configuration (News v3.1.1 Cloud Scheduler /api/tick · Swing/Long 60m)
+  // 7. Scheduler Configuration (News v3.3 Cloud Scheduler /api/tick · Swing/Long 60m)
   try {
     const newsSnap = getNewsDeskAuditSnapshotV3();
     const lockedSched = getLockedAutoScanScheduleSnapshot();
@@ -505,7 +510,7 @@ function runProRulesLogicChecks(): AuditCheckItem[] {
       status: ok ? 'PASS' : 'FAIL',
       module: 'server/newsScheduler.ts & server/lockedCallsEngine.ts',
       detail: ok
-        ? `News Desk v3.1.1 driven by Cloud Scheduler (/api/tick, stage=${newsSnap.lastTickStage}) · Swing & Long Term (${lockedSched.intervalMinutes}m).`
+        ? `News Desk v3.3 driven by Cloud Scheduler (/api/tick, stage=${newsSnap.lastTickStage}) · Swing & Long Term (${lockedSched.intervalMinutes}m).`
         : `Scheduler mismatch (news=${newsSnap.schedulerMode}, locked=${lockedSched.intervalMinutes}m).`,
     });
   } catch (err) {
@@ -535,7 +540,7 @@ function runDataIntegrityChecks(): {
   let lockedSwingCount = 0;
   let lockedLongCount = 0;
 
-  // 1. Inspect v3.1.1 Intraday News Store (Firestore-modeled, no local JSON)
+  // 1. Inspect v3.3 Intraday News Store (Firestore-modeled, no local JSON)
   const newsSnap = getNewsDeskAuditSnapshotV3();
   newsTotalCount = newsSnap.totalCalls;
   newsActiveCount = newsSnap.activeCalls;
@@ -549,7 +554,7 @@ function runDataIntegrityChecks(): {
   checks.push({
     id: 'data_news_store',
     category: 'Data Integrity',
-    name: 'News Intraday Desk Ledger v3.1.1 (Firestore 90-Day)',
+    name: 'News Intraday Desk Ledger v3.3 (Firestore 90-Day)',
     status: newsIssues.length > 0 ? 'FAIL' : 'PASS',
     module: 'server/newsCallsStore.ts',
     detail:
@@ -726,7 +731,7 @@ function buildAiStudioFixPrompt(params: {
     lines.push('TASK: Perform a careful stability & regression check before making any new enhancement:');
     lines.push('1. Preserve dual-password authentication (Password 1 Normal App 24h daily login + Password 2 Owner Admin Dashboard).');
     lines.push('2. Preserve all 10 Pro Analysis rules (RSI > 68 pullback, ATR SL, 30% T1 / 50% trailing SL, Market Cap Crores, Dynamic Swing Expiry 10-48d).');
-    lines.push('3. Preserve Intraday News Desk v3.1.1 (15:30->08:45 window, 08:45-09:10 DRAFT, 09:12-09:14 lock, 09:16 fallback/cleanup, 1 Entry/1 SL/1 Target, no-default skip, Live News 09:30-14:30 max 2/day, 90d Firestore ledger).');
+    lines.push('3. Preserve Intraday News Desk v3.3 (15:30->08:45 window, 08:45-09:10 DRAFT, 09:20:05-09:23 5m SL-Limit lock, 09:20-11:30 entry window, tiered NSE tick size, 0.12R/0.20R costs, no-default skip, 90d Firestore ledger).');
     lines.push('4. Keep all server TypeScript type-only imports marked with `import type` / inline `type` so Cloud Run `node server.ts` starts cleanly.');
   } else {
     if (failed.length > 0) {

@@ -117,7 +117,7 @@ export const EquityCurveChart: React.FC<EquityCurveChartProps> = ({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Cumulative Equity Curve (After 0.35% Cost & 20% STCG Tax)
+            Cumulative Equity Curve (After 0.45% Cost & 20.8% STCG Tax)
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
             Starting Capital {formatInr(startingCapital)} · {points.length} Executed PASS Trades · Max Drawdown{' '}

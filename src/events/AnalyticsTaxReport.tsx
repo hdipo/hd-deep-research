@@ -160,7 +160,7 @@ export const AnalyticsTaxReport: React.FC<AnalyticsTaxReportProps> = ({
                 Gross-to-Net Cost &amp; Tax Drag Waterfall
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                0.35% Statutory Cost/STT/DP/Slippage + 20% STCG Tax (FY 2026-27) across all PASS trades
+                0.45% Statutory Cost/STT/DP/Slippage + 20.8% STCG Tax (FY 2026-27) across all PASS trades
               </p>
             </div>
           </div>
@@ -185,11 +185,11 @@ export const AnalyticsTaxReport: React.FC<AnalyticsTaxReportProps> = ({
               </span>
             </div>
             <div className="flex justify-between py-1.5 text-amber-700 dark:text-amber-400">
-              <span>Less: Statutory Cost, STT, DP &amp; Slippage (0.35%)</span>
+              <span>Less: Statutory Cost, STT, DP &amp; Slippage (0.45%)</span>
               <span className="font-mono">-{formatInr(overallMetrics.totalBrokerageSlippage)}</span>
             </div>
             <div className="flex justify-between py-1.5 text-red-700 dark:text-red-400">
-              <span>Less: STCG Tax (20% on Positive Gains)</span>
+              <span>Less: STCG Tax (20.8% on Positive Gains)</span>
               <span className="font-mono">-{formatInr(overallMetrics.totalStcgTax)}</span>
             </div>
             <div className="flex justify-between pt-2.5 border-t border-slate-200 dark:border-slate-700 text-sm font-bold">
@@ -283,8 +283,8 @@ export const AnalyticsTaxReport: React.FC<AnalyticsTaxReportProps> = ({
                 <th className="py-2.5 px-3 font-semibold text-right">Win Rate</th>
                 <th className="py-2.5 px-3 font-semibold text-right">Avg Hold</th>
                 <th className="py-2.5 px-3 font-semibold text-right">Avg Net ROI</th>
-                <th className="py-2.5 px-3 font-semibold text-right">Cost (0.35%)</th>
-                <th className="py-2.5 px-3 font-semibold text-right">STCG (20%)</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Cost (0.45%)</th>
+                <th className="py-2.5 px-3 font-semibold text-right">STCG (20.8%)</th>
                 <th className="py-2.5 px-4 font-semibold text-right">Net P&amp;L (₹)</th>
               </tr>
             </thead>

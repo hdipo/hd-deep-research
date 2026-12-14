@@ -1903,13 +1903,15 @@ export async function fetchNsePreOpenIndicativePrice(
 
   const found = nsePreOpenCache?.map.get(symUpper);
   if (found && found.iep > 0) {
+    const absChg = found.changePct !== null ? Math.abs(found.changePct) : 0;
+    const isCircuitLocked = absChg >= NEWS_DESK_CONFIG.CIRCUIT_LOCK_10PCT_BAND_MIN_MOVE_PCT;
     return {
       preOpenPrice: found.iep,
       preOpenChangePct: found.changePct,
       prevClose: found.prevClose,
       upperCircuit: null,
       lowerCircuit: null,
-      isCircuitLocked: false,
+      isCircuitLocked,
       source: 'NSE_PRE_OPEN',
       fetchedAt,
     };
@@ -2443,13 +2445,25 @@ export function resolveCallOutcomeFromOhlcBars(params: {
 // ============================================================================
 
 let asmGsmCache: { fetchedAtMs: number; symbols: Set<string>; available: boolean } | null = null;
+const ASM_GSM_TTL_MS = 6 * 60 * 60 * 1000;
+const ASM_GSM_FAILURE_RETRY_MS = 5 * 60 * 1000;
+let asmGsmLastFailAtMs = 0;
 
 export async function fetchNseAsmGsmSymbols(): Promise<{
   symbols: Set<string>;
   available: boolean;
+  stale: boolean;
 }> {
-  if (asmGsmCache && Date.now() - asmGsmCache.fetchedAtMs < 6 * 60 * 60 * 1000) {
-    return { symbols: asmGsmCache.symbols, available: asmGsmCache.available };
+  const now = Date.now();
+  if (asmGsmCache && asmGsmCache.available && now - asmGsmCache.fetchedAtMs < ASM_GSM_TTL_MS) {
+    return { symbols: asmGsmCache.symbols, available: true, stale: false };
+  }
+  if (!asmGsmCache?.available && asmGsmLastFailAtMs > 0 && now - asmGsmLastFailAtMs < ASM_GSM_FAILURE_RETRY_MS) {
+    return {
+      symbols: asmGsmCache ? asmGsmCache.symbols : new Set<string>(),
+      available: false,
+      stale: true,
+    };
   }
 
   const symbols = new Set<string>();
@@ -2483,8 +2497,100 @@ export async function fetchNseAsmGsmSymbols(): Promise<{
     }
   }
 
-  asmGsmCache = { fetchedAtMs: Date.now(), symbols, available: anySuccess };
-  return { symbols, available: anySuccess };
+  if (anySuccess) {
+    asmGsmCache = { fetchedAtMs: now, symbols, available: true };
+    asmGsmLastFailAtMs = 0;
+    return { symbols, available: true, stale: false };
+  }
+
+  // P0 Safety: Never wipe a previous valid non-empty ASM/GSM cache with an empty Set on transient NSE failure!
+  asmGsmLastFailAtMs = now;
+  if (asmGsmCache && asmGsmCache.symbols.size > 0) {
+    return { symbols: asmGsmCache.symbols, available: false, stale: true };
+  }
+  return { symbols: new Set<string>(), available: false, stale: true };
+}
+
+export interface NseSeriesCircuitInfo {
+  isT2t: boolean;
+  series: string | null;
+  priceBandPct: number | null;
+  upperCircuit: number | null;
+  lowerCircuit: number | null;
+  isSurveillance: boolean;
+  available: boolean;
+}
+
+const nseSeriesCircuitCache = new Map<string, { fetchedAtMs: number; info: NseSeriesCircuitInfo }>();
+const NSE_SERIES_CIRCUIT_TTL_MS = 30 * 60 * 1000;
+
+export async function fetchNseSeriesAndCircuitBand(symbol: string): Promise<NseSeriesCircuitInfo> {
+  const sym = String(symbol || '').trim().toUpperCase().replace(/\.(NS|BO)$/i, '');
+  if (!sym) {
+    return {
+      isT2t: false,
+      series: null,
+      priceBandPct: null,
+      upperCircuit: null,
+      lowerCircuit: null,
+      isSurveillance: false,
+      available: false,
+    };
+  }
+
+  const cached = nseSeriesCircuitCache.get(sym);
+  if (cached && Date.now() - cached.fetchedAtMs < NSE_SERIES_CIRCUIT_TTL_MS) {
+    return cached.info;
+  }
+
+  const data = await fetchNseJsonWithHeaders<{
+    metadata?: { series?: string };
+    securityInfo?: {
+      surveillance?: { surv?: string | null; desc?: string | null };
+      boardStatus?: string;
+      tradingStatus?: string;
+    };
+    priceInfo?: {
+      pPriceBand?: string | number;
+      upperCP?: string | number;
+      lowerCP?: string | number;
+    };
+  }>(`https://www.nseindia.com/api/quote-equity?symbol=${encodeURIComponent(sym)}`, 3200);
+
+  if (!data) {
+    return {
+      isT2t: false,
+      series: null,
+      priceBandPct: null,
+      upperCircuit: null,
+      lowerCircuit: null,
+      isSurveillance: false,
+      available: false,
+    };
+  }
+
+  const series = data.metadata?.series ? String(data.metadata.series).trim().toUpperCase() : null;
+  const isT2t = series === 'BE' || series === 'BZ' || series === 'T' || series === 'Z';
+  const survText = `${data.securityInfo?.surveillance?.surv || ''} ${data.securityInfo?.surveillance?.desc || ''}`.trim();
+  const isSurveillance = /\b(asm|gsm|esm|irp|insolvency)\b/i.test(survText);
+
+  const rawBand = Number(String(data.priceInfo?.pPriceBand ?? '').replace(/[^0-9.]/g, ''));
+  const priceBandPct = Number.isFinite(rawBand) && rawBand > 0 ? rawBand : null;
+  const rawUpper = Number(data.priceInfo?.upperCP);
+  const rawLower = Number(data.priceInfo?.lowerCP);
+
+  const info: NseSeriesCircuitInfo = {
+    isT2t,
+    series,
+    priceBandPct,
+    upperCircuit: Number.isFinite(rawUpper) && rawUpper > 0 ? r2(rawUpper) : null,
+    lowerCircuit: Number.isFinite(rawLower) && rawLower > 0 ? r2(rawLower) : null,
+    isSurveillance,
+    available: true,
+  };
+
+  nseSeriesCircuitCache.set(sym, { fetchedAtMs: Date.now(), info });
+  return info;
 }
 
 async function fetchYahooQuoteSimple(yahooSymbol: string): Promise<{

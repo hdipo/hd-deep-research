@@ -97,11 +97,12 @@ function test(name: string, fn: () => void) {
 
 console.log('Running PART 7 Long Report/Card Display tests...');
 
-test('7.1: Feature flags default OFF & central config numbers exist', () => {
-  assert.equal(isReportV2ServerEnabled(undefined, {}), false);
+test('7.1: Feature flags default ON (explicit false disables) & central config numbers exist', () => {
+  assert.equal(isReportV2ServerEnabled(undefined, {}), true);
   assert.equal(isReportV2ServerEnabled(undefined, { REPORT_V2_ENABLED: 'false' }), false);
   assert.equal(isReportV2ServerEnabled(undefined, { REPORT_V2_ENABLED: 'true' }), true);
-  assert.equal(isReportV2UiEnabled(undefined), false);
+  assert.equal(isReportV2UiEnabled(undefined), true);
+  assert.equal(isReportV2UiEnabled(false), false);
   assert.equal(DEFAULT_LOCKED_CALLS_CONFIG.REPORT_V2_CHASE_LIMIT_PCT_ABOVE_MAX, 2.0);
   assert.equal(DEFAULT_LOCKED_CALLS_CONFIG.REPORT_V2_QTY_DEFAULT_CAPITAL_INR, 100000);
   assert.equal(DEFAULT_LOCKED_CALLS_CONFIG.REPORT_V2_QTY_DEFAULT_RISK_PCT, 1.0);

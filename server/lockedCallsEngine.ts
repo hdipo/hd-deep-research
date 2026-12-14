@@ -36,10 +36,18 @@ import {
   evaluatePersistentCallHealthV2,
   fetchLiveMarketFilterSnapshot,
   fetchNseAsmGsmSymbols,
+  fetchNseSeriesAndCircuitBand,
   getIndianMarketSessionState,
   isLockedHealthGuardV2Enabled,
   shouldBlockNewCallByHealthV2,
 } from './newsQuantEngine.ts';
+import {
+  computeLongTermTrailingSlAfterT1,
+  computeSwingTrailingSlAfterT1,
+  LONG_TERM_EXIT_RULE_EXACT,
+  roundDownToNseTick,
+  SWING_EXIT_RULE_EXACT,
+} from './proAnalysisRules.ts';
 import { listAllCallsV3 } from './newsCallsStore.ts';
 import { maybeRefreshOfficialNifty500InBackground } from './nifty500Universe.ts';
 import { getLockedCallsConfig } from './lockedCallsConfig.ts';
@@ -84,7 +92,7 @@ import type {
 function isReportV2ServerFlagEnabled(
   env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {}
 ): boolean {
-  return env.REPORT_V2_ENABLED === 'true';
+  return env.REPORT_V2_ENABLED !== 'false';
 }
 
 const lastStrictFunnelBySection = new Map<LockedCallSection, StrictPicksFunnelSummary>();
@@ -137,6 +145,7 @@ export interface LockedCallsStore {
 interface DailyCandle {
   dateIso: string; // YYYY-MM-DD (IST)
   tsMs: number;
+  open?: number;
   high: number;
   low: number;
   close: number;
@@ -648,7 +657,7 @@ export function mergeYahooChartDailyCandles(params: {
       validAll.push({
         dateIso,
         tsMs,
-        open: typeof rawO === 'number' && Number.isFinite(rawO) && rawO > 0 ? rawO : null,
+        open: typeof rawO === 'number' && Number.isFinite(rawO) && rawO > 0 ? round2(rawO) : undefined,
         high: round2(Math.max(h, c)),
         low: round2(Math.min(l, c)),
         close: round2(c),
@@ -693,6 +702,7 @@ export function mergeYahooChartDailyCandles(params: {
     cleanByDate.set(bar.dateIso, {
       dateIso: bar.dateIso,
       tsMs: bar.tsMs,
+      open: typeof bar.open === 'number' && Number.isFinite(bar.open) && bar.open > 0 ? round2(bar.open) : undefined,
       high: bar.high,
       low: bar.low,
       close: bar.close,
@@ -984,11 +994,14 @@ async function refreshActiveCallStatus(
     };
   }
 
+  const lockedCfg = getLockedCallsConfig();
+  const isLongTerm = call.section === 'long_term';
   let status = call.status;
   let isClosed = false;
   let outcome = call.outcome;
   let t1HitAt = call.t1HitAt;
   let t1HitDateLabel = call.t1HitDateLabel;
+  let activeTrailingSl = call.activeTrailingSl;
   let closedAt: string | undefined;
   let closedDateLabel: string | undefined;
   let closedPrice: number | undefined;
@@ -1004,6 +1017,36 @@ async function refreshActiveCallStatus(
     feed.currentPrice
   );
 
+  // Backward-compatibility: pre-update OPEN calls where T1 was ALREADY hit keep their existing trailed SL floor
+  // and are NEVER lowered or retroactively force-closed; calls where T1 has NOT hit yet upgrade to Entry * 1.005 on future T1 hit.
+  const t1WasAlreadyHitBeforeRefresh = Boolean(call.t1HitAt) || call.status === 'TARGET_1_HIT';
+  const isSwing = call.section === 'swing';
+  const resolvePreT1ActiveSl = (): number => {
+    if (isLongTerm && call.longTermPolicyVersion === 'v2' && typeof activeTrailingSl === 'number' && Number.isFinite(activeTrailingSl)) {
+      return round2(Math.max(call.stopLoss, activeTrailingSl));
+    }
+    return call.stopLoss;
+  };
+  const resolvePostT1TrailedSl = (newlyHitT1InThisRun: boolean): number => {
+    const isUpgradedPolicy = isLongTerm
+      ? call.longTermPolicyVersion === 'v2'
+      : isSwing
+        ? call.swingPolicyVersion === 'v2'
+        : false;
+    if (newlyHitT1InThisRun || isUpgradedPolicy) {
+      const upgraded = isLongTerm
+        ? computeLongTermTrailingSlAfterT1(call.entryPriceRef, call.stopLoss, activeTrailingSl)
+        : computeSwingTrailingSlAfterT1(call.entryPriceRef, call.stopLoss, activeTrailingSl);
+      activeTrailingSl = upgraded;
+      return upgraded;
+    }
+    // Pre-update OPEN call where T1 had already hit earlier: preserve existing floor (never lower!)
+    const legacyFloor = computeTrailingSlAfterT1(call.entryPriceRef, call.stopLoss, activeTrailingSl);
+    return round2(Math.max(call.stopLoss, activeTrailingSl ?? legacyFloor, legacyFloor));
+  };
+
+  let t1HitNewlyDuringWalk = false;
+
   // Walk chronological daily candles AFTER call date to verify honestly what hit FIRST (SL vs T1 vs T2)
   for (const bar of feed.candles) {
     if (bar.high > highest) highest = bar.high;
@@ -1012,15 +1055,23 @@ async function refreshActiveCallStatus(
     const alreadyHitT1 = Boolean(t1HitAt) || status === 'TARGET_1_HIT';
 
     if (!alreadyHitT1) {
-      // Conservative honesty rule: if same day touches SL, count SL hit first unless open-to-high clearly didn't breach SL
-      if (bar.low <= call.stopLoss) {
+      const activeSl = resolvePreT1ActiveSl();
+      // Conservative honesty rule: if same day touches SL, count SL hit first
+      if (bar.low <= activeSl) {
         status = 'SL_HIT';
         isClosed = true;
         outcome = 'LOSS';
         closedAt = `${bar.dateIso}T15:30:00.000Z`;
         closedDateLabel = formatShortDate(bar.dateIso);
-        closedPrice = call.stopLoss;
-        closedReason = `Stoploss (${fmtCurrency(call.stopLoss, call.currency)}) pehle hit hua (${closedDateLabel}) — auto Closed.`;
+        const realisticSlFill =
+          typeof bar.open === 'number' && Number.isFinite(bar.open) && bar.open > 0
+            ? round2(Math.min(bar.open, activeSl))
+            : activeSl;
+        closedPrice = realisticSlFill;
+        closedReason =
+          realisticSlFill < activeSl
+            ? `Gap-down SL fill (${fmtCurrency(realisticSlFill, call.currency)} vs SL ${fmtCurrency(activeSl, call.currency)}) on ${closedDateLabel} — auto Closed.`
+            : `Stoploss (${fmtCurrency(activeSl, call.currency)}) pehle hit hua (${closedDateLabel}) — auto Closed.`;
         break;
       }
       if (bar.high >= call.target2) {
@@ -1039,10 +1090,36 @@ async function refreshActiveCallStatus(
         status = 'TARGET_1_HIT';
         t1HitAt = `${bar.dateIso}T15:30:00.000Z`;
         t1HitDateLabel = formatShortDate(bar.dateIso);
+        if (!t1WasAlreadyHitBeforeRefresh) {
+          t1HitNewlyDuringWalk = true;
+          activeTrailingSl = isLongTerm
+            ? computeLongTermTrailingSlAfterT1(call.entryPriceRef, call.stopLoss, activeTrailingSl)
+            : computeSwingTrailingSlAfterT1(call.entryPriceRef, call.stopLoss, activeTrailingSl);
+        }
       }
     } else {
-      // Step 4: T1 already achieved earlier — Book 30% at T1 & trail SL up by 50% towards Entry (applied once, never downward!)
-      const trailedSl = computeTrailingSlAfterT1(call.entryPriceRef, call.stopLoss);
+      const trailedSl = resolvePostT1TrailedSl(t1HitNewlyDuringWalk);
+      // P0 Conservative Tie-Breaker: post-T1 check trailed SL BEFORE Target 2 on same daily candle (zero optimistic bias!)
+      if (bar.low <= trailedSl) {
+        const realisticTrailFill =
+          typeof bar.open === 'number' && Number.isFinite(bar.open) && bar.open > 0
+            ? round2(Math.min(bar.open, trailedSl))
+            : trailedSl;
+        // 30% booked at T1 + 70% exited at gap-down-aware trailed SL -> blended result
+        const blendedExit = round2(0.3 * call.target1 + 0.7 * realisticTrailFill);
+        status = 'T1_CLOSED_PROFIT';
+        isClosed = true;
+        outcome = blendedExit >= call.entryPriceRef ? 'WIN' : 'NEUTRAL';
+        closedAt = `${bar.dateIso}T15:30:00.000Z`;
+        closedDateLabel = formatShortDate(bar.dateIso);
+        closedPrice = blendedExit;
+        const usesBreakevenTrail =
+          isLongTerm || call.swingPolicyVersion === 'v2' || t1HitNewlyDuringWalk;
+        closedReason = usesBreakevenTrail
+          ? `Target 1 (${fmtCurrency(call.target1, call.currency)}) par 30% book ke baad trailed SL (${fmtCurrency(trailedSl, call.currency)}, fill ${fmtCurrency(realisticTrailFill, call.currency)}) hit hua — Gains Locked!`
+          : `Target 1 (${fmtCurrency(call.target1, call.currency)}) par 30% book ke baad trailed SL (${fmtCurrency(trailedSl, call.currency)}, fill ${fmtCurrency(realisticTrailFill, call.currency)}) hit hua — Gains Locked!`;
+        break;
+      }
       if (bar.high >= call.target2) {
         status = 'TARGET_2_HIT';
         isClosed = true;
@@ -1053,43 +1130,36 @@ async function refreshActiveCallStatus(
         closedReason = `Target 2 (${fmtCurrency(call.target2, call.currency)}) achieve hua (${closedDateLabel}) — 30% T1 + 70% T2 Full Profit Closed!`;
         break;
       }
-      if (bar.low <= trailedSl) {
-        // 30% booked at T1 + 70% exited at trailed SL -> blended result
-        const blendedExit = round2(0.3 * call.target1 + 0.7 * trailedSl);
-        status = 'T1_CLOSED_PROFIT';
-        isClosed = true;
-        outcome = blendedExit >= call.entryPriceRef ? 'WIN' : 'NEUTRAL';
-        closedAt = `${bar.dateIso}T15:30:00.000Z`;
-        closedDateLabel = formatShortDate(bar.dateIso);
-        closedPrice = blendedExit;
-        closedReason = `Target 1 (${fmtCurrency(call.target1, call.currency)}) par 30% book ke baad trailed SL (${fmtCurrency(trailedSl, call.currency)}, 50% towards Entry) hit hua — Gains Locked!`;
-        break;
-      }
     }
   }
 
   // Also check live intraday quote if call is still active today (including same-day call)
   if (!isClosed) {
     const alreadyHitT1 = Boolean(t1HitAt) || status === 'TARGET_1_HIT';
-    const trailedSl = computeTrailingSlAfterT1(call.entryPriceRef, call.stopLoss);
+    const activeSl = resolvePreT1ActiveSl();
+    const trailedSl = resolvePostT1TrailedSl(t1HitNewlyDuringWalk);
 
-    if (!alreadyHitT1 && feed.currentPrice <= call.stopLoss) {
+    if (!alreadyHitT1 && feed.currentPrice <= activeSl) {
       status = 'SL_HIT';
       isClosed = true;
       outcome = 'LOSS';
       closedAt = nowIso;
       closedDateLabel = formatShortDate(nowIso);
-      closedPrice = call.stopLoss;
-      closedReason = `Live price Stoploss (${fmtCurrency(call.stopLoss, call.currency)}) ke neeche aa gaya — auto Closed.`;
+      closedPrice = round2(Math.min(feed.currentPrice, activeSl));
+      closedReason =
+        closedPrice < activeSl
+          ? `Live gap-down SL fill (${fmtCurrency(closedPrice, call.currency)} vs SL ${fmtCurrency(activeSl, call.currency)}) — auto Closed.`
+          : `Live price Stoploss (${fmtCurrency(activeSl, call.currency)}) ke neeche aa gaya — auto Closed.`;
     } else if (alreadyHitT1 && feed.currentPrice <= trailedSl) {
-      const blendedExit = round2(0.3 * call.target1 + 0.7 * trailedSl);
+      const liveTrailFill = round2(Math.min(feed.currentPrice, trailedSl));
+      const blendedExit = round2(0.3 * call.target1 + 0.7 * liveTrailFill);
       status = 'T1_CLOSED_PROFIT';
       isClosed = true;
       outcome = blendedExit >= call.entryPriceRef ? 'WIN' : 'NEUTRAL';
       closedAt = nowIso;
       closedDateLabel = formatShortDate(nowIso);
       closedPrice = blendedExit;
-      closedReason = `Target 1 (${fmtCurrency(call.target1, call.currency)}) par 30% book ke baad trailed SL (${fmtCurrency(trailedSl, call.currency)}) hit hua — Gains Locked!`;
+      closedReason = `Target 1 (${fmtCurrency(call.target1, call.currency)}) par 30% book ke baad trailed SL (${fmtCurrency(trailedSl, call.currency)}, fill ${fmtCurrency(liveTrailFill, call.currency)}) hit hua — Gains Locked!`;
     } else if (feed.currentPrice >= call.target2) {
       status = 'TARGET_2_HIT';
       isClosed = true;
@@ -1106,6 +1176,9 @@ async function refreshActiveCallStatus(
       status = 'TARGET_1_HIT';
       t1HitAt = nowIso;
       t1HitDateLabel = formatShortDate(nowIso);
+      activeTrailingSl = isLongTerm
+        ? computeLongTermTrailingSlAfterT1(call.entryPriceRef, call.stopLoss, activeTrailingSl)
+        : computeSwingTrailingSlAfterT1(call.entryPriceRef, call.stopLoss, activeTrailingSl);
     } else if (call.section !== 'long_term' && Number.isFinite(expiryMs) && expiryMs > 0 && nowMs > expiryMs) {
       status = 'EXPIRED';
       isClosed = true;
@@ -1122,10 +1195,63 @@ async function refreshActiveCallStatus(
   }
 
   const refExitPrice = isClosed && closedPrice ? closedPrice : feed.currentPrice;
-  const liveReturnPct =
-    call.entryPriceRef > 0
+  const closedNetMetrics = isClosed
+    ? isLongTerm
+      ? computeLongTermClosedNetMetricsV2({
+          entryPriceRef: call.entryPriceRef,
+          stopLoss: call.stopLoss,
+          exitPrice: refExitPrice,
+          deliveryCostPct: lockedCfg.LONG_TERM_DELIVERY_COST_PCT,
+        })
+      : computeSwingClosedNetMetricsV2({
+          entryPriceRef: call.entryPriceRef,
+          stopLoss: call.stopLoss,
+          exitPrice: refExitPrice,
+          deliveryCostPct: lockedCfg.SWING_DELIVERY_COST_PCT,
+        })
+    : null;
+  const liveReturnPct = closedNetMetrics
+    ? closedNetMetrics.netReturnPct
+    : call.entryPriceRef > 0
       ? round2(((refExitPrice - call.entryPriceRef) / call.entryPriceRef) * 100)
       : 0;
+
+  // 90-Day Periodic Fundamental Re-Audit for OPEN Long Term calls (never auto-closes existing OPEN calls!)
+  let thesisStatus = call.thesisStatus;
+  let lastFundamentalAuditAt = call.lastFundamentalAuditAt;
+  let fundamentalBreakReasons = call.fundamentalBreakReasons;
+  let fundamentalAuditForcedExitSuggested = false;
+
+  if (!isClosed && isLongTerm && daysHeld >= lockedCfg.LONG_TERM_FUNDAMENTAL_REAUDIT_DAYS) {
+    const lastAuditMs = call.lastFundamentalAuditAt ? Date.parse(call.lastFundamentalAuditAt) : NaN;
+    const dueForReaudit =
+      Number.isNaN(lastAuditMs) ||
+      nowMs - lastAuditMs >= lockedCfg.LONG_TERM_FUNDAMENTAL_REAUDIT_DAYS * 24 * 60 * 60 * 1000;
+    if (dueForReaudit) {
+      const liveFund = await fetchLiveFundamentals(call.symbol, call.market).catch(() => null);
+      if (liveFund) {
+        const auditRes = evaluateLongTerm90DayFundamentalAuditV2({
+          call,
+          fundamentals: liveFund,
+          ema50: liveMetrics?.ema50 ?? null,
+          currentActiveSl: activeTrailingSl ?? call.stopLoss,
+          nowIso,
+          config: lockedCfg,
+        });
+        thesisStatus = auditRes.thesisStatus;
+        lastFundamentalAuditAt = auditRes.lastFundamentalAuditAt;
+        fundamentalBreakReasons = auditRes.reasons;
+        if (auditRes.nextActiveTrailingSl !== undefined) {
+          activeTrailingSl = auditRes.nextActiveTrailingSl;
+        }
+        if (auditRes.thesisStatus === 'FUNDAMENTAL_BREAK') {
+          fundamentalAuditForcedExitSuggested = true;
+        }
+      }
+    } else if (call.thesisStatus === 'FUNDAMENTAL_BREAK') {
+      fundamentalAuditForcedExitSuggested = true;
+    }
+  }
 
   // Live Parameter Deterioration Check — WARN trader if setup weakens; NEVER delete/hide the locked call!
   const healthGuardV2 = isLockedHealthGuardV2Enabled();
@@ -1174,6 +1300,19 @@ async function refreshActiveCallStatus(
     call.retentionUntil ||
     new Date(calledMs + minRetentionDays * 24 * 60 * 60 * 1000).toISOString();
 
+  const hlFields = !isClosed ? computeHealthLabelV2Fields(feed.currentPrice, marketSession) : {};
+  const finalHealthLabelFields =
+    !isClosed && fundamentalAuditForcedExitSuggested
+      ? {
+          ...hlFields,
+          healthLabelV2: 'EXIT_SUGGESTED' as const,
+          healthLabelReasonV2:
+            fundamentalBreakReasons && fundamentalBreakReasons.length > 0
+              ? `90-Day Fundamental Break: ${fundamentalBreakReasons.join(' · ')}`
+              : '90-Day Fundamental Re-Audit detected thesis break — review exit.',
+        }
+      : hlFields;
+
   return {
     ...call,
     status,
@@ -1182,6 +1321,20 @@ async function refreshActiveCallStatus(
     currentPrice: feed.currentPrice,
     dayChangePct: feed.dayChangePct,
     liveReturnPct,
+    ...(closedNetMetrics
+      ? {
+          grossReturnPct: closedNetMetrics.grossReturnPct,
+          deliveryCostPct: closedNetMetrics.deliveryCostPct,
+          netReturnPct: closedNetMetrics.netReturnPct,
+          netR: closedNetMetrics.netR,
+        }
+      : {}),
+    ...(activeTrailingSl !== undefined ? { activeTrailingSl } : {}),
+    ...(thesisStatus ? { thesisStatus } : {}),
+    ...(lastFundamentalAuditAt ? { lastFundamentalAuditAt } : {}),
+    ...(fundamentalBreakReasons && fundamentalBreakReasons.length > 0
+      ? { fundamentalBreakReasons }
+      : {}),
     highestPriceSinceCall: round2(highest),
     lowestPriceSinceCall: round2(lowest),
     t1HitAt,
@@ -1193,15 +1346,21 @@ async function refreshActiveCallStatus(
     daysHeld,
     lastCheckedAt: nowIso,
     retentionUntil,
-    healthStatus: health.healthStatus,
-    parameterWarning: health.warningMessage,
-    parameterWarningReasons: health.warningReasons,
+    healthStatus: fundamentalAuditForcedExitSuggested ? 'DETERIORATED_WARN' : health.healthStatus,
+    parameterWarning: fundamentalAuditForcedExitSuggested
+      ? `90-Day Fundamental Break: ${(fundamentalBreakReasons || []).join('; ') || 'Thesis deteriorated — EXIT SUGGESTED (warning only).'}`
+      : health.warningMessage,
+    parameterWarningReasons: fundamentalAuditForcedExitSuggested
+      ? [...(fundamentalBreakReasons || []), ...(health.warningReasons || [])]
+      : health.warningReasons,
     parameterWarningAt:
-      health.healthStatus !== 'INTACT' ? call.parameterWarningAt || nowIso : undefined,
+      fundamentalAuditForcedExitSuggested || health.healthStatus !== 'INTACT'
+        ? call.parameterWarningAt || nowIso
+        : undefined,
     healthWeakStreakDays: health.healthWeakStreakDays,
     healthWeakLastDate: health.healthWeakLastDate,
     rawHealthStatus: health.rawHealthStatus,
-    ...(!isClosed ? computeHealthLabelV2Fields(feed.currentPrice, marketSession) : {}),
+    ...finalHealthLabelFields,
     ...(liveMetrics
       ? {
           reportMetaV2: {
@@ -1230,10 +1389,587 @@ function parseRrRatio(rr: string): number {
   return m ? Number(m[1]) : 1.5;
 }
 
-async function evaluateMarketRegime(
-  market: SwingMarket
+const T2T_RESTRICTED_SERIES = new Set(['BE', 'BZ', 'T', 'Z']);
+
+export function computeLongTermClosedNetMetricsV2(params: {
+  entryPriceRef: number;
+  stopLoss: number;
+  exitPrice: number;
+  deliveryCostPct?: number;
+}): {
+  grossReturnPct: number;
+  deliveryCostPct: number;
+  netReturnPct: number;
+  netR: number;
+} {
+  const deliveryCostPct =
+    typeof params.deliveryCostPct === 'number' && Number.isFinite(params.deliveryCostPct)
+      ? params.deliveryCostPct
+      : getLockedCallsConfig().LONG_TERM_DELIVERY_COST_PCT;
+  const grossReturnPct =
+    params.entryPriceRef > 0
+      ? round2(((params.exitPrice - params.entryPriceRef) / params.entryPriceRef) * 100)
+      : 0;
+  const netReturnPct = round2(grossReturnPct - deliveryCostPct);
+  const riskPct =
+    params.entryPriceRef > 0 && params.stopLoss > 0 && params.entryPriceRef > params.stopLoss
+      ? ((params.entryPriceRef - params.stopLoss) / params.entryPriceRef) * 100
+      : 0;
+  const netR = riskPct > 0 ? round2(netReturnPct / riskPct) : 0;
+  return { grossReturnPct, deliveryCostPct, netReturnPct, netR };
+}
+
+export function computeSwingClosedNetMetricsV2(params: {
+  entryPriceRef: number;
+  stopLoss: number;
+  exitPrice: number;
+  deliveryCostPct?: number;
+}): {
+  grossReturnPct: number;
+  deliveryCostPct: number;
+  netReturnPct: number;
+  netR: number;
+} {
+  const deliveryCostPct =
+    typeof params.deliveryCostPct === 'number' && Number.isFinite(params.deliveryCostPct)
+      ? params.deliveryCostPct
+      : getLockedCallsConfig().SWING_DELIVERY_COST_PCT;
+  return computeLongTermClosedNetMetricsV2({
+    entryPriceRef: params.entryPriceRef,
+    stopLoss: params.stopLoss,
+    exitPrice: params.exitPrice,
+    deliveryCostPct,
+  });
+}
+
+export function evaluateSwingEarningsBlackoutV2(params: {
+  nextEarningsDateIso?: string | null;
+  nowMs?: number;
+  blackoutDays?: number;
+}): {
+  blocked: boolean;
+  reason?: string;
+  earningsDateMissingFlag: boolean;
+  daysUntilEarnings: number | null;
+} {
+  const blackoutDays =
+    typeof params.blackoutDays === 'number' && Number.isFinite(params.blackoutDays)
+      ? params.blackoutDays
+      : getLockedCallsConfig().SWING_EARNINGS_BLACKOUT_DAYS;
+  const rawIso = typeof params.nextEarningsDateIso === 'string' ? params.nextEarningsDateIso.trim() : '';
+  if (!rawIso || !/^\d{4}-\d{2}-\d{2}$/.test(rawIso)) {
+    return {
+      blocked: false,
+      earningsDateMissingFlag: true,
+      daysUntilEarnings: null,
+    };
+  }
+  const nowDate = new Date(params.nowMs ?? Date.now());
+  const todayIstIso = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+  }).format(nowDate);
+  const todayMidnightMs = Date.parse(`${todayIstIso}T00:00:00.000Z`);
+  const earningsMidnightMs = Date.parse(`${rawIso}T00:00:00.000Z`);
+  if (!Number.isFinite(todayMidnightMs) || !Number.isFinite(earningsMidnightMs)) {
+    return {
+      blocked: false,
+      earningsDateMissingFlag: true,
+      daysUntilEarnings: null,
+    };
+  }
+  const daysUntilEarnings = Math.round((earningsMidnightMs - todayMidnightMs) / (24 * 60 * 60 * 1000));
+  if (daysUntilEarnings >= 0 && daysUntilEarnings <= blackoutDays) {
+    return {
+      blocked: true,
+      reason: 'SKIP: UPCOMING_EARNINGS_BLACKOUT',
+      earningsDateMissingFlag: false,
+      daysUntilEarnings,
+    };
+  }
+  return {
+    blocked: false,
+    earningsDateMissingFlag: false,
+    daysUntilEarnings,
+  };
+}
+
+export function evaluateSwingStrictFundamentalsAndEarningsV2(params: {
+  isFinancial: boolean;
+  fund: LiveFundamentals | null;
+  hdRating: number;
+  passCount: number;
+  failCount: number;
+  rrValue: number;
+  nowMs?: number;
+  config?: ReturnType<typeof getLockedCallsConfig>;
+}): {
+  passed: boolean;
+  reason?: string;
+  nextEarningsDateIso: string | null;
+  earningsDateMissingFlag: boolean;
+} {
+  const cfg = params.config || getLockedCallsConfig();
+  const reject = (reason: string) => ({
+    passed: false,
+    reason,
+    nextEarningsDateIso: params.fund?.nextEarningsDateIso ?? null,
+    earningsDateMissingFlag: !params.fund?.nextEarningsDateIso,
+  });
+
+  if (params.failCount > 0) return reject('AUDIT_FAIL_PRESENT');
+  if (params.hdRating < 7.8 || params.passCount < 6 || params.rrValue < 2.0) {
+    return reject('LOW_AUDIT_OR_RR');
+  }
+  if (!params.fund) return reject('SKIP: MISSING_FUNDAMENTALS');
+
+  // P0 Fail-Closed Market Cap Floor (>= ₹1,000 Cr across NSE/BSE)
+  if (
+    params.fund.marketCapCr === null ||
+    params.fund.marketCapCr === undefined ||
+    !Number.isFinite(params.fund.marketCapCr) ||
+    params.fund.marketCapCr < cfg.SWING_MIN_MARKET_CAP_CR
+  ) {
+    return reject('LOW_OR_MISSING_MARKET_CAP');
+  }
+
+  // P1 Fail-Closed Missing Core Fundamentals (Zero Null Pass-Through)
+  if (params.isFinancial) {
+    if (params.fund.roePct === null || params.fund.roePct === undefined) {
+      return reject('SKIP: MISSING_FUNDAMENTALS');
+    }
+  } else {
+    const missingBothRoeAndDe =
+      (params.fund.roePct === null || params.fund.roePct === undefined) &&
+      (params.fund.debtToEquityRatio === null || params.fund.debtToEquityRatio === undefined);
+    if (missingBothRoeAndDe || params.fund.trailingEps === null || params.fund.trailingEps === undefined) {
+      return reject('SKIP: MISSING_FUNDAMENTALS');
+    }
+    if (params.fund.trailingEps <= 0) {
+      return reject('LOSS_MAKING_EPS');
+    }
+  }
+
+  // Hard ROE & Non-Financial D/E Quality Gates
+  if (params.fund.roePct !== null && params.fund.roePct !== undefined && params.fund.roePct < 10) {
+    return reject('LOW_ROE');
+  }
+  if (
+    !params.isFinancial &&
+    params.fund.debtToEquityRatio !== null &&
+    params.fund.debtToEquityRatio !== undefined &&
+    params.fund.debtToEquityRatio > 1.5
+  ) {
+    return reject('HIGH_DEBT_TO_EQUITY');
+  }
+
+  // P1 5-Day Pre-Earnings Blackout Guard
+  const earningsCheck = evaluateSwingEarningsBlackoutV2({
+    nextEarningsDateIso: params.fund.nextEarningsDateIso ?? null,
+    nowMs: params.nowMs,
+    blackoutDays: cfg.SWING_EARNINGS_BLACKOUT_DAYS,
+  });
+  if (earningsCheck.blocked) {
+    return reject(earningsCheck.reason || 'SKIP: UPCOMING_EARNINGS_BLACKOUT');
+  }
+
+  return {
+    passed: true,
+    nextEarningsDateIso: params.fund.nextEarningsDateIso ?? null,
+    earningsDateMissingFlag: earningsCheck.earningsDateMissingFlag,
+  };
+}
+
+export function evaluateLongTermStage1FilterV2(params: {
+  market: SwingMarket;
+  m: ChartMetrics;
+  config?: ReturnType<typeof getLockedCallsConfig>;
+}): { passed: boolean; reason?: string } {
+  const cfg = params.config || getLockedCallsConfig();
+  const { m, market } = params;
+  if (!m || m.currentPrice <= 0) return { passed: false, reason: 'NO_MARKET_DATA' };
+  if (m.isMultiYearWeak) return { passed: false, reason: 'MULTI_YEAR_WEAK' };
+
+  const minLiq =
+    market === 'BSE' ? cfg.LONG_TERM_BSE_MIN_TURNOVER_CR : cfg.LONG_TERM_NSE_MIN_TURNOVER_CR;
+  if (m.avgTurnoverCr < minLiq) return { passed: false, reason: 'LOW_LIQUIDITY' };
+
+  // Structural uptrend above 200 EMA with rising 200 EMA slope
+  if (m.currentPrice < m.ema200) return { passed: false, reason: 'BELOW_200EMA' };
+  if (m.ema50 < m.ema200 * 0.99 || m.ema200SlopePct <= 0) {
+    return { passed: false, reason: 'WEAK_STRUCTURAL_TREND' };
+  }
+  if (m.ret1Y < 8 || m.ret3Y < 20) return { passed: false, reason: 'WEAK_MULTI_YEAR_RETURN' };
+  if (m.drawdownFromHighPct < -16) return { passed: false, reason: 'DEEP_DRAWDOWN' };
+  if (m.volumeRatio < 0.75) return { passed: false, reason: 'LOW_VOLUME_RATIO' };
+
+  // P1 Relaxed Long-Term Compounder Entry Zone (50-EMA to 20-EMA accumulation, RSI 40–66)
+  // Note: macdHist > 0 and dayChangePct >= -0.6% are intentionally NOT hard rejection gates here.
+  if (m.rsi14 < cfg.LONG_TERM_RSI_MIN || m.rsi14 > cfg.LONG_TERM_RSI_MAX) {
+    return { passed: false, reason: 'RSI_OUT_OF_RANGE' };
+  }
+  const distFromEma50Pct = m.ema50 > 0 ? ((m.currentPrice - m.ema50) / m.ema50) * 100 : 100;
+  const distFromEma20Pct = m.ema20 > 0 ? ((m.currentPrice - m.ema20) / m.ema20) * 100 : 100;
+  const in50EmaBand =
+    m.ema50 > 0 &&
+    m.currentPrice >= m.ema50 * 0.98 &&
+    distFromEma50Pct <= cfg.LONG_TERM_MAX_DIST_50EMA_PCT;
+  const in20EmaBand =
+    m.ema20 > 0 &&
+    distFromEma20Pct >= cfg.LONG_TERM_MIN_DIST_20EMA_PCT &&
+    distFromEma20Pct <= cfg.LONG_TERM_MAX_DIST_20EMA_PCT;
+
+  if (!in50EmaBand && !in20EmaBand) {
+    return { passed: false, reason: 'OUTSIDE_ACCUMULATION_ZONE' };
+  }
+
+  return { passed: true };
+}
+
+export function evaluateLongTermSurveillanceV2(params: {
+  symbol: string;
+  dayChangePct: number;
+  dayHigh?: number;
+  dayLow?: number;
+  asmGsmSymbols?: ReadonlySet<string>;
+  t2tSeriesInfo?: {
+    isT2t?: boolean;
+    series?: string | null;
+    isSurveillance?: boolean;
+    upperCircuit?: number | null;
+    lowerCircuit?: number | null;
+  } | null;
+  currentPrice?: number;
+  config?: ReturnType<typeof getLockedCallsConfig>;
+}): { passed: boolean; reason?: string } {
+  const cfg = params.config || getLockedCallsConfig();
+  const sym = normalizeLockedSymbol(params.symbol);
+  if (params.asmGsmSymbols && params.asmGsmSymbols.has(sym)) {
+    return { passed: false, reason: 'ASM_GSM' };
+  }
+  const seriesUpper = String(params.t2tSeriesInfo?.series || '').trim().toUpperCase();
+  if (
+    params.t2tSeriesInfo?.isT2t ||
+    (seriesUpper && T2T_RESTRICTED_SERIES.has(seriesUpper)) ||
+    params.t2tSeriesInfo?.isSurveillance
+  ) {
+    return { passed: false, reason: 'T2T_SURVEILLANCE' };
+  }
+  const hasRange =
+    typeof params.dayHigh === 'number' &&
+    typeof params.dayLow === 'number' &&
+    params.dayHigh > 0 &&
+    params.dayLow > 0;
+  const flatCircuit =
+    hasRange &&
+    (Math.abs((params.dayHigh as number) - (params.dayLow as number)) / (params.dayHigh as number)) *
+      100 <=
+      cfg.STRICT_CIRCUIT_FLAT_RANGE_PCT &&
+    Math.abs(params.dayChangePct) >= cfg.STRICT_CIRCUIT_MIN_MOVE_PCT;
+  const extremeCircuit = Math.abs(params.dayChangePct) >= cfg.STRICT_CIRCUIT_EXTREME_MOVE_PCT;
+  const hitUpperBand =
+    typeof params.currentPrice === 'number' &&
+    params.currentPrice > 0 &&
+    typeof params.t2tSeriesInfo?.upperCircuit === 'number' &&
+    params.t2tSeriesInfo.upperCircuit > 0 &&
+    params.currentPrice >= params.t2tSeriesInfo.upperCircuit * 0.998;
+  const hitLowerBand =
+    typeof params.currentPrice === 'number' &&
+    params.currentPrice > 0 &&
+    typeof params.t2tSeriesInfo?.lowerCircuit === 'number' &&
+    params.t2tSeriesInfo.lowerCircuit > 0 &&
+    params.currentPrice <= params.t2tSeriesInfo.lowerCircuit * 1.002;
+  if (flatCircuit || extremeCircuit || hitUpperBand || hitLowerBand) {
+    return { passed: false, reason: 'CIRCUIT_LOCKED' };
+  }
+  return { passed: true };
+}
+
+export function evaluateLongTermStrictFundamentalsV2(params: {
+  isFinancial: boolean;
+  fund: LiveFundamentals | null;
+  valuation: { fairValue: number; upsidePct: number; basisLabel: string; hasFundamentalBasis: boolean };
+  hdRating: number;
+  passCount: number;
+  failCount: number;
+  entryMid: number;
+  stopLoss: number;
+  target1: number;
+  target2: number;
+  config?: ReturnType<typeof getLockedCallsConfig>;
+}): {
+  passed: boolean;
+  reason?: string;
+  adjustedTarget2: number;
+  adjustedRrValue: number;
+  adjustedRiskReward: string;
+  valuationStretchedFlag: boolean;
+  cfoToPatRatio: number | null;
+  cfoMissingFlag: boolean;
+} {
+  const cfg = params.config || getLockedCallsConfig();
+  const baseRisk = round2(params.entryMid - params.stopLoss);
+  const baseBlended = 0.3 * params.target1 + 0.7 * params.target2;
+  const baseRr = baseRisk > 0 ? round2((baseBlended - params.entryMid) / baseRisk) : 0;
+
+  const reject = (reason: string) => ({
+    passed: false,
+    reason,
+    adjustedTarget2: params.target2,
+    adjustedRrValue: baseRr,
+    adjustedRiskReward: baseRr > 0 ? `1 : ${baseRr.toFixed(1)}` : 'INVALID',
+    valuationStretchedFlag: false,
+    cfoToPatRatio: params.fund?.cfoToPatRatio ?? null,
+    cfoMissingFlag: false,
+  });
+
+  if (params.failCount > 0) return reject('AUDIT_FAIL_PRESENT');
+  if (params.hdRating < 8.0 || params.passCount < 6) return reject('LOW_AUDIT_SCORE');
+  if (!params.fund) return reject('SKIP: MISSING_FUNDAMENTALS');
+
+  // P0 Fail-Closed Market Cap Floor (>= ₹1,500 Cr across NSE/BSE)
+  if (
+    params.fund.marketCapCr === null ||
+    params.fund.marketCapCr === undefined ||
+    !Number.isFinite(params.fund.marketCapCr) ||
+    params.fund.marketCapCr < cfg.LONG_TERM_MIN_MARKET_CAP_CR
+  ) {
+    return reject('LOW_OR_MISSING_MARKET_CAP');
+  }
+
+  // P0 Fail-Closed Missing Fundamentals (Zero Null Pass-Through)
+  if (params.isFinancial) {
+    const hasProfitabilityMetric =
+      (params.fund.returnOnAssetsPct !== null && params.fund.returnOnAssetsPct !== undefined) ||
+      (params.fund.profitMarginPct !== null && params.fund.profitMarginPct !== undefined);
+    if (
+      params.fund.roePct === null ||
+      params.fund.roePct === undefined ||
+      params.fund.bookValue === null ||
+      params.fund.bookValue === undefined ||
+      params.fund.bookValue <= 0 ||
+      !hasProfitabilityMetric
+    ) {
+      return reject('SKIP: MISSING_FUNDAMENTALS');
+    }
+  } else {
+    if (
+      params.fund.roePct === null ||
+      params.fund.roePct === undefined ||
+      params.fund.debtToEquityRatio === null ||
+      params.fund.debtToEquityRatio === undefined ||
+      params.fund.trailingEps === null ||
+      params.fund.trailingEps === undefined ||
+      params.fund.trailingEps <= 0
+    ) {
+      return reject('SKIP: MISSING_FUNDAMENTALS');
+    }
+  }
+
+  // Reject synthetic 200 EMA fallback fair value: must have real EPS/PB model or Analyst consensus
+  if (!params.valuation.hasFundamentalBasis || !(params.valuation.fairValue > 0)) {
+    return reject('SKIP: MISSING_FUNDAMENTALS');
+  }
+
+  // Hard ROE & D/E gates
+  if (params.fund.roePct < (params.isFinancial ? 13.5 : 15)) {
+    return reject('LOW_ROE');
+  }
+  if (!params.isFinancial && (params.fund.debtToEquityRatio as number) > 0.75) {
+    return reject('HIGH_DEBT_TO_EQUITY');
+  }
+
+  // P1 Valuation Margin of Safety: >= +5% default, >= 0% allowed ONLY for ROE >= 22% compounders
+  const minUpside =
+    params.fund.roePct >= cfg.LONG_TERM_VALUATION_COMPOUNDER_MIN_ROE_PCT
+      ? cfg.LONG_TERM_VALUATION_COMPOUNDER_MIN_UPSIDE_PCT
+      : cfg.LONG_TERM_VALUATION_MIN_UPSIDE_PCT;
+  if (params.valuation.upsidePct < minUpside) {
+    return reject('INSUFFICIENT_MARGIN_OF_SAFETY');
+  }
+
+  // P1 Cash Flow Quality (Non-Financials: CFO > 0 && CFO/PAT >= 0.70 when available; flag if missing)
+  let cfoToPatRatio: number | null = params.fund.cfoToPatRatio ?? null;
+  let cfoMissingFlag = false;
+  if (!params.isFinancial) {
+    const ocf = params.fund.operatingCashflowCr;
+    const pat = params.fund.netIncomeToCommonCr;
+    if (typeof ocf === 'number' && Number.isFinite(ocf)) {
+      if (ocf <= 0) {
+        return reject('NEGATIVE_OPERATING_CASHFLOW');
+      }
+      if (typeof pat === 'number' && Number.isFinite(pat) && pat > 0) {
+        cfoToPatRatio = round2(ocf / pat);
+        if (cfoToPatRatio < cfg.LONG_TERM_MIN_CFO_TO_PAT_RATIO) {
+          return reject('LOW_CFO_TO_PAT');
+        }
+      } else {
+        cfoMissingFlag = true;
+      }
+    } else {
+      cfoMissingFlag = true;
+    }
+  }
+
+  // P1 Target 2 Fair Value Sanity Anchor
+  let adjustedTarget2 = params.target2;
+  let adjustedRrValue = baseRr;
+  let valuationStretchedFlag = false;
+
+  if (
+    params.valuation.fairValue > 0 &&
+    params.target2 > params.valuation.fairValue * cfg.LONG_TERM_T2_FAIR_VALUE_TRIGGER_MULT
+  ) {
+    const cappedT2 = roundDownToNseTick(
+      Math.min(params.target2, params.valuation.fairValue * cfg.LONG_TERM_T2_FAIR_VALUE_CAP_MULT)
+    );
+    const cappedBlended = 0.3 * params.target1 + 0.7 * cappedT2;
+    const cappedRr = baseRisk > 0 ? round2((cappedBlended - params.entryMid) / baseRisk) : 0;
+    if (cappedT2 > params.target1 && cappedRr >= cfg.LONG_TERM_MIN_BLENDED_RR_CAPPED) {
+      adjustedTarget2 = cappedT2;
+      adjustedRrValue = cappedRr;
+    } else {
+      valuationStretchedFlag = true;
+    }
+  }
+
+  const minRrRequired =
+    adjustedTarget2 < params.target2 ? cfg.LONG_TERM_MIN_BLENDED_RR_CAPPED : 2.0;
+  if (adjustedRrValue < minRrRequired) {
+    return reject('RR_BELOW_MIN');
+  }
+
+  return {
+    passed: true,
+    adjustedTarget2,
+    adjustedRrValue,
+    adjustedRiskReward: `1 : ${adjustedRrValue.toFixed(1)}`,
+    valuationStretchedFlag,
+    cfoToPatRatio,
+    cfoMissingFlag,
+  };
+}
+
+export function canAcceptSectorUnderPortfolioCapV2(params: {
+  sector: string;
+  openLongTermCalls: ReadonlyArray<Pick<LockedSystemCall, 'sector' | 'isClosed'>>;
+  openSwingCalls: ReadonlyArray<Pick<LockedSystemCall, 'sector' | 'isClosed'>>;
+  config?: ReturnType<typeof getLockedCallsConfig>;
+}): { allowed: boolean; ltCount: number; combinedCount: number } {
+  const cfg = params.config || getLockedCallsConfig();
+  const targetSector = String(params.sector || 'OTHER').trim().toUpperCase();
+  const ltCount = params.openLongTermCalls.filter(
+    (c) => !c.isClosed && String(c.sector || 'OTHER').trim().toUpperCase() === targetSector
+  ).length;
+  const swingCount = params.openSwingCalls.filter(
+    (c) => !c.isClosed && String(c.sector || 'OTHER').trim().toUpperCase() === targetSector
+  ).length;
+  const combinedCount = ltCount + swingCount;
+  const allowed =
+    ltCount < cfg.LONG_TERM_MAX_OPEN_PER_SECTOR &&
+    combinedCount < cfg.LONG_TERM_COMBINED_MAX_OPEN_PER_SECTOR;
+  return { allowed, ltCount, combinedCount };
+}
+
+export function canAcceptSwingSectorUnderPortfolioCapV2(params: {
+  sector: string;
+  openSwingCalls: ReadonlyArray<Pick<LockedSystemCall, 'sector' | 'isClosed'>>;
+  openLongTermCalls: ReadonlyArray<Pick<LockedSystemCall, 'sector' | 'isClosed'>>;
+  config?: ReturnType<typeof getLockedCallsConfig>;
+}): { allowed: boolean; swingCount: number; combinedCount: number } {
+  const cfg = params.config || getLockedCallsConfig();
+  const targetSector = String(params.sector || 'OTHER').trim().toUpperCase();
+  const swingCount = params.openSwingCalls.filter(
+    (c) => !c.isClosed && String(c.sector || 'OTHER').trim().toUpperCase() === targetSector
+  ).length;
+  const ltCount = params.openLongTermCalls.filter(
+    (c) => !c.isClosed && String(c.sector || 'OTHER').trim().toUpperCase() === targetSector
+  ).length;
+  const combinedCount = swingCount + ltCount;
+  const allowed =
+    swingCount < cfg.SWING_MAX_OPEN_PER_SECTOR &&
+    combinedCount < cfg.SWING_COMBINED_MAX_OPEN_PER_SECTOR;
+  return { allowed, swingCount, combinedCount };
+}
+
+export function evaluateLongTerm90DayFundamentalAuditV2(params: {
+  call: Pick<LockedSystemCall, 'section' | 'sector' | 'companyName' | 'stopLoss' | 'longTermPolicyVersion'>;
+  fundamentals: LiveFundamentals;
+  ema50: number | null;
+  currentActiveSl: number;
+  nowIso: string;
+  config?: ReturnType<typeof getLockedCallsConfig>;
+}): {
+  thesisStatus: 'INTACT' | 'FUNDAMENTAL_BREAK';
+  reasons: string[];
+  lastFundamentalAuditAt: string;
+  nextActiveTrailingSl?: number;
+} {
+  const cfg = params.config || getLockedCallsConfig();
+  const isFin = isFinancialSector(params.call.sector, params.call.companyName);
+  const reasons: string[] = [];
+
+  if (
+    params.fundamentals.roePct !== null &&
+    params.fundamentals.roePct !== undefined &&
+    params.fundamentals.roePct < cfg.LONG_TERM_BREAK_MIN_ROE_PCT
+  ) {
+    reasons.push(`ROE ${params.fundamentals.roePct.toFixed(1)}% < ${cfg.LONG_TERM_BREAK_MIN_ROE_PCT}%`);
+  }
+  if (
+    params.fundamentals.earningsGrowthPct !== null &&
+    params.fundamentals.earningsGrowthPct !== undefined &&
+    params.fundamentals.earningsGrowthPct < cfg.LONG_TERM_BREAK_MIN_PAT_GROWTH_PCT
+  ) {
+    reasons.push(
+      `PAT growth ${params.fundamentals.earningsGrowthPct.toFixed(1)}% < ${cfg.LONG_TERM_BREAK_MIN_PAT_GROWTH_PCT}%`
+    );
+  }
+  if (
+    !isFin &&
+    params.fundamentals.debtToEquityRatio !== null &&
+    params.fundamentals.debtToEquityRatio !== undefined &&
+    params.fundamentals.debtToEquityRatio > cfg.LONG_TERM_BREAK_MAX_DE_RATIO
+  ) {
+    reasons.push(
+      `D/E ${params.fundamentals.debtToEquityRatio.toFixed(2)}x > ${cfg.LONG_TERM_BREAK_MAX_DE_RATIO}x`
+    );
+  }
+
+  if (reasons.length === 0) {
+    return {
+      thesisStatus: 'INTACT',
+      reasons: [],
+      lastFundamentalAuditAt: params.nowIso,
+    };
+  }
+
+  // Backward-compatibility: ONLY tighten active trailing SL on NEW v2-policy calls;
+  // pre-update existing OPEN calls receive warning-only badge with original SL untouched!
+  let nextActiveTrailingSl: number | undefined;
+  if (
+    params.call.longTermPolicyVersion === 'v2' &&
+    typeof params.ema50 === 'number' &&
+    Number.isFinite(params.ema50) &&
+    params.ema50 > 0
+  ) {
+    const tightenedSl = roundDownToNseTick(params.ema50 * 0.98);
+    const floorSl = Math.max(params.call.stopLoss, params.currentActiveSl);
+    nextActiveTrailingSl = round2(Math.max(floorSl, tightenedSl));
+  }
+
+  return {
+    thesisStatus: 'FUNDAMENTAL_BREAK',
+    reasons,
+    lastFundamentalAuditAt: params.nowIso,
+    nextActiveTrailingSl,
+  };
+}
+
+export async function evaluateMarketRegime(
+  market: SwingMarket,
+  injectedBench?: ChartMetrics | null
 ): Promise<{
-  regime: 'BULLISH' | 'NEUTRAL' | 'WEAK';
+  regime: 'BULLISH' | 'NEUTRAL' | 'WEAK' | 'REGIME_UNKNOWN';
   benchRet1M: number;
   benchRet3M: number;
   hasBenchData: boolean;
@@ -1242,16 +1978,17 @@ async function evaluateMarketRegime(
 }> {
   const benchSym = market === 'BSE' ? '^BSESN' : '^NSEI';
   const benchName = market === 'BSE' ? 'BSE Sensex' : 'Nifty 50';
-  const bench = await fetchChartMetrics(benchSym, market, false);
+  const bench =
+    injectedBench !== undefined ? injectedBench : await fetchChartMetrics(benchSym, market, false);
 
   if (!bench) {
     return {
-      regime: 'NEUTRAL',
+      regime: 'REGIME_UNKNOWN',
       benchRet1M: 0,
       benchRet3M: 0,
       hasBenchData: false,
       niftyBelow50Ema: false,
-      note: `${benchName} benchmark live check — strict A+ filter active.`,
+      note: `${benchName} benchmark live feed unavailable (REGIME_UNKNOWN) — naye Swing aur Long Term calls fail-closed safety ke tahat rok diye gaye hain.`,
     };
   }
 
@@ -1454,16 +2191,116 @@ async function discoverStrictPicksCallsV2(params: {
     .sort((a, b) => b.preScore - a.preScore || a.stock.symbol.localeCompare(b.stock.symbol))
     .slice(0, 16);
 
-  const audited = await mapWithConcurrency(qualityPassed, 5, async ({ stock, m, risk, rrNum }) => {
-    const fund: LiveFundamentals | null = await fetchLiveFundamentals(stock.symbol, stock.stockMarket);
+  const auditedRaw = await mapWithConcurrency(qualityPassed, 5, async ({ stock, m, risk, rrNum }) => {
+    const [fund, t2tInfo] = await Promise.all([
+      fetchLiveFundamentals(stock.symbol, stock.stockMarket),
+      stock.stockMarket === 'NSE'
+        ? fetchNseSeriesAndCircuitBand(stock.symbol).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    // P0 Unified Surveillance Safety (ASM/GSM + T2T BE/BZ/T/Z + Circuit-Lock) across BOTH Swing & Long Term
+    const survRes = evaluateLongTermSurveillanceV2({
+      symbol: stock.symbol,
+      dayChangePct: m.dayChangePct,
+      dayHigh: m.dayHigh,
+      dayLow: m.dayLow,
+      asmGsmSymbols: asmGsm.symbols,
+      t2tSeriesInfo: t2tInfo,
+      currentPrice: m.currentPrice,
+      config: cfg,
+    });
+    if (!survRes.passed) {
+      skipLogs.push({
+        symbol: stock.symbol,
+        stage: 'LIQUIDITY',
+        reasonCode: survRes.reason || 'T2T_SURVEILLANCE',
+        detail: `${stock.symbol}: Surveillance/T2T/Circuit reject (${survRes.reason})`,
+      });
+      return null;
+    }
+
+    const isFin = isFinancialSector(stock.sector, stock.name);
     const evalRes = evaluateCandidate(stock, m, benchRet1M, benchRet3M, section, stock.stockMarket, 'nifty500', fund);
     const valuation = computeFundamentalFairValue(m, fund, stock.sector, stock.name);
     const passCount = evalRes.parameters.filter((p) => p.status === 'pass').length;
+    const failCount = evalRes.parameters.filter((p) => p.status === 'fail').length;
+    const entryMidPreview = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
+
+    let effectiveTarget2 = risk.target2;
+    let effectiveRiskReward = risk.riskReward;
+    let effectiveRrNum = rrNum;
+    let valuationStretchedFlag = false;
+    let cfoToPatRatio: number | null = fund?.cfoToPatRatio ?? null;
+    let cfoMissingFlag = false;
+    let nextEarningsDateIso: string | null = fund?.nextEarningsDateIso ?? null;
+    let earningsDateMissingFlag = false;
+
+    if (section === 'long_term') {
+      const strictFund = evaluateLongTermStrictFundamentalsV2({
+        isFinancial: isFin,
+        fund,
+        valuation,
+        hdRating: evalRes.hdRating,
+        passCount,
+        failCount,
+        entryMid: entryMidPreview,
+        stopLoss: risk.stopLoss,
+        target1: risk.target1,
+        target2: risk.target2,
+        config: cfg,
+      });
+      if (!strictFund.passed) {
+        skipLogs.push({
+          symbol: stock.symbol,
+          stage: 'QUALITY',
+          reasonCode: strictFund.reason || 'MISSING_FUNDAMENTALS',
+          detail: `${stock.symbol}: Long Term fundamental reject (${strictFund.reason})`,
+        });
+        return null;
+      }
+      effectiveTarget2 = strictFund.adjustedTarget2;
+      effectiveRiskReward = strictFund.adjustedRiskReward;
+      effectiveRrNum = strictFund.adjustedRrValue;
+      valuationStretchedFlag = strictFund.valuationStretchedFlag;
+      cfoToPatRatio = strictFund.cfoToPatRatio;
+      cfoMissingFlag = strictFund.cfoMissingFlag;
+    } else {
+      if (!risk.levelsValid) {
+        skipLogs.push({
+          symbol: stock.symbol,
+          stage: 'QUALITY',
+          reasonCode: 'INVALID_LEVELS',
+          detail: `${stock.symbol}: Swing SL/Level validation failed (${risk.actionLabel})`,
+        });
+        return null;
+      }
+      const swingGate = evaluateSwingStrictFundamentalsAndEarningsV2({
+        isFinancial: isFin,
+        fund,
+        hdRating: evalRes.hdRating,
+        passCount,
+        failCount,
+        rrValue: rrNum,
+        config: cfg,
+      });
+      if (!swingGate.passed) {
+        skipLogs.push({
+          symbol: stock.symbol,
+          stage: 'QUALITY',
+          reasonCode: swingGate.reason || 'MISSING_FUNDAMENTALS',
+          detail: `${stock.symbol}: Swing fundamental/earnings reject (${swingGate.reason})`,
+        });
+        return null;
+      }
+      nextEarningsDateIso = swingGate.nextEarningsDateIso;
+      earningsDateMissingFlag = swingGate.earningsDateMissingFlag;
+    }
 
     const rankScore =
       evalRes.hdRating * 10 +
       passCount * 3 +
-      rrNum * 2.5 +
+      effectiveRrNum * 2.5 +
       (m.ret3M - benchRet3M) * 0.3 +
       (fund?.roePct ? Math.min(fund.roePct, 30) * 0.2 : 0);
 
@@ -1472,7 +2309,25 @@ async function discoverStrictPicksCallsV2(params: {
       sector: stock.sector,
       section,
       rankScore,
-      payload: { stock, m, fund, evalRes, risk, valuation, passCount, rrNum },
+      payload: {
+        stock,
+        m,
+        fund,
+        evalRes,
+        risk: {
+          ...risk,
+          target2: effectiveTarget2,
+          riskReward: effectiveRiskReward,
+        },
+        valuation,
+        passCount,
+        rrNum: effectiveRrNum,
+        valuationStretchedFlag,
+        cfoToPatRatio,
+        cfoMissingFlag,
+        nextEarningsDateIso,
+        earningsDateMissingFlag,
+      },
     } satisfies StrictRankedCandidate<{
       stock: (typeof universe)[number];
       m: ChartMetrics;
@@ -1482,8 +2337,15 @@ async function discoverStrictPicksCallsV2(params: {
       valuation: ReturnType<typeof computeFundamentalFairValue>;
       passCount: number;
       rrNum: number;
+      valuationStretchedFlag: boolean;
+      cfoToPatRatio: number | null;
+      cfoMissingFlag: boolean;
+      nextEarningsDateIso: string | null;
+      earningsDateMissingFlag: boolean;
     }>;
   });
+
+  const audited = auditedRaw.filter((x): x is NonNullable<typeof x> => x !== null);
 
   const todayIst = toIstDateKeyStrict(Date.now());
   const selection = selectStrictTopPicksV2({
@@ -1501,21 +2363,38 @@ async function discoverStrictPicksCallsV2(params: {
   const isEn = language === 'en';
 
   const calls: LockedSystemCall[] = selection.selected.map(({ payload }) => {
-    const { stock, m, fund, evalRes, risk, valuation, passCount, rrNum } = payload;
+    const {
+      stock,
+      m,
+      fund,
+      evalRes,
+      risk,
+      valuation,
+      passCount,
+      rrNum,
+      valuationStretchedFlag,
+      cfoToPatRatio,
+      cfoMissingFlag,
+      nextEarningsDateIso,
+      earningsDateMissingFlag,
+    } = payload;
     const expiryDate = new Date(now.getTime() + risk.expiryDays * 24 * 60 * 60 * 1000);
     const entryMid = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
 
     const entryRule = isEn
-      ? `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, within ${cfg.STRICT_MAX_DIST_20EMA_PCT}% of 20 EMA ${fmtCurrency(m.ema20, m.currency)}).`
-      : `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, 20 EMA ${fmtCurrency(m.ema20, m.currency)} ke ${cfg.STRICT_MAX_DIST_20EMA_PCT}% ke andar).`;
+      ? `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, 20 EMA ${fmtCurrency(m.ema20, m.currency)}, 50 EMA ${fmtCurrency(m.ema50, m.currency)}).`
+      : `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, 20 EMA ${fmtCurrency(m.ema20, m.currency)}, 50 EMA ${fmtCurrency(m.ema50, m.currency)}).`;
 
-    const exitRule = `Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). ${KAB_EXIT_RULE_EXACT} Target 1: ${fmtCurrency(risk.target1, m.currency)} · Trailed SL: ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)} · Target 2: ${fmtCurrency(risk.target2, m.currency)}.`;
+    const exitRule =
+      section === 'long_term'
+        ? `Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). ${LONG_TERM_EXIT_RULE_EXACT} Target 1: ${fmtCurrency(risk.target1, m.currency)} · Trailed SL: ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)} · Target 2: ${fmtCurrency(risk.target2, m.currency)}.`
+        : `Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). ${SWING_EXIT_RULE_EXACT} Target 1: ${fmtCurrency(risk.target1, m.currency)} · Trailed SL: ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)} · Target 2: ${fmtCurrency(risk.target2, m.currency)}.`;
 
     const rationale =
       section === 'long_term'
         ? isEn
-          ? `${stock.name} passed strict liquidity & quality picks (${passCount}/8 checks, HD ${evalRes.hdRating}/10, Fair Value ${fmtCurrency(valuation.fairValue, m.currency)}, 3M ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}% vs Nifty ${benchRet3M}%).`
-          : `${stock.name} ne strict picks filter pass kiya (${passCount}/8 checks, HD ${evalRes.hdRating}/10, Fair Value ${fmtCurrency(valuation.fairValue, m.currency)}, 3M ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}% vs Nifty ${benchRet3M}%).`
+          ? `${stock.name} passed strict surveillance & compounder fundamental gates (${passCount}/8 checks, HD ${evalRes.hdRating}/10, Fair Value ${fmtCurrency(valuation.fairValue, m.currency)}, 3M ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}% vs Nifty ${benchRet3M}%).`
+          : `${stock.name} ne strict surveillance aur compounder fundamental gates pass kiye (${passCount}/8 checks, HD ${evalRes.hdRating}/10, Fair Value ${fmtCurrency(valuation.fairValue, m.currency)}, 3M ${m.ret3M >= 0 ? '+' : ''}${m.ret3M}% vs Nifty ${benchRet3M}%).`
         : isEn
           ? `${stock.name} passed strict picks swing filter (${passCount}/8 checks, HD ${evalRes.hdRating}/10, RSI ${m.rsi14}, above 20/50/200 EMA, R:R ${risk.riskReward}).`
           : `${stock.name} ne strict picks swing filter pass kiya (${passCount}/8 checks, HD ${evalRes.hdRating}/10, RSI ${m.rsi14}, 20/50/200 EMA ke upar, R:R ${risk.riskReward}).`;
@@ -1600,6 +2479,21 @@ async function discoverStrictPicksCallsV2(params: {
       healthStatus: 'INTACT',
       healthWeakStreakDays: 0,
       rawHealthStatus: 'INTACT',
+      ...(section === 'long_term'
+        ? {
+            longTermPolicyVersion: 'v2' as const,
+            thesisStatus: 'INTACT' as const,
+            cfoToPatRatio,
+            cfoMissingFlag,
+            valuationStretchedFlag,
+            complianceDisclaimer: cfg.LONG_TERM_COMPLIANCE_DISCLAIMER,
+          }
+        : {
+            swingPolicyVersion: 'v2' as const,
+            nextEarningsDateIso,
+            earningsDateMissingFlag,
+            complianceDisclaimer: cfg.SWING_COMPLIANCE_DISCLAIMER,
+          }),
       reportMetaV2: {
         fairValue: valuation.fairValue > 0 ? valuation.fairValue : null,
         ema200: m.ema200 > 0 ? m.ema200 : null,
@@ -1615,6 +2509,9 @@ async function discoverStrictPicksCallsV2(params: {
               revenueGrowthPct: fund.revenueGrowthPct,
               profitMarginPct: fund.profitMarginPct,
               marketCapCr: fund.marketCapCr,
+              operatingCashflowCr: fund.operatingCashflowCr ?? null,
+              netIncomeToCommonCr: fund.netIncomeToCommonCr ?? null,
+              cfoToPatRatio: cfoToPatRatio ?? fund.cfoToPatRatio ?? null,
             }
           : undefined,
       },
@@ -1651,9 +2548,24 @@ async function discoverNewHighConvictionCalls(params: {
   excludedSymbols: Set<string>;
   benchRet1M: number;
   benchRet3M: number;
+  openLongTermCalls?: LockedSystemCall[];
+  openSwingCalls?: LockedSystemCall[];
 }): Promise<LockedSystemCall[]> {
-  const { section, market, language, slotsAvailable, excludedSymbols, benchRet1M, benchRet3M } = params;
+  const {
+    section,
+    language,
+    slotsAvailable,
+    excludedSymbols,
+    benchRet1M,
+    benchRet3M,
+    openLongTermCalls = [],
+    openSwingCalls = [],
+  } = params;
   if (slotsAvailable <= 0) return [];
+  const cfg = getLockedCallsConfig();
+
+  // P0 Safety: Fetch NSE ASM/GSM surveillance list unconditionally for Long Term (and Swing) discovery
+  const asmGsm = await fetchNseAsmGsmSymbols();
 
   // Unified India (NSE + BSE) universe: NSE primary for dual-listed stocks + BSE-exclusive liquid stocks
   type TaggedStock = (typeof NIFTY_500_UNIVERSE)[number] & { stockMarket: SwingMarket };
@@ -1680,22 +2592,27 @@ async function discoverNewHighConvictionCalls(params: {
     if (!m || m.currentPrice <= 0) return null;
     if (m.isMultiYearWeak) return null;
 
-    // BSE exchange-only turnover is typically 5-15% of combined India volume for blue chips
-    const minLiq =
-      section === 'long_term'
-        ? stock.stockMarket === 'BSE'
-          ? 2
-          : 30
-        : stock.stockMarket === 'BSE'
-          ? 1.5
-          : 20;
-    if (m.avgTurnoverCr < minLiq) return null;
-
-    const above20 = m.currentPrice >= m.ema20;
-    const above50 = m.currentPrice >= m.ema50;
-    const above200 = m.currentPrice >= m.ema200;
+    // P0 Unified Surveillance Safety (ASM/GSM + Circuit-Lock) across BOTH Swing & Long Term
+    const stage1Surv = evaluateLongTermSurveillanceV2({
+      symbol: stock.symbol,
+      dayChangePct: m.dayChangePct,
+      dayHigh: m.dayHigh,
+      dayLow: m.dayLow,
+      asmGsmSymbols: asmGsm.symbols,
+      currentPrice: m.currentPrice,
+      config: cfg,
+    });
+    if (!stage1Surv.passed) return null;
 
     if (section === 'swing') {
+      const minLiq =
+        stock.stockMarket === 'BSE' ? cfg.SWING_BSE_MIN_TURNOVER_CR : cfg.SWING_NSE_MIN_TURNOVER_CR;
+      if (m.avgTurnoverCr < minLiq) return null;
+
+      const above20 = m.currentPrice >= m.ema20;
+      const above50 = m.currentPrice >= m.ema50;
+      const above200 = m.currentPrice >= m.ema200;
+
       // Ultra-strict Swing (1W–2M) pre-filter: clean bullish EMA stack, near 52W high (<=15% DD), RSI 45–65, above 20 EMA, no red breakdown
       if (!above20 || !above50 || !above200) return null;
       if (m.ema20 < m.ema50 * 0.995 || m.ema50 < m.ema200 * 0.995) return null;
@@ -1709,23 +2626,26 @@ async function discoverNewHighConvictionCalls(params: {
       const dist20 = m.ema20 > 0 ? ((m.currentPrice - m.ema20) / m.ema20) * 100 : 100;
       if (dist20 < -0.5 || dist20 > 3.0) return null;
     } else {
-      // Ultra-strict Long Term (6M–5Y) pre-filter: proven compounder in clean uptrend above 20/50/200 EMA, MACD bullish, <=16% from 52W high
-      if (!above20 || !above50 || !above200) return null;
-      if (m.ema50 < m.ema200 * 0.99 || m.ema200SlopePct <= 0) return null;
-      if (m.macdHist <= 0) return null;
-      if (m.ret1Y < 8 || m.ret3Y < 20) return null;
-      if (m.drawdownFromHighPct < -16) return null;
-      if (m.rsi14 < 45 || m.rsi14 > 65) return null;
-      if (m.dayChangePct < -0.6 || m.volumeRatio < 0.75) return null;
-      const dist20 = m.ema20 > 0 ? ((m.currentPrice - m.ema20) / m.ema20) * 100 : 100;
-      if (dist20 < -0.5 || dist20 > 3.0) return null;
+      // P1 Relaxed Long-Term Compounder Stage 1
+      const stage1Lt = evaluateLongTermStage1FilterV2({
+        market: stock.stockMarket,
+        m,
+        config: cfg,
+      });
+      if (!stage1Lt.passed) return null;
     }
 
+    const ltMomentumTieBreaker =
+      section === 'long_term'
+        ? (m.macdHist > 0 ? 4 : 0) + (m.dayChangePct >= -0.6 ? 2 : 0)
+        : 0;
     const preScore =
       (m.ret1M - benchRet1M) * 0.4 +
       (m.ret3M - benchRet3M) * 0.35 +
       (m.volumeRatio >= 1.1 ? 8 : 0) +
-      (section === 'long_term' ? Math.min(30, m.ret3Y * 0.2) : Math.min(12, m.ret1W * 1.2));
+      (section === 'long_term'
+        ? Math.min(30, m.ret3Y * 0.2) + ltMomentumTieBreaker
+        : Math.min(12, m.ret1W * 1.2));
 
     return { stock, m, preScore };
   });
@@ -1737,9 +2657,28 @@ async function discoverNewHighConvictionCalls(params: {
 
   if (topShortlist.length === 0) return [];
 
-  // Stage 2: Deep Fundamental + 8-Point Audit on top deterministic shortlist
+  // Stage 2: Deep Fundamental + Surveillance (T2T) + 8-Point Audit on top deterministic shortlist
   const audited = await mapWithConcurrency(topShortlist, 5, async ({ stock, m }) => {
-    const fund: LiveFundamentals | null = await fetchLiveFundamentals(stock.symbol, stock.stockMarket);
+    const [fund, t2tInfo] = await Promise.all([
+      fetchLiveFundamentals(stock.symbol, stock.stockMarket),
+      stock.stockMarket === 'NSE'
+        ? fetchNseSeriesAndCircuitBand(stock.symbol).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    // P0 Unified Surveillance Safety (ASM/GSM + T2T BE/BZ/T/Z + Circuit-Lock) across BOTH Swing & Long Term
+    const stage2Surv = evaluateLongTermSurveillanceV2({
+      symbol: stock.symbol,
+      dayChangePct: m.dayChangePct,
+      dayHigh: m.dayHigh,
+      dayLow: m.dayLow,
+      asmGsmSymbols: asmGsm.symbols,
+      t2tSeriesInfo: t2tInfo,
+      currentPrice: m.currentPrice,
+      config: cfg,
+    });
+    if (!stage2Surv.passed) return null;
+
     const isFin = isFinancialSector(stock.sector, stock.name);
     const evalRes = evaluateCandidate(stock, m, benchRet1M, benchRet3M, section, stock.stockMarket, 'nifty500', fund);
     const risk = buildSectionRiskLevels(m, section, 'nifty500');
@@ -1748,37 +2687,65 @@ async function discoverNewHighConvictionCalls(params: {
     const passCount = evalRes.parameters.filter((p) => p.status === 'pass').length;
     const failCount = evalRes.parameters.filter((p) => p.status === 'fail').length;
     const rrNum = parseRrRatio(risk.riskReward);
+    const entryMidPreview = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
 
     // Zero-Fail High-Accuracy Gate + Step 2/5 Strict RSI & Level Validation
     if (failCount > 0) return null;
     if (!risk.levelsValid || !risk.buySignalAllowed) return null;
 
+    let finalTarget2 = risk.target2;
+    let finalRiskReward = risk.riskReward;
+    let finalRrNum = rrNum;
+    let valuationStretchedFlag = false;
+    let cfoToPatRatio: number | null = fund?.cfoToPatRatio ?? null;
+    let cfoMissingFlag = false;
+    let nextEarningsDateIso: string | null = fund?.nextEarningsDateIso ?? null;
+    let earningsDateMissingFlag = false;
+
     if (section === 'swing') {
-      if (evalRes.hdRating < 7.8 || passCount < 6 || rrNum < 2.0) return null;
-      // Quality safety check: reject loss-making or high-debt non-financial companies even in Swing
-      if (!isFin && fund?.debtToEquityRatio !== null && fund?.debtToEquityRatio !== undefined && fund.debtToEquityRatio > 1.5) {
-        return null;
-      }
-      if (fund?.roePct !== null && fund?.roePct !== undefined && fund.roePct < 10) return null;
+      // P0/P1 Fail-Closed Swing Fundamental, MCap >= ₹1,000 Cr & 5-Day Pre-Earnings Blackout Gate
+      const swingGate = evaluateSwingStrictFundamentalsAndEarningsV2({
+        isFinancial: isFin,
+        fund,
+        hdRating: evalRes.hdRating,
+        passCount,
+        failCount,
+        rrValue: rrNum,
+        config: cfg,
+      });
+      if (!swingGate.passed) return null;
+      nextEarningsDateIso = swingGate.nextEarningsDateIso;
+      earningsDateMissingFlag = swingGate.earningsDateMissingFlag;
     } else {
-      // Long Term (6M–5Y) Strict Compounder Gate
-      if (evalRes.hdRating < 8.0 || passCount < 6 || rrNum < 2.2) return null;
-      if (fund?.roePct !== null && fund?.roePct !== undefined && fund.roePct < (isFin ? 13.5 : 15)) {
-        return null;
-      }
-      if (!isFin && fund?.debtToEquityRatio !== null && fund?.debtToEquityRatio !== undefined && fund.debtToEquityRatio > 0.75) {
-        return null;
-      }
-      if (valuation.upsidePct < -12) return null; // Avoid extreme bubble valuation
+      // P0/P1 Fail-Closed Long Term Compounder Fundamental Gate
+      const strictFund = evaluateLongTermStrictFundamentalsV2({
+        isFinancial: isFin,
+        fund,
+        valuation,
+        hdRating: evalRes.hdRating,
+        passCount,
+        failCount,
+        entryMid: entryMidPreview,
+        stopLoss: risk.stopLoss,
+        target1: risk.target1,
+        target2: risk.target2,
+        config: cfg,
+      });
+      if (!strictFund.passed) return null;
+      finalTarget2 = strictFund.adjustedTarget2;
+      finalRiskReward = strictFund.adjustedRiskReward;
+      finalRrNum = strictFund.adjustedRrValue;
+      valuationStretchedFlag = strictFund.valuationStretchedFlag;
+      cfoToPatRatio = strictFund.cfoToPatRatio;
+      cfoMissingFlag = strictFund.cfoMissingFlag;
     }
 
     // Feature-flagged V2 New-Call Creation Guard: block age 0d call if live health is WARNING/EXIT or flags fail
     if (isLockedHealthGuardV2Enabled()) {
-      const entryRefPreview = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
       const healthGate = shouldBlockNewCallByHealthV2({
         scope: section === 'long_term' ? 'long_term' : 'swing',
         currentPrice: m.currentPrice,
-        entryPriceRef: entryRefPreview,
+        entryPriceRef: entryMidPreview,
         stopLoss: risk.stopLoss,
         ema20: m.ema20,
         ema50: m.ema50,
@@ -1792,13 +2759,12 @@ async function discoverNewHighConvictionCalls(params: {
       if (healthGate.blocked) return null;
     }
 
-    // PART 6 (flag HEALTH_LABEL_ENABLED): New call (0d) par WARNING/EXIT aaye to call bane hi nahi!
+    // PART 6 (flag HEALTH_LABEL_ENABLED, default ON): New call (0d) par WARNING/EXIT aaye to call bane hi nahi!
     if (isHealthLabelEnabled()) {
-      const entryRefPreview = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
       const negNewsSet = getVerifiedNegativeNewsSymbolsRecent();
       const hlGate = shouldBlockNewCallByHealthLabelV2({
         close: m.currentPrice,
-        entryPriceRef: entryRefPreview,
+        entryPriceRef: entryMidPreview,
         stopLoss: risk.stopLoss,
         ema20: m.ema20,
         ema50: m.ema50,
@@ -1814,28 +2780,71 @@ async function discoverNewHighConvictionCalls(params: {
     const convictionScore =
       evalRes.hdRating * 10 +
       passCount * 3 +
-      rrNum * 2.5 +
+      finalRrNum * 2.5 +
       (fund?.roePct ? Math.min(fund.roePct, 30) * 0.25 : 0) +
       (section === 'long_term' ? Math.max(-5, Math.min(15, valuation.upsidePct * 0.35)) : 0);
 
-    return { stock, m, fund, evalRes, risk, valuation, passCount, convictionScore };
+    return {
+      stock,
+      m,
+      fund,
+      evalRes,
+      risk: {
+        ...risk,
+        target2: finalTarget2,
+        riskReward: finalRiskReward,
+      },
+      valuation,
+      passCount,
+      convictionScore,
+      valuationStretchedFlag,
+      cfoToPatRatio,
+      cfoMissingFlag,
+      nextEarningsDateIso,
+      earningsDateMissingFlag,
+    };
   });
 
-  // Sector diversification: avoid picking 2 stocks from the exact same sector at once
+  // Portfolio-wide Sector Cap (max 2 OPEN per section/sector AND max 3 combined OPEN Swing+LT/sector)
   const ranked = audited
     .filter((x): x is NonNullable<typeof x> => x !== null)
     .sort((a, b) => b.convictionScore - a.convictionScore || a.stock.symbol.localeCompare(b.stock.symbol));
 
   const picked: typeof ranked = [];
-  const usedSectors = new Set<string>();
   const usedSymbols = new Set<string>();
+  const simulatedOpenLt: Array<{ sector: string; isClosed: boolean }> = openLongTermCalls
+    .filter((c) => !c.isClosed)
+    .map((c) => ({ sector: c.sector, isClosed: false }));
+  const simulatedOpenSwing: Array<{ sector: string; isClosed: boolean }> = openSwingCalls
+    .filter((c) => !c.isClosed)
+    .map((c) => ({ sector: c.sector, isClosed: false }));
+
   for (const item of ranked) {
     if (picked.length >= slotsAvailable) break;
     const baseSym = normalizeLockedSymbol(item.stock.symbol);
     if (!baseSym || usedSymbols.has(baseSym) || excludedSymbols.has(baseSym)) continue;
-    if (usedSectors.has(item.stock.sector) && ranked.length > slotsAvailable) continue;
+
+    if (section === 'long_term') {
+      const cap = canAcceptSectorUnderPortfolioCapV2({
+        sector: item.stock.sector,
+        openLongTermCalls: simulatedOpenLt,
+        openSwingCalls: simulatedOpenSwing,
+        config: cfg,
+      });
+      if (!cap.allowed) continue;
+      simulatedOpenLt.push({ sector: item.stock.sector, isClosed: false });
+    } else {
+      const cap = canAcceptSwingSectorUnderPortfolioCapV2({
+        sector: item.stock.sector,
+        openSwingCalls: simulatedOpenSwing,
+        openLongTermCalls: simulatedOpenLt,
+        config: cfg,
+      });
+      if (!cap.allowed) continue;
+      simulatedOpenSwing.push({ sector: item.stock.sector, isClosed: false });
+    }
+
     usedSymbols.add(baseSym);
-    usedSectors.add(item.stock.sector);
     picked.push(item);
   }
 
@@ -1843,121 +2852,162 @@ async function discoverNewHighConvictionCalls(params: {
   const nowIso = now.toISOString();
   const isEn = language === 'en';
 
-  return picked.map(({ stock, m, fund, evalRes, risk, valuation, passCount }) => {
-    const expiryDate = new Date(now.getTime() + risk.expiryDays * 24 * 60 * 60 * 1000);
-    const entryMid = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
-
-    const entryRule = isEn
-      ? `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, within 3% of 20 EMA ${fmtCurrency(m.ema20, m.currency)}).`
-      : `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, 20 EMA ${fmtCurrency(m.ema20, m.currency)} ke 3% ke andar).`;
-
-    const exitRule = `Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). ${KAB_EXIT_RULE_EXACT} Target 1: ${fmtCurrency(risk.target1, m.currency)} · Trailed SL: ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)} · Target 2: ${fmtCurrency(risk.target2, m.currency)}.`;
-
-    const rationale =
-      section === 'long_term'
-        ? isEn
-          ? `${stock.name} passed ${passCount}/8 strict compounder checks (HD Rating ${evalRes.hdRating}/10, Fair Value ${fmtCurrency(valuation.fairValue, m.currency)}, 3Y ${m.ret3Y >= 0 ? '+' : ''}${m.ret3Y}%) with rising 200 DMA structure.`
-          : `${stock.name} ne ${passCount}/8 strict long-term checks pass kiye hain (HD Rating ${evalRes.hdRating}/10, Fair Value ${fmtCurrency(valuation.fairValue, m.currency)}, 3Y ${m.ret3Y >= 0 ? '+' : ''}${m.ret3Y}%) aur rising 200 DMA ke upar strong hai.`
-        : isEn
-          ? `${stock.name} passed ${passCount}/8 high-conviction swing checks (HD Rating ${evalRes.hdRating}/10, RSI ${m.rsi14}, above 20/50/200 EMA, R:R ${risk.riskReward}).`
-          : `${stock.name} ne ${passCount}/8 high-conviction swing checks pass kiye hain (HD Rating ${evalRes.hdRating}/10, RSI ${m.rsi14}, 20/50/200 EMA ke upar, R:R ${risk.riskReward}).`;
-
-    const rrNum = parseRrRatio(risk.riskReward);
-    const accuracyScore = computeCallAccuracyScore({
-      hdRating: evalRes.hdRating,
+  return picked.map(
+    ({
+      stock,
+      m,
+      fund,
+      evalRes,
+      risk,
+      valuation,
       passCount,
-      totalChecks: evalRes.parameters.length,
-      rrValue: rrNum,
-      volumeRatio: m.volumeRatio,
-    });
+      valuationStretchedFlag,
+      cfoToPatRatio,
+      cfoMissingFlag,
+      nextEarningsDateIso,
+      earningsDateMissingFlag,
+    }) => {
+      const expiryDate = new Date(now.getTime() + risk.expiryDays * 24 * 60 * 60 * 1000);
+      const entryMid = risk.entryMid ?? round2((risk.entryMin + risk.entryMax) / 2);
 
-    // Lock entryPriceRef to actual call-time market CMP (fallback to entryMid only if outside SL..T1)
-    const lockedEntryRef =
-      m.currentPrice > risk.stopLoss && m.currentPrice < risk.target1
-        ? round2(m.currentPrice)
-        : entryMid;
-
-    return {
-      id: `lock_${section}_${stock.stockMarket}_${stock.symbol}_${now.getTime()}`,
-      section,
-      market: stock.stockMarket,
-      symbol: stock.symbol,
-      companyName: m.companyName || stock.name,
-      exchange: m.exchange,
-      sector: stock.sector,
-      currency: m.currency,
-      calledAt: nowIso,
-      callDateLabel: formatShortDate(nowIso, true),
-      expiryAt: section === 'long_term' ? '' : expiryDate.toISOString(),
-      callExpiryLabel: section === 'long_term' ? '' : formatShortDate(expiryDate, true),
-      expiryDays: section === 'long_term' ? 0 : risk.expiryDays,
-      holdingWindow: section === 'long_term' ? 'Long Term (1Y+)' : risk.holdingWindow,
-      entryPriceRef: lockedEntryRef,
-      entryMin: risk.entryMin,
-      entryMax: risk.entryMax,
-      stopLoss: risk.stopLoss,
-      target1: risk.target1,
-      target2: risk.target2,
-      riskReward: risk.riskReward,
-      slLogic: risk.slLogic,
-      targetLogic: risk.targetLogic,
-      expiryLogic: section === 'long_term' ? '' : risk.expiryLogic,
-      hdRating: evalRes.hdRating,
-      accuracyScore,
-      passCount,
-      totalChecks: evalRes.parameters.length,
-      setupType:
+      const entryRule =
         section === 'long_term'
-          ? 'A+ Compounder (1Y+)'
-          : `A+ High-Conviction Swing (~${risk.expiryDays}d)`,
-      entryRule,
-      exitRule,
-      rationale,
-      parameters: evalRes.parameters,
-      sources: [
-        {
-          index: 1,
-          title: `${stock.symbol} Live Exchange Chart`,
-          uri: m.chartUrl,
-          domain: 'finance.yahoo.com',
-        },
-      ],
-      status: 'ACTIVE',
-      isClosed: false,
-      currentPrice: m.currentPrice,
-      dayChangePct: m.dayChangePct,
-      liveReturnPct:
-        lockedEntryRef > 0 ? round2(((m.currentPrice - lockedEntryRef) / lockedEntryRef) * 100) : 0,
-      highestPriceSinceCall: Math.max(lockedEntryRef, m.currentPrice),
-      lowestPriceSinceCall: Math.min(lockedEntryRef, m.currentPrice),
-      daysHeld: 0,
-      lastCheckedAt: nowIso,
-      retentionUntil: new Date(
-        now.getTime() + (section === 'long_term' ? 365 : 90) * 24 * 60 * 60 * 1000
-      ).toISOString(),
-      healthStatus: 'INTACT',
-      healthWeakStreakDays: 0,
-      rawHealthStatus: 'INTACT',
-      reportMetaV2: {
-        fairValue: valuation.fairValue > 0 ? valuation.fairValue : null,
-        ema200: m.ema200 > 0 ? m.ema200 : null,
-        ema200SlopePct: Number.isFinite(m.ema200SlopePct) ? m.ema200SlopePct : null,
-        ret3Y: Number.isFinite(m.ret3Y) ? m.ret3Y : null,
-        ret1Y: Number.isFinite(m.ret1Y) ? m.ret1Y : null,
-        ret3M: Number.isFinite(m.ret3M) ? m.ret3M : null,
-        fundamentals: fund
+          ? isEn
+            ? `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, 50–20 EMA accumulation zone: 20E ${fmtCurrency(m.ema20, m.currency)}, 50E ${fmtCurrency(m.ema50, m.currency)}).`
+            : `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, 50–20 EMA accumulation zone: 20E ${fmtCurrency(m.ema20, m.currency)}, 50E ${fmtCurrency(m.ema50, m.currency)}).`
+          : isEn
+            ? `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, within 3% of 20 EMA ${fmtCurrency(m.ema20, m.currency)}).`
+            : `${risk.actionLabel}: Entry Zone ${fmtCurrency(risk.entryMin, m.currency)}–${fmtCurrency(risk.entryMax, m.currency)} (RSI ${m.rsi14}, 20 EMA ${fmtCurrency(m.ema20, m.currency)} ke 3% ke andar).`;
+
+      const exitRule =
+        section === 'long_term'
+          ? `Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). ${LONG_TERM_EXIT_RULE_EXACT} Target 1: ${fmtCurrency(risk.target1, m.currency)} · Trailed SL: ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)} · Target 2: ${fmtCurrency(risk.target2, m.currency)}.`
+          : `Strict SL ${fmtCurrency(risk.stopLoss, m.currency)} (${risk.slLogic}). ${SWING_EXIT_RULE_EXACT} Target 1: ${fmtCurrency(risk.target1, m.currency)} · Trailed SL: ${fmtCurrency(risk.trailedSlAfterT1 ?? risk.stopLoss, m.currency)} · Target 2: ${fmtCurrency(risk.target2, m.currency)}.`;
+
+      const rationale =
+        section === 'long_term'
+          ? isEn
+            ? `${stock.name} passed ${passCount}/8 strict compounder & surveillance checks (HD Rating ${evalRes.hdRating}/10, Fair Value ${fmtCurrency(valuation.fairValue, m.currency)} [${valuation.upsidePct >= 0 ? '+' : ''}${valuation.upsidePct}%], 3Y ${m.ret3Y >= 0 ? '+' : ''}${m.ret3Y}%) with rising 200 DMA structure.`
+            : `${stock.name} ne ${passCount}/8 strict compounder aur surveillance checks pass kiye hain (HD Rating ${evalRes.hdRating}/10, Fair Value ${fmtCurrency(valuation.fairValue, m.currency)} [${valuation.upsidePct >= 0 ? '+' : ''}${valuation.upsidePct}%], 3Y ${m.ret3Y >= 0 ? '+' : ''}${m.ret3Y}%) aur rising 200 DMA ke upar strong hai.`
+          : isEn
+            ? `${stock.name} passed ${passCount}/8 high-conviction swing checks (HD Rating ${evalRes.hdRating}/10, RSI ${m.rsi14}, above 20/50/200 EMA, R:R ${risk.riskReward}).`
+            : `${stock.name} ne ${passCount}/8 high-conviction swing checks pass kiye hain (HD Rating ${evalRes.hdRating}/10, RSI ${m.rsi14}, 20/50/200 EMA ke upar, R:R ${risk.riskReward}).`;
+
+      const rrNum = parseRrRatio(risk.riskReward);
+      const accuracyScore = computeCallAccuracyScore({
+        hdRating: evalRes.hdRating,
+        passCount,
+        totalChecks: evalRes.parameters.length,
+        rrValue: rrNum,
+        volumeRatio: m.volumeRatio,
+      });
+
+      // Lock entryPriceRef to actual call-time market CMP (fallback to entryMid only if outside SL..T1)
+      const lockedEntryRef =
+        m.currentPrice > risk.stopLoss && m.currentPrice < risk.target1
+          ? round2(m.currentPrice)
+          : entryMid;
+
+      return {
+        id: `lock_${section}_${stock.stockMarket}_${stock.symbol}_${now.getTime()}`,
+        section,
+        market: stock.stockMarket,
+        symbol: stock.symbol,
+        companyName: m.companyName || stock.name,
+        exchange: m.exchange,
+        sector: stock.sector,
+        currency: m.currency,
+        calledAt: nowIso,
+        callDateLabel: formatShortDate(nowIso, true),
+        expiryAt: section === 'long_term' ? '' : expiryDate.toISOString(),
+        callExpiryLabel: section === 'long_term' ? '' : formatShortDate(expiryDate, true),
+        expiryDays: section === 'long_term' ? 0 : risk.expiryDays,
+        holdingWindow: section === 'long_term' ? 'Long Term (1Y+)' : risk.holdingWindow,
+        entryPriceRef: lockedEntryRef,
+        entryMin: risk.entryMin,
+        entryMax: risk.entryMax,
+        stopLoss: risk.stopLoss,
+        target1: risk.target1,
+        target2: risk.target2,
+        riskReward: risk.riskReward,
+        slLogic: risk.slLogic,
+        targetLogic: risk.targetLogic,
+        expiryLogic: section === 'long_term' ? '' : risk.expiryLogic,
+        hdRating: evalRes.hdRating,
+        accuracyScore,
+        passCount,
+        totalChecks: evalRes.parameters.length,
+        setupType:
+          section === 'long_term'
+            ? 'A+ Compounder (1Y+)'
+            : `A+ High-Conviction Swing (~${risk.expiryDays}d)`,
+        entryRule,
+        exitRule,
+        rationale,
+        parameters: evalRes.parameters,
+        sources: [
+          {
+            index: 1,
+            title: `${stock.symbol} Live Exchange Chart`,
+            uri: m.chartUrl,
+            domain: 'finance.yahoo.com',
+          },
+        ],
+        status: 'ACTIVE',
+        isClosed: false,
+        currentPrice: m.currentPrice,
+        dayChangePct: m.dayChangePct,
+        liveReturnPct:
+          lockedEntryRef > 0 ? round2(((m.currentPrice - lockedEntryRef) / lockedEntryRef) * 100) : 0,
+        highestPriceSinceCall: Math.max(lockedEntryRef, m.currentPrice),
+        lowestPriceSinceCall: Math.min(lockedEntryRef, m.currentPrice),
+        daysHeld: 0,
+        lastCheckedAt: nowIso,
+        retentionUntil: new Date(
+          now.getTime() + (section === 'long_term' ? 365 : 90) * 24 * 60 * 60 * 1000
+        ).toISOString(),
+        healthStatus: 'INTACT',
+        healthWeakStreakDays: 0,
+        rawHealthStatus: 'INTACT',
+        ...(section === 'long_term'
           ? {
-              roePct: fund.roePct,
-              trailingPe: fund.trailingPe,
-              debtToEquityRatio: fund.debtToEquityRatio,
-              revenueGrowthPct: fund.revenueGrowthPct,
-              profitMarginPct: fund.profitMarginPct,
-              marketCapCr: fund.marketCapCr,
+              longTermPolicyVersion: 'v2' as const,
+              thesisStatus: 'INTACT' as const,
+              cfoToPatRatio,
+              cfoMissingFlag,
+              valuationStretchedFlag,
+              complianceDisclaimer: cfg.LONG_TERM_COMPLIANCE_DISCLAIMER,
             }
-          : undefined,
-      },
-    };
-  });
+          : {
+              swingPolicyVersion: 'v2' as const,
+              nextEarningsDateIso,
+              earningsDateMissingFlag,
+              complianceDisclaimer: cfg.SWING_COMPLIANCE_DISCLAIMER,
+            }),
+        reportMetaV2: {
+          fairValue: valuation.fairValue > 0 ? valuation.fairValue : null,
+          ema200: m.ema200 > 0 ? m.ema200 : null,
+          ema200SlopePct: Number.isFinite(m.ema200SlopePct) ? m.ema200SlopePct : null,
+          ret3Y: Number.isFinite(m.ret3Y) ? m.ret3Y : null,
+          ret1Y: Number.isFinite(m.ret1Y) ? m.ret1Y : null,
+          ret3M: Number.isFinite(m.ret3M) ? m.ret3M : null,
+          fundamentals: fund
+            ? {
+                roePct: fund.roePct,
+                trailingPe: fund.trailingPe,
+                debtToEquityRatio: fund.debtToEquityRatio,
+                revenueGrowthPct: fund.revenueGrowthPct,
+                profitMarginPct: fund.profitMarginPct,
+                marketCapCr: fund.marketCapCr,
+                operatingCashflowCr: fund.operatingCashflowCr ?? null,
+                netIncomeToCommonCr: fund.netIncomeToCommonCr ?? null,
+                cfoToPatRatio: cfoToPatRatio ?? fund.cfoToPatRatio ?? null,
+              }
+            : undefined,
+        },
+      };
+    }
+  );
 }
 
 async function runLockedDeskCore(params: {
@@ -2088,6 +3138,12 @@ async function runLockedDeskCore(params: {
         language === 'en'
           ? 'Market regime is weak — 0 new calls issued to protect capital.'
           : 'Market weak zone me hai — naya call issue nahi kiya gaya (capital protection).';
+    } else if (regimeInfo.regime === 'REGIME_UNKNOWN') {
+      const sectionLabel = section === 'long_term' ? 'Long Term' : 'Swing';
+      newCallIssuedMessage =
+        language === 'en'
+          ? `Benchmark feed unavailable (REGIME_UNKNOWN) — new ${sectionLabel} discovery paused (fail-closed safety).`
+          : `Nifty/Sensex benchmark feed unavailable (REGIME_UNKNOWN) — fail-closed safety ke tahat naya ${sectionLabel} call block hai.`;
     } else if (cadenceBlocked) {
       newCallIssuedMessage =
         language === 'en'
@@ -2140,6 +3196,8 @@ async function runLockedDeskCore(params: {
           excludedSymbols: excluded,
           benchRet1M: regimeInfo.benchRet1M,
           benchRet3M: regimeInfo.benchRet3M,
+          openLongTermCalls: section === 'long_term' ? liveCalls : otherSectionOpenCalls,
+          openSwingCalls: section === 'swing' ? liveCalls : otherSectionOpenCalls,
         });
       }
 
@@ -2317,14 +3375,54 @@ async function runLockedDeskCore(params: {
   const winsCount = accStats.winsCount;
   const lossesCount = accStats.lossesCount;
   const winRatePct = accStats.winRatePct;
+  const nonManualClosed = rankedClosedCalls.filter((c) => c.status !== 'MANUAL_EXIT');
   const avgClosedReturnPct =
-    rankedClosedCalls.length > 0
+    nonManualClosed.length > 0
       ? round2(
-          rankedClosedCalls.reduce((sum, c) => sum + c.liveReturnPct, 0) / rankedClosedCalls.length
+          nonManualClosed.reduce((sum, c) => sum + (c.netReturnPct ?? c.liveReturnPct), 0) /
+            nonManualClosed.length
         )
       : null;
+  const sectionDeliveryCostPct =
+    section === 'long_term'
+      ? lockedCfg.LONG_TERM_DELIVERY_COST_PCT
+      : lockedCfg.SWING_DELIVERY_COST_PCT;
+  const avgNetReturnPct =
+    nonManualClosed.length > 0
+      ? round2(
+          nonManualClosed.reduce((sum, c) => {
+            const net =
+              typeof c.netReturnPct === 'number'
+                ? c.netReturnPct
+                : round2(c.liveReturnPct - sectionDeliveryCostPct);
+            return sum + net;
+          }, 0) / nonManualClosed.length
+        )
+      : avgClosedReturnPct;
+  const closedNetRs = nonManualClosed
+    .map((c) => {
+      if (typeof c.netR === 'number' && Number.isFinite(c.netR)) return c.netR;
+      const riskPct =
+        c.entryPriceRef > 0 && c.stopLoss > 0 && c.entryPriceRef > c.stopLoss
+          ? ((c.entryPriceRef - c.stopLoss) / c.entryPriceRef) * 100
+          : 0;
+      if (riskPct <= 0) return null;
+      const netPct =
+        typeof c.netReturnPct === 'number'
+          ? c.netReturnPct
+          : round2(c.liveReturnPct - sectionDeliveryCostPct);
+      return round2(netPct / riskPct);
+    })
+    .filter((v): v is number => v !== null);
+  const expectancyR =
+    closedNetRs.length > 0
+      ? round2(closedNetRs.reduce((sum, r) => sum + r, 0) / closedNetRs.length)
+      : null;
   const deterioratedCount = liveCalls.filter(
-    (c) => c.healthStatus === 'DETERIORATED_WARN' || c.healthStatus === 'CAUTION_WATCH'
+    (c) =>
+      c.healthStatus === 'DETERIORATED_WARN' ||
+      c.healthStatus === 'CAUTION_WATCH' ||
+      c.thesisStatus === 'FUNDAMENTAL_BREAK'
   ).length;
 
   const summary: LockedDeskSummary = {
@@ -2337,10 +3435,13 @@ async function runLockedDeskCore(params: {
     slHitCount: rankedClosedCalls.filter((c) => c.status === 'SL_HIT').length,
     winRatePct,
     avgClosedReturnPct,
+    avgNetReturnPct,
+    expectancyR,
+    deliveryCostPct: sectionDeliveryCostPct,
     maxLiveSlots,
     cadenceLabel:
       section === 'swing'
-        ? 'Nifty 500 (NSE + BSE) · Max 2 Months (10–60d) · Auto-Scan Active'
+        ? 'Nifty 500 (NSE + BSE) · Max 2 Months (10–48d) · Auto-Scan Active'
         : 'Nifty 500 (NSE + BSE) · A+ Compounders (1Y+) · Auto-Scan Active',
     retentionDays,
     deterioratedCount,
@@ -2368,6 +3469,10 @@ async function runLockedDeskCore(params: {
   }
 
   const reportV2Mode = isReportV2ServerFlagEnabled();
+  const sectionComplianceDisclaimer =
+    section === 'long_term'
+      ? lockedCfg.LONG_TERM_COMPLIANCE_DISCLAIMER
+      : lockedCfg.SWING_COMPLIANCE_DISCLAIMER;
 
   return {
     section,
@@ -2382,12 +3487,17 @@ async function runLockedDeskCore(params: {
     marketSession: getIndianMarketSessionState(),
     newCallIssuedMessage: newCallIssuedMessage || undefined,
     summary,
-    liveCalls,
+    liveCalls: liveCalls.map((c) => ({
+      ...c,
+      complianceDisclaimer: c.complianceDisclaimer || sectionComplianceDisclaimer,
+    })),
     closedCalls: rankedClosedCalls,
     ...(stickyMode ? { stickyModeEnabled: true } : {}),
     ...(strictPicksMode && strictPicksFunnel ? { strictPicksFunnel } : {}),
     ...(regimeInfo.hasBenchData ? { benchRet1M: regimeInfo.benchRet1M } : {}),
     ...(reportV2Mode ? { reportV2Enabled: true } : {}),
+    complianceDisclaimer: sectionComplianceDisclaimer,
+    dataSourceNote: `Yahoo Finance Live NSE/BSE Feed & NSE Surveillance · Synced ${formatShortDate(nowIso, true)}`,
   };
 }
 

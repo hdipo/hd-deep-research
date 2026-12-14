@@ -223,6 +223,12 @@ async function startServer() {
     }
     next();
   });
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
   app.use(express.json({ limit: '6mb' }));
 
   // Capture server-side 5xx API errors into sanitized in-memory ring buffer for Owner Self-Audit
@@ -2550,16 +2556,16 @@ ${notes}`,
     }
   });
 
-  // Manual scan & recheck disabled per Master Spec v3.1.1 (automated via Cloud Scheduler /api/tick)
+  // Manual scan & recheck disabled per Master Spec v3.3 (automated via Cloud Scheduler /api/tick)
   app.post('/api/news/scan', (_req, res) => {
     res.status(410).json({
-      error: 'Manual News Scan is disabled in v3.1.1. Calls lock automatically via Cloud Scheduler (09:12 pre-open & Live 09:30–14:30).',
+      error: 'Manual News Scan is disabled in v3.3. Calls lock automatically at 09:20:05 IST via Cloud Scheduler.',
     });
   });
 
   app.post('/api/news/recheck', (_req, res) => {
     res.status(410).json({
-      error: 'Manual News Recheck is disabled in v3.1.1. Execution updates run automatically every 5 minutes via Cloud Scheduler.',
+      error: 'Manual News Recheck is disabled in v3.3. Execution updates run automatically every 5 minutes via Cloud Scheduler.',
     });
   });
 
@@ -2749,6 +2755,12 @@ ${notes}`,
                 prevClose > 0
                   ? Math.round(((cmp - prevClose) / prevClose) * 1000) / 10
                   : bseData?.gapPct ?? 0;
+              const dayChangePct =
+                m && typeof m.dayChangePct === 'number' && Number.isFinite(m.dayChangePct)
+                  ? Math.round(m.dayChangePct * 100) / 100
+                  : prevClose > 0
+                    ? Math.round(((cmp - prevClose) / prevClose) * 10000) / 100
+                    : Math.round(gapPct * 100) / 100;
 
               const ema20 = m ? Math.round(m.ema20 * 100) / 100 : bseData?.ema20 ?? cmp;
               const ema50 = m ? Math.round(m.ema50 * 100) / 100 : bseData?.ema50 ?? cmp;
@@ -2771,12 +2783,18 @@ ${notes}`,
               const closeInTop30PctRange =
                 dayHigh > dayLow ? (cmp - dayLow) / (dayHigh - dayLow) >= 0.65 : true;
               const upperCircuitLocked =
-                (dayHigh === dayLow && gapPct >= 4.8) || Boolean(bseData?.upperCircuitLocked);
+                (dayHigh === dayLow && gapPct >= 1.9) || Boolean(bseData?.upperCircuitLocked);
 
-              // Prefer larger verified turnover between NSE Yahoo and BSE official average turnover
+              // Prefer 20-day MEDIAN daily turnover (₹ Cr) from aligned historical OHLCV / BSE CSV;
+              // fall back to exchange average turnover only when median history is unavailable.
+              const medianTurnCr =
+                milestone?.medianTurnover20dCr != null && bseData?.medianTurnover20dCr != null
+                  ? Math.max(milestone.medianTurnover20dCr, bseData.medianTurnover20dCr)
+                  : milestone?.medianTurnover20dCr ?? bseData?.medianTurnover20dCr ?? null;
               const yahooTurnCr = m ? Math.round(m.avgTurnoverCr * 100) / 100 : 0;
               const bseTurnCr = bseData?.avgTurnoverCr ?? 0;
-              const avgDailyValueCr = Math.max(yahooTurnCr, bseTurnCr);
+              const avgDailyValueCr =
+                medianTurnCr !== null ? medianTurnCr : Math.max(yahooTurnCr, bseTurnCr);
 
               const marketCapCr =
                 bseData?.marketCapCr != null && bseData.marketCapCr > 0
@@ -2806,6 +2824,13 @@ ${notes}`,
                       ? fund.profitMarginPct > 0
                       : null;
 
+              const operatingCashflowCr =
+                fund && typeof fund.operatingCashflowCr === 'number' && Number.isFinite(fund.operatingCashflowCr)
+                  ? Math.round(fund.operatingCashflowCr * 100) / 100
+                  : null;
+              const operatingCashflowPositive =
+                operatingCashflowCr !== null ? operatingCashflowCr > 0 : null;
+
               const yoyGrowthPositive =
                 fund &&
                 typeof fund.revenueGrowthPct === 'number' &&
@@ -2819,7 +2844,7 @@ ${notes}`,
                 fund &&
                 typeof fund.roePct === 'number' &&
                 typeof fund.debtToEquityRatio === 'number'
-                  ? fund.roePct > 15 && fund.debtToEquityRatio < 1.5
+                  ? fund.roePct >= 12 && fund.debtToEquityRatio < 1.5
                   : bseData?.healthyFreeReserves ?? null;
 
               const useMilestoneMetrics =
@@ -2831,16 +2856,23 @@ ${notes}`,
               const preAnnounce15dReturnPct = useMilestoneMetrics
                 ? hasMilestoneNoticeDate
                   ? (milestone?.preAnnounce15dReturnPct ?? null)
-                  : (yahooExtra.preAnnounce15dReturnPct ?? bseData?.preAnnounce15dReturnPct ?? null)
+                  : null
                 : (yahooExtra.preAnnounce15dReturnPct ?? bseData?.preAnnounce15dReturnPct ?? null);
               const rsi14 =
                 (useMilestoneMetrics && typeof milestone?.preAnnounceRsi14 === 'number'
                   ? milestone.preAnnounceRsi14
                   : null) ?? liveRsi14;
               const asmGsmFlag = asmGsmSet.has(t.symbol) || Boolean(bseData?.asmGsmFlag);
+              const asmGsmDetail =
+                bseData?.asmGsmDetail ||
+                (asmGsmSet.has(t.symbol) ? 'NSE ASM / GSM Surveillance' : null);
               const volumeMultiple =
                 (useMilestoneMetrics ? milestone?.postAnnounceVolumeMultiple : null) ??
-                (m ? Math.round(m.volumeRatio * 100) / 100 : bseData?.volumeMultiple ?? 1.0);
+                (hasMilestoneNoticeDate
+                  ? null
+                  : m
+                    ? Math.round(m.volumeRatio * 100) / 100
+                    : bseData?.volumeMultiple ?? null);
 
               snapshots[idx] = {
                 symbol: t.symbol,
@@ -2850,6 +2882,7 @@ ${notes}`,
                 exchange: resolvedExchange,
                 latestPrice: cmp,
                 prevClose,
+                dayChangePct,
                 gapPct,
                 ema20,
                 ema50,
@@ -2864,14 +2897,25 @@ ${notes}`,
                 volumeMultiple,
                 closeInTop30PctRange,
                 upperCircuitLocked,
+                priceBandPct: bseData?.priceBandPct ?? null,
+                bseGroup: bseData?.bseGroup ?? null,
+                isTradeToTrade: Boolean(bseData?.isTradeToTrade),
                 marketCapCr,
                 avgDelivery5dPct,
                 preAnnounce15dReturnPct,
                 asmGsmFlag,
+                asmGsmDetail,
+                asmStageLabel: bseData?.asmStageLabel ?? null,
+                gsmStageLabel: bseData?.gsmStageLabel ?? null,
+                irpFlag: Boolean(bseData?.irpFlag),
                 roePct,
                 netProfitPositive,
+                operatingCashflowCr,
+                operatingCashflowPositive,
                 yoyGrowthPositive,
                 healthyFreeReserves,
+                combinedDilutionRedFlag: Boolean(milestone?.combinedDilutionRedFlag),
+                combinedDilutionDetail: milestone?.combinedDilutionDetail ?? null,
                 boardMeetingDate: milestone?.boardMeetingDate ?? t.boardMeetingDate ?? null,
                 finalApprovalDate: milestone?.finalApprovalDate ?? t.finalApprovalDate ?? null,
                 boardMeetingPrice: milestone?.boardMeetingPrice ?? null,
@@ -3065,6 +3109,13 @@ ${notes}`,
     }
   });
 
+  // Never let unmatched /api/* requests fall through to Vite SPA index.html or Express default HTML 404
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({
+      error: `API endpoint not found: ${req.method} ${req.path}`,
+    });
+  });
+
   const distDir = path.resolve(__dirname, 'dist');
   const hasDistIndex = fs.existsSync(path.join(distDir, 'index.html'));
   const isStartRun = process.env.npm_lifecycle_event === 'start';
@@ -3145,6 +3196,10 @@ self.addEventListener('activate', (event) => {
     });
 
     app.use(async (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: `API endpoint not found: ${req.method} ${req.path}` });
+        return;
+      }
       try {
         const vite = await viteReadyPromise;
         vite.middlewares(req, res, next);
@@ -3184,6 +3239,38 @@ self.addEventListener('activate', (event) => {
       }
     });
   }
+
+  // Always return JSON (never Express default HTML) when any /api/* middleware/route throws an error
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (res.headersSent) {
+        next(err);
+        return;
+      }
+      if (req.path.startsWith('/api/')) {
+        const statusCode =
+          typeof (err as { status?: number })?.status === 'number'
+            ? (err as { status: number }).status
+            : typeof (err as { statusCode?: number })?.statusCode === 'number'
+              ? (err as { statusCode: number }).statusCode
+              : 500;
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Internal server error';
+        res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 500).json({
+          error: message,
+        });
+        return;
+      }
+      next(err);
+    }
+  );
 
   const httpServer = app.listen(PORT, HOST, () => {
     console.log(`HD Deep Research server listening on http://${HOST}:${PORT}`);

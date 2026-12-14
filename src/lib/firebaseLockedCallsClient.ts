@@ -56,6 +56,9 @@ function buildLockedCallFingerprint(call: LockedSystemCall): string {
     call.daysHeld ?? 0,
     call.healthStatus ?? '',
     call.healthWeakStreakDays ?? 0,
+    call.thesisStatus ?? '',
+    call.activeTrailingSl ?? '',
+    call.netReturnPct ?? '',
   ].join('|');
 }
 
@@ -87,6 +90,13 @@ function buildMutableLockedCallPatch(call: LockedSystemCall): Record<string, unk
     healthWeakStreakDays: cleanNum(call.healthWeakStreakDays),
     healthWeakLastDate: clampStr(call.healthWeakLastDate, 10),
     rawHealthStatus: clampStr(call.rawHealthStatus, 24),
+    activeTrailingSl: cleanNum(call.activeTrailingSl),
+    thesisStatus: clampStr(call.thesisStatus, 24),
+    lastFundamentalAuditAt: clampStr(call.lastFundamentalAuditAt, 40),
+    grossReturnPct: cleanNum(call.grossReturnPct),
+    deliveryCostPct: cleanNum(call.deliveryCostPct),
+    netReturnPct: cleanNum(call.netReturnPct),
+    netR: cleanNum(call.netR),
     updatedAt: nowIso.slice(0, 40),
   };
 }
@@ -178,6 +188,23 @@ function sanitizeLockedCallForFirestore(
     healthWeakStreakDays: cleanNum(call.healthWeakStreakDays),
     healthWeakLastDate: clampStr(call.healthWeakLastDate, 10),
     rawHealthStatus: clampStr(call.rawHealthStatus, 24),
+    longTermPolicyVersion: clampStr(call.longTermPolicyVersion, 16),
+    activeTrailingSl: cleanNum(call.activeTrailingSl),
+    thesisStatus: clampStr(call.thesisStatus, 24),
+    lastFundamentalAuditAt: clampStr(call.lastFundamentalAuditAt, 40),
+    cfoToPatRatio: cleanNum(call.cfoToPatRatio),
+    cfoMissingFlag: typeof call.cfoMissingFlag === 'boolean' ? call.cfoMissingFlag : null,
+    valuationStretchedFlag:
+      typeof call.valuationStretchedFlag === 'boolean' ? call.valuationStretchedFlag : null,
+    grossReturnPct: cleanNum(call.grossReturnPct),
+    deliveryCostPct: cleanNum(call.deliveryCostPct),
+    netReturnPct: cleanNum(call.netReturnPct),
+    netR: cleanNum(call.netR),
+    complianceDisclaimer: clampStr(call.complianceDisclaimer, 200),
+    swingPolicyVersion: clampStr(call.swingPolicyVersion, 16),
+    nextEarningsDateIso: clampStr(call.nextEarningsDateIso ?? undefined, 16),
+    earningsDateMissingFlag:
+      typeof call.earningsDateMissingFlag === 'boolean' ? call.earningsDateMissingFlag : null,
     ownerUid,
     createdAt: (preservedCreatedAt || call.calledAt || nowIso).slice(0, 40),
     updatedAt: nowIso.slice(0, 40),
@@ -282,6 +309,31 @@ export async function loadLockedCallsFromFirestore(
         healthWeakLastDate:
           typeof raw.healthWeakLastDate === 'string' ? raw.healthWeakLastDate : undefined,
         rawHealthStatus: (raw.rawHealthStatus as LockedSystemCall['rawHealthStatus']) || 'INTACT',
+        longTermPolicyVersion: raw.longTermPolicyVersion === 'v2' ? 'v2' : undefined,
+        activeTrailingSl: typeof raw.activeTrailingSl === 'number' ? raw.activeTrailingSl : undefined,
+        thesisStatus:
+          raw.thesisStatus === 'FUNDAMENTAL_BREAK'
+            ? 'FUNDAMENTAL_BREAK'
+            : raw.thesisStatus === 'INTACT'
+              ? 'INTACT'
+              : undefined,
+        lastFundamentalAuditAt:
+          typeof raw.lastFundamentalAuditAt === 'string' ? raw.lastFundamentalAuditAt : undefined,
+        cfoToPatRatio: typeof raw.cfoToPatRatio === 'number' ? raw.cfoToPatRatio : undefined,
+        cfoMissingFlag: typeof raw.cfoMissingFlag === 'boolean' ? raw.cfoMissingFlag : undefined,
+        valuationStretchedFlag:
+          typeof raw.valuationStretchedFlag === 'boolean' ? raw.valuationStretchedFlag : undefined,
+        grossReturnPct: typeof raw.grossReturnPct === 'number' ? raw.grossReturnPct : undefined,
+        deliveryCostPct: typeof raw.deliveryCostPct === 'number' ? raw.deliveryCostPct : undefined,
+        netReturnPct: typeof raw.netReturnPct === 'number' ? raw.netReturnPct : undefined,
+        netR: typeof raw.netR === 'number' ? raw.netR : undefined,
+        complianceDisclaimer:
+          typeof raw.complianceDisclaimer === 'string' ? raw.complianceDisclaimer : undefined,
+        swingPolicyVersion: raw.swingPolicyVersion === 'v2' ? 'v2' : undefined,
+        nextEarningsDateIso:
+          typeof raw.nextEarningsDateIso === 'string' ? raw.nextEarningsDateIso : undefined,
+        earningsDateMissingFlag:
+          typeof raw.earningsDateMissingFlag === 'boolean' ? raw.earningsDateMissingFlag : undefined,
       };
       lastSyncedFingerprint.set(cacheKey, buildLockedCallFingerprint(hydrated));
       if (!section || hydrated.section === section) {

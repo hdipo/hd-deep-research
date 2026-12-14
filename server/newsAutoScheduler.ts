@@ -2,17 +2,14 @@ import { NEWS_DESK_CONFIG, getIstClock } from './newsDeskConfig.ts';
 import { resolveAutoTickMode, runNewsTickV3, type NewsTickResult } from './newsScheduler.ts';
 
 /**
- * Built-in 24/7 IST Auto-Scheduler for Intraday News Desk + Daily Backup.
+ * Built-in 24/7 IST Auto-Scheduler for Intraday News Desk v3.3 + Daily Backup.
  *
- * Eliminates any need for manual Force Tick or external cron setup:
- * - Warm-up tick runs automatically shortly after server boot.
- * - On-demand wake-up refresh runs automatically when News tab opens after Cloud Run sleep.
- * - Coordinator checks every 1 minute on IST boundaries (all intervals from NEWS_DESK_CONFIG):
- *   - NIGHT_INGEST (15:30–08:44 IST + 24/7 on weekends/NSE holidays): every NIGHT_INGEST_INTERVAL_MIN (15m)
- *   - PRE_OPEN STAGE1 (08:45–09:10 IST, trading days): every MARKET_BAR_INTERVAL_MIN (5m) & on entry
- *   - PRE_OPEN STAGE2 (09:12–09:14 IST, trading days): every 1m + precision 09:12:05 timer (locks Final Top-4 static list)
- *   - MARKET (09:15–15:29 IST, trading days): guaranteed 09:15:02 open tick + every 5m + exact 15:15 hard exit
- *   - AUDIT (16:05–16:09 IST, trading days): once per trading day + triggers automatic daily backup
+ * - NIGHT_INGEST (15:30–08:44 IST + 24/7 on weekends/NSE holidays): every 15m
+ * - PRE_OPEN STAGE1 (08:45–09:10 IST, trading days): every 5m & on entry (Top 15 shortlist)
+ * - WAIT_STAGE2_0920 (09:11–09:19 IST, trading days): waits for completed 09:15–09:20 5m candle
+ * - STAGE2_LOCK_0920 (09:20–09:23 IST, trading days): precision 09:20:05 timer + 1m retries (locks Top 4 SL-Limit)
+ * - MARKET (09:24–15:29 IST, trading days): 5m bars + guaranteed 11:30 entry cutoff + 15:15 hard exit
+ * - AUDIT (16:05–16:09 IST, trading days): once per trading day + triggers automatic daily backup
  */
 
 export interface NewsAutoSchedulerState {
@@ -121,9 +118,10 @@ export function shouldRunAutoNewsTickAt(
     };
   }
 
-  // PRE_OPEN critical lock & fallback windows run every 1 minute
+  // PRE_OPEN critical Stage-2 lock window (09:20–09:23 IST) runs every 1 minute
   if (resolved.mode === 'PRE_OPEN') {
     if (
+      resolved.stage === 'STAGE2_LOCK_0920' ||
       resolved.stage === 'STAGE2_LOCK_0912' ||
       resolved.stage === 'FALLBACK_AND_CLEANUP_0916'
     ) {
@@ -131,15 +129,19 @@ export function shouldRunAutoNewsTickAt(
         shouldRun: elapsedMs >= 55_000 || state.lastRunStage !== resolved.stage,
         mode: resolved.mode,
         stage: resolved.stage,
-        reason: `Critical pre-open stage (${resolved.stage})`,
+        reason: `Critical 09:20–09:23 Stage-2 SL-Limit lock window (${resolved.stage})`,
       };
     }
-    if (resolved.stage === 'WAIT_STAGE2_0912' || resolved.stage === 'WAIT_FALLBACK_0916') {
+    if (
+      resolved.stage === 'WAIT_STAGE2_0920' ||
+      resolved.stage === 'WAIT_STAGE2_0912' ||
+      resolved.stage === 'WAIT_FALLBACK_0916'
+    ) {
       return {
         shouldRun: false,
         mode: resolved.mode,
         stage: resolved.stage,
-        reason: `Waiting for next pre-open boundary (${resolved.stage})`,
+        reason: `Waiting for 09:15–09:20 5m candle completion (${resolved.stage})`,
       };
     }
     // STAGE1_SHORTLIST (08:45–09:10 IST): run immediately on stage entry or every 5m
@@ -153,17 +155,17 @@ export function shouldRunAutoNewsTickAt(
     };
   }
 
-  // MARKET window (09:15–15:29 IST): immediate 09:15 market-open tick + 5m bars + 15:15 hard exit
+  // MARKET window (09:24–15:29 IST): 5m bars + guaranteed 11:30 entry cutoff + 15:15 hard exit
   if (resolved.mode === 'MARKET') {
     if (
-      ist.minutesOfDay === NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN &&
-      state.lastEntryCheck0920DateIso !== ist.dateIso
+      ist.minutesOfDay === NEWS_DESK_CONFIG.ENTRY_WINDOW_END_MIN &&
+      elapsedMs >= 55_000
     ) {
       return {
         shouldRun: true,
         mode: resolved.mode,
         stage: resolved.stage,
-        reason: 'Guaranteed 09:15 IST market-open Static Entry Range tick',
+        reason: 'Guaranteed 11:30 IST SL-Limit entry cutoff tick',
       };
     }
     if (
@@ -175,20 +177,6 @@ export function shouldRunAutoNewsTickAt(
         mode: resolved.mode,
         stage: resolved.stage,
         reason: 'Guaranteed 15:15 IST hard exit trigger',
-      };
-    }
-    if (
-      ist.minutesOfDay >= NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN &&
-      ist.minutesOfDay < NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN + 5
-    ) {
-      const due = state.lastRunStage !== resolved.stage || elapsedMs >= 55_000;
-      return {
-        shouldRun: due,
-        mode: resolved.mode,
-        stage: resolved.stage,
-        reason: due
-          ? 'Critical 09:15–09:19 IST 1-minute market-open lock & trigger tick'
-          : '09:15–09:19 1-minute interval not yet elapsed',
       };
     }
     const marketIntervalMs = NEWS_DESK_CONFIG.MARKET_BAR_INTERVAL_MIN * 60_000;
@@ -359,9 +347,8 @@ async function runSingleFlightAutoTick(forceInitial = false): Promise<void> {
  *   and immediately returns newly approved stocks on the same request.
  */
 /**
- * Arms a precision one-shot timer for 09:20:01 IST when the server is awake at 09:19 IST
- * (e.g., after Cloud Run keep-alive ping at 09:19 IST / 03:49 UTC) so the single-shot
- * 09:20:00–09:20:30 IST entry check fires reliably inside the 30-second grace window.
+ * Arms a precision one-shot timer for 09:20:05 IST when the server is awake between 09:15–09:20 IST
+ * so Stage-2 Static SL-Limit Lock fires immediately after the 09:15–09:20 5m candle completes.
  */
 function armPrecision0912LockTimerIfNeeded(nowUtcMs = Date.now()): void {
   if (lock0912Timer) return;
@@ -369,8 +356,8 @@ function armPrecision0912LockTimerIfNeeded(nowUtcMs = Date.now()): void {
   if (resolved.mode === 'SKIPPED_NON_TRADING_DAY') return;
   const ist = getIstClock(nowUtcMs);
   const secOfDay = ist.minutesOfDay * 60 + ist.second;
-  const armStartSec = (NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN - 2) * 60; // 09:10:00 IST
-  const targetSec = NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN * 60 + 5; // 09:12:05 IST
+  const armStartSec = (NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN - 5) * 60; // 09:15:00 IST
+  const targetSec = NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN * 60 + NEWS_DESK_CONFIG.ENTRY_CHECK_GRACE_SEC; // 09:20:05 IST
   if (secOfDay >= armStartSec && secOfDay < targetSec) {
     const delayMs = Math.max(500, (targetSec - secOfDay) * 1000);
     lock0912Timer = setTimeout(() => {
@@ -382,18 +369,17 @@ function armPrecision0912LockTimerIfNeeded(nowUtcMs = Date.now()): void {
 }
 
 /**
- * Arms a precision one-shot timer for 09:15:02 IST right after the 09:14 Final Lock so
- * Static Entry Range tracking starts immediately at market open (zero 09:20 wait).
+ * Arms a precision one-shot timer for 11:30:05 IST entry-window cutoff so any still-PENDING
+ * SL-Limit orders are cleanly marked OUT_OF_RANGE right at 11:30 IST.
  */
 function armPrecision0920TimerIfNeeded(nowUtcMs = Date.now()): void {
   if (entry0920Timer) return;
   const resolved = resolveAutoTickMode(nowUtcMs);
   if (resolved.mode === 'SKIPPED_NON_TRADING_DAY') return;
   const ist = getIstClock(nowUtcMs);
-  if (schedulerState.lastEntryCheck0920DateIso === ist.dateIso) return;
   const secOfDay = ist.minutesOfDay * 60 + ist.second;
-  const armStartSec = (NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN - 2) * 60; // 09:13:00 IST
-  const targetSec = NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN * 60 + 2; // 09:15:02 IST
+  const armStartSec = (NEWS_DESK_CONFIG.ENTRY_WINDOW_END_MIN - 2) * 60; // 11:28:00 IST
+  const targetSec = NEWS_DESK_CONFIG.ENTRY_WINDOW_END_MIN * 60 + 5; // 11:30:05 IST
   if (secOfDay >= armStartSec && secOfDay < targetSec) {
     const delayMs = Math.max(500, (targetSec - secOfDay) * 1000);
     entry0920Timer = setTimeout(() => {

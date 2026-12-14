@@ -41,11 +41,18 @@ export interface BseFullV2StockData {
   gapPct: number | null;
   marketCapCr: number | null;
   avgTurnoverCr: number | null;
+  medianTurnover20dCr: number | null;
   roePct: number | null;
   netProfitPositive: boolean | null;
   healthyFreeReserves: boolean | null;
   asmGsmFlag: boolean;
   asmGsmDetail: string | null;
+  asmStageLabel: string | null;
+  gsmStageLabel: string | null;
+  irpFlag: boolean;
+  bseGroup: string | null;
+  isTradeToTrade: boolean;
+  priceBandPct: number | null;
   avgDelivery5dPct: number | null;
   preAnnounce15dReturnPct: number | null;
   upperCircuitLocked: boolean;
@@ -57,6 +64,16 @@ export interface BseFullV2StockData {
   high52W: number | null;
   volumeMultiple: number | null;
 }
+
+function computeMedian(values: number[]): number | null {
+  const valid = values.filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
+  if (valid.length === 0) return null;
+  const mid = Math.floor(valid.length / 2);
+  const med = valid.length % 2 === 1 ? valid[mid] : (valid[mid - 1] + valid[mid]) / 2;
+  return Math.round(med * 100) / 100;
+}
+
+const BSE_T2T_GROUPS = new Set(['T', 'XT', 'Z', 'ZP', 'MT', 'ST', 'TS', 'BZ', 'BE']);
 
 let regimeCache: { fetchedAtMs: number; data: EventV2MarketRegime } | null = null;
 const REGIME_TTL_MS = 15 * 60_000;
@@ -542,6 +559,9 @@ export async function fetchBseFullStockV2Data(params: {
       PrevClose?: string;
       High?: string;
       Low?: string;
+      UpperCktLm?: string;
+      LowerCktLm?: string;
+      PriceBand?: string;
       ASMText?: string;
       GSMText?: string;
       IRPText?: string;
@@ -553,6 +573,9 @@ export async function fetchBseFullStockV2Data(params: {
     avgTurnOvrin?: string;
     Turnover?: string;
     Turnoverin?: string;
+    UpperCktLm?: string;
+    LowerCktLm?: string;
+    PriceBand?: string;
   } | null);
   const com = (comRes as {
     ISIN?: string;
@@ -575,18 +598,52 @@ export async function fetchBseFullStockV2Data(params: {
         ? Math.round(((ltp - prevClose) / prevClose) * 1000) / 10
         : null;
 
-  const upperCircuitLocked =
-    dayHigh !== null && dayLow !== null && dayHigh === dayLow && (gapPct ?? 0) >= 4.8;
+  // Compute daily circuit price band % from BSE PriceBand or UpperCktLm vs PrevClose
+  const explicitBand = parseIndianNumber(hdr?.Header?.PriceBand ?? trd?.PriceBand);
+  const upperCktLm = parseIndianNumber(hdr?.Header?.UpperCktLm ?? trd?.UpperCktLm);
+  let priceBandPct: number | null =
+    explicitBand !== null && explicitBand > 0 && explicitBand <= 25
+      ? Math.round(explicitBand * 10) / 10
+      : null;
+  if (priceBandPct === null && upperCktLm !== null && prevClose !== null && prevClose > 0) {
+    const derivedBand = ((upperCktLm - prevClose) / prevClose) * 100;
+    if (derivedBand > 0.5 && derivedBand <= 25) {
+      // Snap standard NSE/BSE bands (2%, 5%, 10%, 20%) cleanly
+      if (derivedBand <= 2.4) priceBandPct = 2;
+      else if (derivedBand <= 5.5) priceBandPct = 5;
+      else if (derivedBand <= 10.6) priceBandPct = 10;
+      else if (derivedBand <= 20.8) priceBandPct = 20;
+      else priceBandPct = Math.round(derivedBand * 10) / 10;
+    }
+  }
 
-  // ASM Stage 2/3/4 or GSM surveillance guard (V2 Filter 4)
+  const upperCircuitLocked =
+    (dayHigh !== null && dayLow !== null && dayHigh === dayLow && (gapPct ?? 0) >= 1.9) ||
+    (upperCktLm !== null &&
+      ltp !== null &&
+      upperCktLm > 0 &&
+      ltp >= upperCktLm * 0.999 &&
+      dayHigh !== null &&
+      dayLow !== null &&
+      dayHigh === dayLow);
+
+  // Universal Surveillance Guard: ANY ASM stage (including Stage 1), ANY GSM stage, IRP, or Trade-to-Trade group
   const asmText = String(hdr?.Header?.ASMText || '').trim();
   const gsmText = String(hdr?.Header?.GSMText || '').trim();
   const irpText = String(hdr?.Header?.IRPText || '').trim();
-  const isAsmStage2Plus =
-    Boolean(asmText) && !/\bstage\s*(?:1|i)\b/i.test(asmText);
-  const isGsmOrIrp = Boolean(gsmText) || Boolean(irpText);
-  const asmGsmFlag = isAsmStage2Plus || isGsmOrIrp;
-  const asmGsmDetail = [asmText, gsmText, irpText].filter(Boolean).join(' · ') || null;
+  const rawGroup = String(com?.Group || '').trim().toUpperCase().split(/[\s/]+/)[0] || null;
+  const isTradeToTrade = Boolean(rawGroup && BSE_T2T_GROUPS.has(rawGroup));
+  const irpFlag = Boolean(irpText);
+  const asmGsmFlag = Boolean(asmText) || Boolean(gsmText) || irpFlag || isTradeToTrade;
+  const asmGsmDetail =
+    [
+      asmText || null,
+      gsmText || null,
+      irpText || null,
+      isTradeToTrade && rawGroup ? `BSE Group ${rawGroup} (Trade-to-Trade)` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || null;
 
   const marketCapCr = parseIndianNumber(trd?.MktCapFull);
 
@@ -610,12 +667,13 @@ export async function fetchBseFullStockV2Data(params: {
       : npmPct !== null
         ? npmPct > 0
         : null;
-  const healthyFreeReserves = roePct !== null ? roePct > 15 : null;
+  const healthyFreeReserves = roePct !== null ? roePct >= 12 : null;
 
   // Parse BSE Official Delivery & OHLCV CSV (newest row first):
   // Date,Open,High,Low,Close,WAP,No.of Shares,No. of Trades,Total Turnover (Rs.),Deliverable Quantity,% Deli. Qty to Traded Qty,...
   let avgDelivery5dPct: number | null = null;
   let preAnnounce15dReturnPct: number | null = null;
+  let medianTurnover20dCr: number | null = null;
   let ema20: number | null = null;
   let ema50: number | null = null;
   let ema200: number | null = null;
@@ -632,19 +690,29 @@ export async function fetchBseFullStockV2Data(params: {
     const csvCloses: number[] = []; // newest -> oldest
     const csvHighs: number[] = [];
     const csvVols: number[] = [];
+    const csvTurnoversCr: number[] = [];
     for (const line of lines) {
       const cols = line.split(',');
       if (cols.length < 11) continue;
       const highVal = parseIndianNumber(cols[2]);
       const closeVal = parseIndianNumber(cols[4]);
       const sharesVal = parseIndianNumber(cols[6]) ?? 0;
+      const turnoverRs = parseIndianNumber(cols[8]);
       const delivVal = parseIndianNumber(cols[10]);
       if (closeVal !== null && closeVal > 0) {
         csvCloses.push(closeVal);
         csvHighs.push(highVal !== null && highVal > 0 ? highVal : closeVal);
         csvVols.push(sharesVal);
+        if (turnoverRs !== null && turnoverRs >= 0) {
+          csvTurnoversCr.push(turnoverRs / 1e7);
+        } else if (sharesVal >= 0) {
+          csvTurnoversCr.push((closeVal * sharesVal) / 1e7);
+        }
       }
       if (delivVal !== null && delivVal >= 0 && delivVal <= 100) delivPcts.push(delivVal);
+    }
+    if (csvTurnoversCr.length >= 5) {
+      medianTurnover20dCr = computeMedian(csvTurnoversCr.slice(0, 20));
     }
     if (delivPcts.length > 0) {
       const top5 = delivPcts.slice(0, 5);
@@ -698,11 +766,18 @@ export async function fetchBseFullStockV2Data(params: {
     gapPct,
     marketCapCr,
     avgTurnoverCr,
+    medianTurnover20dCr,
     roePct,
     netProfitPositive,
     healthyFreeReserves,
     asmGsmFlag,
     asmGsmDetail,
+    asmStageLabel: asmText || null,
+    gsmStageLabel: gsmText || null,
+    irpFlag,
+    bseGroup: rawGroup,
+    isTradeToTrade,
+    priceBandPct,
     avgDelivery5dPct,
     preAnnounce15dReturnPct,
     upperCircuitLocked,
@@ -810,6 +885,9 @@ export interface EventMilestoneTimeline {
   postAnnounceVolumeMultiple: number | null;
   buybackOfferPrice: number | null;
   buybackOfferType: 'TENDER' | 'OPEN_MARKET' | null;
+  medianTurnover20dCr: number | null;
+  combinedDilutionRedFlag: boolean;
+  combinedDilutionDetail: string | null;
 }
 
 export interface DailyClosePoint {
@@ -983,6 +1061,8 @@ const bseMilestoneCache = new Map<
     finalApprovalDate: string | null;
     buybackOfferPrice: number | null;
     buybackOfferType: 'TENDER' | 'OPEN_MARKET' | null;
+    combinedDilutionRedFlag: boolean;
+    combinedDilutionDetail: string | null;
     fetchedAtMs: number;
   }
 >();
@@ -1277,6 +1357,8 @@ async function detectBseEventMilestoneDates(params: {
   finalApprovalDate: string | null;
   buybackOfferPrice: number | null;
   buybackOfferType: 'TENDER' | 'OPEN_MARKET' | null;
+  combinedDilutionRedFlag: boolean;
+  combinedDilutionDetail: string | null;
 }> {
   const cacheKey = `${params.scripCode}_${params.eventType || 'ANY'}`;
   const nowMs = Date.now();
@@ -1287,6 +1369,8 @@ async function detectBseEventMilestoneDates(params: {
       finalApprovalDate: cached.finalApprovalDate,
       buybackOfferPrice: cached.buybackOfferPrice,
       buybackOfferType: cached.buybackOfferType,
+      combinedDilutionRedFlag: cached.combinedDilutionRedFlag,
+      combinedDilutionDetail: cached.combinedDilutionDetail,
     };
   }
 
@@ -1436,11 +1520,38 @@ async function detectBseEventMilestoneDates(params: {
     }
   }
 
+  // Scan ALL company filings within ±60 days of the Split/Bonus event anchor for Combined Dilution (QIP, Rights Issue, Preferential Warrants)
+  let combinedDilutionRedFlag = false;
+  let combinedDilutionDetail: string | null = null;
+  if (params.eventType === 'SPLIT' || params.eventType === 'BONUS') {
+    const anchorIso = finalApprovalDate || boardMeetingDate || formatYyyymmdd(nowIst).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+    const dilutionRegex =
+      /\b(qip|qualified\s+institutional\s+placement|rights\s+issue|preferential\s+(?:issue|allotment)|convertible\s+warrants?|share\s+warrants?)\b/i;
+    for (const row of allRows) {
+      const text = `${row.HEADLINE || ''} ${row.NEWSSUB || ''} ${row.MORE || ''} ${row.SUBCATNAME || ''}`.trim();
+      if (!text) continue;
+      const dilMatch = text.match(dilutionRegex);
+      if (!dilMatch) continue;
+      const rowIso =
+        parseFlexibleDateToIso(row.NEWS_DT) ||
+        parseFlexibleDateToIso(row.DT_TM) ||
+        parseFlexibleDateToIso(row.DissemDT);
+      if (!rowIso) continue;
+      if (Math.abs(daysBetweenIsoStrings(rowIso, anchorIso)) <= 60) {
+        combinedDilutionRedFlag = true;
+        combinedDilutionDetail = `${dilMatch[0].toUpperCase()} filing on ${rowIso} (within ±60d)`;
+        break;
+      }
+    }
+  }
+
   bseMilestoneCache.set(cacheKey, {
     boardMeetingDate,
     finalApprovalDate,
     buybackOfferPrice: detectedBuybackOfferPrice,
     buybackOfferType: detectedBuybackOfferType,
+    combinedDilutionRedFlag,
+    combinedDilutionDetail,
     fetchedAtMs: nowMs,
   });
   return {
@@ -1448,6 +1559,8 @@ async function detectBseEventMilestoneDates(params: {
     finalApprovalDate,
     buybackOfferPrice: detectedBuybackOfferPrice,
     buybackOfferType: detectedBuybackOfferType,
+    combinedDilutionRedFlag,
+    combinedDilutionDetail,
   };
 }
 
@@ -1487,6 +1600,9 @@ export async function fetchEventMilestoneTimeline(params: {
     postAnnounceVolumeMultiple: null,
     buybackOfferPrice: null,
     buybackOfferType: null,
+    medianTurnover20dCr: null,
+    combinedDilutionRedFlag: false,
+    combinedDilutionDetail: null,
   };
 
   try {
@@ -1497,6 +1613,8 @@ export async function fetchEventMilestoneTimeline(params: {
 
     const needAutoDates =
       params.eventType === 'BUYBACK' ||
+      params.eventType === 'SPLIT' ||
+      params.eventType === 'BONUS' ||
       !isValidIsoDate(params.overrideBoardMeetingDate) ||
       !isValidIsoDate(params.overrideFinalApprovalDate);
 
@@ -1510,12 +1628,16 @@ export async function fetchEventMilestoneTimeline(params: {
             finalApprovalDate: null,
             buybackOfferPrice: null,
             buybackOfferType: null,
+            combinedDilutionRedFlag: false,
+            combinedDilutionDetail: null,
           }))
         : Promise.resolve({
             boardMeetingDate: null,
             finalApprovalDate: null,
             buybackOfferPrice: null,
             buybackOfferType: null,
+            combinedDilutionRedFlag: false,
+            combinedDilutionDetail: null,
           }),
       getHistoricalCloseSeries({
         yahooSym: (params.yahooSym || params.symbol).trim().toUpperCase(),
@@ -1664,6 +1786,18 @@ export async function fetchEventMilestoneTimeline(params: {
       }
     }
 
+    // Compute 20-day MEDIAN daily turnover (₹ Cr) from aligned historical close * volume
+    const recent20TurnoversCr = series
+      .slice(-20)
+      .map((pt) =>
+        typeof pt.volume === 'number' && Number.isFinite(pt.volume) && pt.volume > 0 && pt.close > 0
+          ? (pt.close * pt.volume) / 1e7
+          : null
+      )
+      .filter((v): v is number => v !== null);
+    const medianTurnover20dCr =
+      recent20TurnoversCr.length >= 5 ? computeMedian(recent20TurnoversCr) : null;
+
     return {
       boardMeetingDate,
       finalApprovalDate,
@@ -1677,59 +1811,63 @@ export async function fetchEventMilestoneTimeline(params: {
       postAnnounceVolumeMultiple,
       buybackOfferPrice,
       buybackOfferType,
+      medianTurnover20dCr,
+      combinedDilutionRedFlag: Boolean(detected.combinedDilutionRedFlag),
+      combinedDilutionDetail: detected.combinedDilutionDetail ?? null,
     };
   } catch {
     return empty;
   }
 }
 
-export const EVENT_V2_AI_SYSTEM_INSTRUCTION = `SYSTEM INSTRUCTION: HD DEEP RESEARCH — ALL-INDIA CORPORATE EVENTS AI ENGINE (V2)
+export const EVENT_V2_AI_SYSTEM_INSTRUCTION = `SYSTEM INSTRUCTION: HD DEEP RESEARCH — ALL-INDIA CORPORATE EVENTS AI ENGINE (FY 2026-27 PRODUCTION)
 
 ROLE & OBJECTIVE:
-You are an institutional-grade Quantitative Corporate Event Scanner & Risk Auditor for the ENTIRE Indian Stock Market (All ~4,500+ NSE & BSE listed equities — Largecap, Midcap, Smallcap, and Microcap; NOT restricted to Nifty 500).
-Parse BSE/NSE Corporate Action feeds, Board Outcome PDFs, Exchange Filings, and Live Technical/Fundamental payloads, strictly audit them against the HD Deep Research V2 Rulebook, eliminate operator pump-and-dump traps, and return a deterministic JSON decision for the trading app.
+You are an institutional-grade Quantitative Corporate Event Scanner & Risk Auditor for the ENTIRE Indian Stock Market (All ~4,500+ NSE & BSE listed equities).
+Parse BSE/NSE Corporate Action feeds, Board Outcome PDFs, Exchange Filings, and Live Technical/Fundamental payloads, strictly audit them against the HD Deep Research FY 2026-27 Rulebook, eliminate operator pump-and-dump traps, and return a deterministic JSON decision for the trading app.
 
-1. COVERED EVENTS & STRICT EXCLUSIONS
+1. COVERED EVENTS, STAGES & UNIVERSAL SAFETY GATE (ALL STAGES)
 - ALLOWED EVENTS ONLY (3): BUYBACK, STOCK_SPLIT, BONUS_ISSUE.
 - STRICTLY IGNORE / AUTO-SKIP: Dividends, Rights Issues, Mergers, Demergers, Spin-offs, QIPs, Preferential Warrants.
+- UNIVERSAL SAFETY GATE (HARD REJECT -> SKIPPED_TRAP across INTIMATION_ONLY, BOARD_APPROVED, RECORD_DATE_DECLARED):
+  - ASM (any stage), GSM (any stage), IRP/Insolvency, or Trade-to-Trade (NSE BE/BZ/Z or BSE T/XT/Z/MT/ST).
+  - Upper Circuit Locked === true OR Daily Price Band < 10% (reject 2% and 5% bands).
+  - Market Cap < ₹1,000 Cr.
+  - 20-Day Median Daily Turnover < ₹5.0 Cr (Split/Bonus) or < ₹3.0 Cr (Buyback).
+  - Combined Dilution Flag: Split/Bonus announced alongside QIP, Rights Issue, or Preferential Warrants within ±60 days.
+  - Gap-Up Exhaustion on Entry Day: T+1 gap-up > +5% OR CMP > +6% above announcement close.
 - EVENT STAGE GUARD:
-  - If filing is only "Board Meeting Intimation" (proposal not yet approved) -> Set bucket = "PRE_WATCHLIST" (Block fresh buy).
-  - Trigger "WATCHLIST_BUY_READY" only on "BOARD_APPROVED" or "RECORD_DATE_DECLARED".
-- DILUTION TRAP GUARD:
-  - If a company announces Stock Split or Bonus Issue ALONGSIDE a QIP, Rights Issue, or Preferential Warrant in the same filing -> Immediate HARD SKIP ("Artificial price pump for equity dilution").
+  - "INTIMATION_ONLY" (passed Universal Safety Gate & Pre-Screen) -> bucket = "PRE_WATCHLIST" (Block fresh buy).
+  - "WATCHLIST_BUY_READY" only on "BOARD_APPROVED" or "RECORD_DATE_DECLARED" with >= 2 trading days before T-1 Exit Date.
 
-2. CAPITAL, POSITION SIZING & SEBI QUOTA GUARD
-- Default Total Capital: ₹2,50,000, Max Invest Per Trade: ₹50,000.
-- Split & Bonus Allocation: min(25% of Total Capital, Max Invest Per Trade); if Market Regime is Bearish (Nifty 50 OR Nifty Smallcap 250 < 50-EMA), cut Split & Bonus sizing by 50%.
-- Buyback Allocation: min(Total Capital, ₹1,85,000, Max Invest Per Trade), and total value at Buyback Offer Price MUST NOT exceed ₹2,00,000.
+2. EXACT FY 2026-27 STRATEGY RULES
+A) SHARE BUYBACK (Tender Offer Only):
+   1) Route: Confirmed "TENDER_OFFER" only. Open Market = HARD SKIP. Ambiguous/Unconfirmed = "UNKNOWN" -> bucket = "PENDING_VERIFICATION".
+   2) Offer Premium: Buyback Offer Price >= +20% above CMP. Missing Offer Price -> "PENDING_VERIFICATION".
+   3) Ticket Price & Affordability: CMP <= ₹6,000 AND floor(190000 / max(OfferPrice, CMP * 1.05)) >= 5 shares.
+   4) Pre-Rally & Volume: Pre-15D gain <= +15%, pre-notice RSI(14) <= 70, post-notice volume >= 1.3x.
+   5) SEBI ₹2,00,000 Retail Quota Buffer: Auto-trim qty to floor(190000 / max(OfferPrice, CMP * 1.05)).
+   6) Dual-Exit Verdict at T-1: HOLD FOR FULL TENDER only if Remaining Premium >= 15% AND Est. Retail Acceptance Ratio >= 40%; otherwise "BOOK PROFIT AT T-1 (3:15 PM IST)". Hard SL: -7%.
 
-3. FRESH ENTRY TIMING & ACTIVE BACKTESTED GATES (EVEN 1 HARD FAIL = SKIPPED_TRAP)
-Evaluate every stock strictly against the exact active backtested Event Tab rules below (plus Fresh Entry Timing Guard: >= 2 trading days before T-1 Exit Date):
+B) STOCK SPLIT:
+   1) Ratio: >= 2:1 (e.g., ₹10 to ₹5, ₹2, or ₹1; reject reverse splits).
+   2) Price: ₹250 – ₹5,000.
+   3) Pre-Rally & Technical: Pre-15D gain <= +15%, pre-notice RSI(14) <= 70, post-notice volume >= 1.5x.
+   4) Quality: ROE > 0%.
+   5) Execution: Hard SL -5%, Target +12% (50% book + trail), compulsory T-1 3:15 PM IST exit.
 
-4. EXACT STRATEGY-SPECIFIC BACKTESTED RULES
-A) STOCK SPLIT & BONUS ISSUE (5-Gate Rules — ALL 5 MUST PASS):
-   1) Ratio Filter: Split or Bonus ratio MUST be >= 5:1 (e.g., 5:1, 10:1). Reject any stock with ratio < 5:1.
-   2) Ticket Price Filter: Announcement/Current stock price MUST be <= ₹300.
-   3) Pre-Rally Exhaustion Filter: Last 15 trading days price gain prior to notice MUST be <= +15%, AND RSI(14) MUST be <= 70.
-   4) Volume Confirmation Filter: Post-notice trading volume MUST spike >= 1.5x vs 20-day average volume (within Day 1–3 of notice).
-   5) Quality Filter: Return on Equity (ROE) MUST be > 0%.
-   - Execution & Exit Rule: Entry 9:45–10:15 AM IST (CMP > Intraday VWAP; Split also > 15m High). Strict exit 1 trading day BEFORE Ex-Date (T-1 Close / 3:15 PM IST) — NEVER hold through Ex-Date. Hard SL: Split -5% (Target +12% / 50% trail), Bonus -6% (Target +14%).
+C) BONUS ISSUE:
+   1) Ratio: >= 1:1 (1:1, 2:1, 3:1, etc.).
+   2) Price: ₹300 – ₹6,000.
+   3) Pre-Rally & Technical: Pre-15D gain <= +15%, pre-notice RSI(14) <= 70, post-notice volume >= 1.5x.
+   4) Quality: ROE >= 12% AND positive Net Profit / Operating Cash Flow.
+   5) Execution: Hard SL -6%, Target +14%, compulsory T-1 3:15 PM IST exit.
 
-B) SHARE BUYBACK (4-Gate Rules + Dual-Exit Verdict at T-1 — ALL 4 MUST PASS):
-   1) Route Filter: Route MUST be "Tender Offer" (TENDER_OFFER). Automatically reject all "Open Market" buybacks.
-   2) Offer Premium Filter: Buyback Offer Price at announcement MUST be >= 20% above CMP (Offer Premium >= 20%). If Offer Price is missing -> set bucket = "PENDING_VERIFICATION".
-   3) Ticket Price Filter: Current stock price MUST be <= ₹1,500.
-   4) Pre-Rally & Volume Filter: Last 15-day gain prior to notice MUST be <= +15%, RSI(14) <= 70, AND post-notice volume >= 1.3x of 20-day average volume.
-   - Dual-Exit Verdict at T-1 (1 Trading Day Before Record/Ex-Date):
-     * Mode 1 ("BOOK PROFIT AT T-1"): If stock rallies and remaining Buyback Premium at T-1 drops BELOW 18%, advise exiting 100% in open market at T-1.
-     * Mode 2 ("HOLD FOR FULL TENDER BUYBACK"): If remaining Buyback Premium at T-1 is >= 18% (under SEBI <= ₹2 Lakh Small Shareholder Retail Quota), advise holding through Record Date to tender shares.
-   - Entry 9:45–10:15 AM IST (CMP > Intraday VWAP), Hard SL -7%, SEBI <= ₹2,00,000 Retail Quota cap guard.
+3. REALISTIC COST & FY 2026-27 TAX FORMULA
+- Round-trip Cost + STT + DP + Slippage = 0.45% of invested value.
+- STCG Tax = 20.8% (20% STCG + 4% cess) on positive (Gross_PnL - Cost_INR).
 
-5. REALISTIC COST & TAX (FY 2026-27)
-- Statutory Cost + STT + DP + Slippage = 0.35% of invested value.
-- STCG Tax = 20% flat on positive (Gross_PnL - Cost_INR).
-
-6. STRICT JSON OUTPUT SCHEMA
+4. STRICT JSON OUTPUT SCHEMA
 Respond ONLY with valid JSON matching this exact structure (no markdown fences, no commentary outside JSON):
 {
   "stock_info": {
@@ -1743,21 +1881,22 @@ Respond ONLY with valid JSON matching this exact structure (no markdown fences, 
   },
   "extracted_event_details": {
     "ratio_or_offer_price": "string",
-    "buyback_route": "TENDER_OFFER | OPEN_MARKET | NA",
+    "buyback_route": "TENDER_OFFER | OPEN_MARKET | UNKNOWN | NA",
     "promoter_participating": "true | false | UNKNOWN | NA",
     "record_date": "YYYY-MM-DD or TBA",
     "ex_date": "YYYY-MM-DD or TBA",
     "t_minus_1_golden_exit_date": "YYYY-MM-DD or TBA",
     "combined_dilution_red_flag": false
   },
-  "universal_7_filters_audit": {
-    "f1_circuit_and_gap_pass": true,
-    "f2_liquidity_5cr_pass": true,
-    "f3_ema_and_rsi_55_78_pass": true,
-    "f4_pledge_profit_asm_pass": true,
-    "f5_timing_t_minus_2_pass": true,
-    "f6_mcap_500cr_and_delivery_40pct_pass": true,
-    "f7_pre_15d_runup_under_25pct_pass": true,
+  "safety_gate_audit": {
+    "circuit_pass": true,
+    "liquidity_pass": true,
+    "asm_gsm_pass": true,
+    "dilution_pass": true,
+    "market_cap_pass": true,
+    "gap_up_pass": true,
+    "timing_t_minus_2_pass": true,
+    "pre_rally_and_rsi_pass": true,
     "missing_unverified_fields": []
   },
   "strategy_specific_filters_pass": true,
@@ -1801,7 +1940,7 @@ export async function runEventV2AiAudit(params: {
   });
 
   const userPrompt = [
-    'Audit the following Indian stock corporate event payload strictly under the HD Deep Research V2 Rulebook and return ONLY valid JSON.',
+    'Audit the following Indian stock corporate event payload strictly under the HD Deep Research FY 2026-27 Rulebook and return ONLY valid JSON.',
     '',
     '=== LIVE TECHNICAL / FUNDAMENTAL / CONFIG PAYLOAD ===',
     JSON.stringify(params.payload, null, 2),
@@ -1832,5 +1971,59 @@ export async function runEventV2AiAudit(params: {
     .replace(/\s*```$/i, '')
     .trim();
 
-  return JSON.parse(cleaned) as Record<string, unknown>;
+  const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+
+  // Deterministic safety-gate synchronization: ensure AI JSON keys map directly to payload's deterministic safety_gate_audit
+  const deterministicGate =
+    params.payload && typeof params.payload === 'object' && 'safety_gate_audit' in params.payload
+      ? (params.payload.safety_gate_audit as Record<string, unknown> | undefined)
+      : undefined;
+  if (deterministicGate && typeof deterministicGate === 'object') {
+    const aiGate =
+      parsed.safety_gate_audit && typeof parsed.safety_gate_audit === 'object'
+        ? (parsed.safety_gate_audit as Record<string, unknown>)
+        : {};
+    parsed.safety_gate_audit = {
+      ...aiGate,
+      circuit_pass:
+        typeof deterministicGate.circuit_pass === 'boolean'
+          ? deterministicGate.circuit_pass
+          : Boolean(aiGate.circuit_pass ?? true),
+      liquidity_pass:
+        typeof deterministicGate.liquidity_pass === 'boolean'
+          ? deterministicGate.liquidity_pass
+          : Boolean(aiGate.liquidity_pass ?? true),
+      asm_gsm_pass:
+        typeof deterministicGate.asm_gsm_pass === 'boolean'
+          ? deterministicGate.asm_gsm_pass
+          : Boolean(aiGate.asm_gsm_pass ?? true),
+      dilution_pass:
+        typeof deterministicGate.dilution_pass === 'boolean'
+          ? deterministicGate.dilution_pass
+          : Boolean(aiGate.dilution_pass ?? true),
+      market_cap_pass:
+        typeof deterministicGate.market_cap_pass === 'boolean'
+          ? deterministicGate.market_cap_pass
+          : Boolean(aiGate.market_cap_pass ?? true),
+      gap_up_pass:
+        typeof deterministicGate.gap_up_pass === 'boolean'
+          ? deterministicGate.gap_up_pass
+          : Boolean(aiGate.gap_up_pass ?? true),
+      timing_t_minus_2_pass:
+        typeof deterministicGate.timing_t_minus_2_pass === 'boolean'
+          ? deterministicGate.timing_t_minus_2_pass
+          : Boolean(aiGate.timing_t_minus_2_pass ?? true),
+      pre_rally_and_rsi_pass:
+        typeof deterministicGate.pre_rally_and_rsi_pass === 'boolean'
+          ? deterministicGate.pre_rally_and_rsi_pass
+          : Boolean(aiGate.pre_rally_and_rsi_pass ?? true),
+      missing_unverified_fields: Array.isArray(deterministicGate.missing_unverified_fields)
+        ? deterministicGate.missing_unverified_fields
+        : Array.isArray(aiGate.missing_unverified_fields)
+          ? aiGate.missing_unverified_fields
+          : [],
+    };
+  }
+
+  return parsed;
 }

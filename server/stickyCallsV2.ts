@@ -22,6 +22,7 @@ export type StickyCallLifecycleState = 'OPEN' | 'TARGET_HIT' | 'SL_HIT' | 'EXPIR
 export interface StickyDailyCandle {
   dateIso: string; // YYYY-MM-DD (IST)
   tsMs?: number;
+  open?: number;
   high: number;
   low: number;
   close: number;
@@ -266,10 +267,14 @@ export function evaluateStickyCloseOnCandlesV2(params: {
       outcome = 'LOSS';
       closedAt = `${bar.dateIso}T15:30:00.000Z`;
       closedDateLabel = formatShortDateIst(bar.dateIso);
-      closedPrice = slPrice;
+      const realisticSlFill =
+        typeof bar.open === 'number' && Number.isFinite(bar.open) && bar.open > 0
+          ? round2Local(Math.min(bar.open, slPrice))
+          : slPrice;
+      closedPrice = realisticSlFill;
       closedReason = hitTarget
-        ? `Same candle par SL (${formatInr(slPrice)}) aur Target dono touch hue — strict rule ke tahat SL_HIT (${closedDateLabel}).`
-        : `Stoploss (${formatInr(slPrice)}) hit hua (${closedDateLabel}) — Closed me shift.`;
+        ? `Same candle par SL (${formatInr(slPrice)}) aur Target dono touch hue — strict rule ke tahat SL_HIT @ ${formatInr(realisticSlFill)} (${closedDateLabel}).`
+        : `Stoploss (${formatInr(slPrice)}) hit hua @ ${formatInr(realisticSlFill)} (${closedDateLabel}) — Closed me shift.`;
       break;
     }
 
@@ -305,8 +310,8 @@ export function evaluateStickyCloseOnCandlesV2(params: {
       outcome = 'LOSS';
       closedAt = nowIso;
       closedDateLabel = formatShortDateIst(nowIso);
-      closedPrice = slPrice;
-      closedReason = `Live price Stoploss (${formatInr(slPrice)}) par aaya — SL_HIT Closed.`;
+      closedPrice = round2Local(Math.min(feed.currentPrice, slPrice));
+      closedReason = `Live price Stoploss (${formatInr(slPrice)}) par aaya @ ${formatInr(closedPrice)} — SL_HIT Closed.`;
     } else if (feed.currentPrice >= targetPrice) {
       status = 'TARGET_2_HIT';
       stickyState = 'TARGET_HIT';
@@ -345,10 +350,22 @@ export function evaluateStickyCloseOnCandlesV2(params: {
   }
 
   const refExitPrice = isClosed && closedPrice ? closedPrice : feed.currentPrice;
-  const liveReturnPct =
+  const grossReturnPct =
     call.entryPriceRef > 0
       ? round2Local(((refExitPrice - call.entryPriceRef) / call.entryPriceRef) * 100)
       : 0;
+  const sectionCostPct =
+    call.section === 'long_term'
+      ? cfg.LONG_TERM_DELIVERY_COST_PCT
+      : cfg.SWING_DELIVERY_COST_PCT;
+  const deliveryCostPct = isClosed ? sectionCostPct : 0;
+  const netReturnPct = isClosed ? round2Local(grossReturnPct - deliveryCostPct) : grossReturnPct;
+  const riskPct =
+    call.entryPriceRef > 0 && call.stopLoss > 0 && call.entryPriceRef > call.stopLoss
+      ? ((call.entryPriceRef - call.stopLoss) / call.entryPriceRef) * 100
+      : 0;
+  const netR = isClosed && riskPct > 0 ? round2Local(netReturnPct / riskPct) : undefined;
+  const liveReturnPct = isClosed ? netReturnPct : grossReturnPct;
 
   return {
     updatedCall: {
@@ -360,6 +377,7 @@ export function evaluateStickyCloseOnCandlesV2(params: {
       currentPrice: round2Local(feed.currentPrice),
       dayChangePct: round2Local(feed.dayChangePct),
       liveReturnPct,
+      ...(isClosed ? { grossReturnPct, deliveryCostPct, netReturnPct, netR } : {}),
       highestPriceSinceCall: round2Local(highest),
       lowestPriceSinceCall: round2Local(lowest),
       t1HitAt,

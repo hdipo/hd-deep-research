@@ -5,7 +5,7 @@ import type { HealthLabelHistoryEntryV2, HealthLabelV2 } from '../types';
 export function isHealthLabelUiEnabled(override?: boolean): boolean {
   if (typeof override === 'boolean') return override;
   const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
-  return metaEnv?.VITE_HEALTH_LABEL_ENABLED === 'true';
+  return metaEnv?.VITE_HEALTH_LABEL_ENABLED !== 'false';
 }
 
 export function getHealthLabelVisualSpec(label: HealthLabelV2): {

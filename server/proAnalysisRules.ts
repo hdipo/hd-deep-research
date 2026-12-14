@@ -9,9 +9,16 @@ import type {
   TradingSection,
   TrendBreakdown,
 } from '../src/types.ts';
+import { getNseTickSize } from './newsDeskConfig.ts';
 
 export const KAB_EXIT_RULE_EXACT =
   'Book 30% profit at Target 1 and trail Stoploss up by 50% towards Entry to lock gains.';
+
+export const LONG_TERM_EXIT_RULE_EXACT =
+  'Book 30% profit at Target 1 (+1.5R) and trail Stoploss to Breakeven + Charges (Entry × 1.005, never moves down).';
+
+export const SWING_EXIT_RULE_EXACT =
+  'Book 30% profit at Target 1 (+1.5R) and trail Stoploss to Breakeven + Charges (Entry × 1.005, never moves down).';
 
 export const DATA_NOT_AVAILABLE = 'DATA NOT AVAILABLE';
 
@@ -89,8 +96,20 @@ export interface CoreFundamentalInput {
   priceToBook: number | null;
 }
 
+export function roundUpToNseTick(price: number): number {
+  if (!Number.isFinite(price) || price <= 0) return 0;
+  const tick = getNseTickSize(price);
+  return r2(Math.ceil((price - 1e-9) / tick) * tick);
+}
+
+export function roundDownToNseTick(price: number): number {
+  if (!Number.isFinite(price) || price <= 0) return 0;
+  const tick = getNseTickSize(price);
+  return r2(Math.floor((price + 1e-9) / tick) * tick);
+}
+
 // ============================================================================
-// STEP 4: Trailing Stoploss Formula (applied once on T1 hit, never moves down)
+// STEP 4: Trailing Stoploss Formulas (applied once on T1 hit, never moves down)
 // ============================================================================
 export function computeTrailingSlAfterT1(
   entryMid: number,
@@ -103,6 +122,40 @@ export function computeTrailingSlAfterT1(
       ? Math.max(strictSl, currentSl)
       : strictSl;
   return r2(Math.max(floorSl, rawTrailed));
+}
+
+/**
+ * Long Term P0 Upgrade: Breakeven + Charges trailing SL after T1 (+1.5R) hits.
+ * Formula: roundUpToNseTick(entryPriceRef * 1.005), strictly monotonic (never lowers an existing trailed SL).
+ */
+export function computeLongTermTrailingSlAfterT1(
+  entryPriceRef: number,
+  strictSl: number,
+  currentSl?: number
+): number {
+  const breakevenSl = roundUpToNseTick(entryPriceRef * 1.005);
+  const floorSl =
+    typeof currentSl === 'number' && Number.isFinite(currentSl)
+      ? Math.max(strictSl, currentSl)
+      : strictSl;
+  return r2(Math.max(floorSl, breakevenSl));
+}
+
+/**
+ * Swing (1W–2M) P0 Upgrade: Breakeven + Charges trailing SL after T1 (+1.5R) hits.
+ * Formula: roundUpToNseTick(entryPriceRef * 1.005), strictly monotonic (never lowers an existing trailed SL).
+ */
+export function computeSwingTrailingSlAfterT1(
+  entryPriceRef: number,
+  strictSl: number,
+  currentSl?: number
+): number {
+  const breakevenSl = roundUpToNseTick(entryPriceRef * 1.005);
+  const floorSl =
+    typeof currentSl === 'number' && Number.isFinite(currentSl)
+      ? Math.max(strictSl, currentSl)
+      : strictSl;
+  return r2(Math.max(floorSl, breakevenSl));
 }
 
 export function computeCallAccuracyScore(params: {
@@ -141,6 +194,8 @@ export function computeProRiskLevels(
 ): SectionRiskSnapshot {
   const p = m.currentPrice;
   const distFromEma20Pct = m.ema20 > 0 ? Math.abs((p - m.ema20) / m.ema20) * 100 : 100;
+  const signedDist20Pct = m.ema20 > 0 ? ((p - m.ema20) / m.ema20) * 100 : 100;
+  const distFromEma50Pct = m.ema50 > 0 ? ((p - m.ema50) / m.ema50) * 100 : 100;
 
   // STEP 2: Strict RSI & Entry Zone Rules (separate Entry Zone from BUY Signal)
   let entryMin: number;
@@ -149,7 +204,38 @@ export function computeProRiskLevels(
   let actionLabel: string;
   let buySignalAllowed: boolean;
 
-  if (m.rsi14 > 68) {
+  if (section === 'long_term') {
+    // P1 Long-Term Compounder Accumulation Zone: 50-EMA to 20-EMA zone with RSI 40–66
+    const inLtAccumZone =
+      (m.ema50 > 0 && p >= m.ema50 * 0.98 && distFromEma50Pct <= 8.0) ||
+      (m.ema20 > 0 && signedDist20Pct >= -1.0 && signedDist20Pct <= 4.0);
+
+    if (m.rsi14 > 66) {
+      entryMin = r2(m.ema20 * 0.99);
+      entryMax = r2(m.ema20 * 1.02);
+      rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
+      actionLabel = 'WAIT (RSI > 66 · Pullback into 20–50 EMA Zone)';
+      buySignalAllowed = false;
+    } else if (m.rsi14 < 40) {
+      entryMin = r2(m.ema50 > 0 ? m.ema50 * 0.99 : m.ema20 * 0.99);
+      entryMax = r2(m.ema20 * 1.02);
+      rsiEntryStatus = 'NO_FRESH_BUY_LOW_RSI';
+      actionLabel = 'No Fresh BUY (RSI < 40)';
+      buySignalAllowed = false;
+    } else if (inLtAccumZone) {
+      entryMin = r2(p * 0.995);
+      entryMax = r2(p * 1.005);
+      rsiEntryStatus = 'CMP_ENTRY_ALLOWED';
+      actionLabel = 'CMP Entry Allowed (50–20 EMA Zone)';
+      buySignalAllowed = true;
+    } else {
+      entryMin = r2(m.ema20 * 0.99);
+      entryMax = r2(m.ema20 * 1.02);
+      rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
+      actionLabel = 'Wait for Pullback into 50–20 EMA Zone';
+      buySignalAllowed = false;
+    }
+  } else if (m.rsi14 > 68) {
     entryMin = r2(m.ema20 * 0.995);
     entryMax = r2(m.ema20 * 1.015);
     rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
@@ -181,8 +267,13 @@ export function computeProRiskLevels(
     buySignalAllowed = false;
   }
 
-  const entryLow = Math.min(entryMin, entryMax);
-  const entryHigh = Math.max(entryMin, entryMax);
+  const rawEntryLow = Math.min(entryMin, entryMax);
+  const rawEntryHigh = Math.max(entryMin, entryMax);
+  const entryLow = section === 'swing' ? roundDownToNseTick(rawEntryLow) : rawEntryLow;
+  const entryHigh =
+    section === 'swing'
+      ? Math.max(entryLow, roundUpToNseTick(rawEntryHigh))
+      : rawEntryHigh;
   const entryMid = r2((entryLow + entryHigh) / 2);
 
   // STEP 3: Exact ATR Stoploss Formula (NEVER artificially tighten SL)
@@ -196,23 +287,46 @@ export function computeProRiskLevels(
   // anchor to 50 EMA support with at least an 8% structural cushion so normal weekly noise doesn't shake out winners.
   const ltEma50Sl = m.ema50 > 0 ? r2(m.ema50 * 0.98 - 0.5 * atrRs) : baseStopLoss;
   const ltMinCushionSl = r2(entryMid * 0.92);
+  // Swing (1W–2M) P1 SL Cushion & Risk Cap: minimum 3.5% noise cushion, NSE tiered tick-rounded; reject if structural SL > 9.0%
+  const swingMinCushionSl = r2(entryMid * 0.965);
+  const swingPreTickSl = r2(Math.min(baseStopLoss, swingMinCushionSl));
+  const swingTickSl = roundDownToNseTick(swingPreTickSl);
   const stopLoss =
     section === 'long_term'
       ? r2(Math.min(baseStopLoss, ltEma50Sl, ltMinCushionSl))
-      : baseStopLoss;
+      : section === 'swing'
+        ? swingTickSl
+        : baseStopLoss;
+
+  const swingRiskPct =
+    section === 'swing' && entryMid > 0
+      ? ((entryMid - stopLoss) / entryMid) * 100
+      : 0;
+  const swingSlTooWide = section === 'swing' && swingRiskPct > 9.0;
 
   const slLogic =
     section === 'long_term' && stopLoss < baseStopLoss
       ? `Long Term Structural Support: min(50 EMA ${fmtCurr(m.ema50, m.currency)} − 0.5×ATR, −8% Compounder Cushion; ATR ${fmtCurr(atrRs, m.currency)})`
-      : stopLoss <= swingLowSl && swingLowSl < preliminarySl
-        ? `10D Swing Low (${fmtCurr(m.low10, m.currency)}) × 0.985 (min 1.5% below 10D low; ATR ${fmtCurr(atrRs, m.currency)})`
-        : `min(Pivot ${fmtCurr(swingPivot, m.currency)}, 20 EMA ${fmtCurr(m.ema20, m.currency)}) − 0.5×ATR (${fmtCurr(atrRs, m.currency)})`;
+      : section === 'swing' && swingMinCushionSl < baseStopLoss
+        ? `Swing Structural Support: −3.5% Min Noise Cushion (${fmtCurr(stopLoss, m.currency)}, NSE tick-rounded; ATR ${fmtCurr(atrRs, m.currency)})`
+        : stopLoss <= swingLowSl && swingLowSl < preliminarySl
+          ? `10D Swing Low (${fmtCurr(m.low10, m.currency)}) × 0.985 (min 1.5% below 10D low; ATR ${fmtCurr(atrRs, m.currency)})`
+          : `min(Pivot ${fmtCurr(swingPivot, m.currency)}, 20 EMA ${fmtCurr(m.ema20, m.currency)}) − 0.5×ATR (${fmtCurr(atrRs, m.currency)})`;
 
   // STEP 4: Exact Dynamic Targets from Entry_Mid & Risk
   const risk = r2(entryMid - stopLoss);
-  const target1 = risk > 0 ? r2(entryMid + 1.5 * risk) : r2(entryMid);
-  const target2 = risk > 0 ? r2(Math.max(m.fiftyTwoWeekHigh, entryMid + 3 * risk)) : r2(entryMid);
-  const trailedSlAfterT1 = risk > 0 ? computeTrailingSlAfterT1(entryMid, stopLoss) : stopLoss;
+  const rawTarget1 = risk > 0 ? r2(entryMid + 1.5 * risk) : r2(entryMid);
+  const rawTarget2 = risk > 0 ? r2(Math.max(m.fiftyTwoWeekHigh, entryMid + 3 * risk)) : r2(entryMid);
+  const target1 = section === 'swing' && risk > 0 ? roundDownToNseTick(rawTarget1) : rawTarget1;
+  const target2 = section === 'swing' && risk > 0 ? roundDownToNseTick(rawTarget2) : rawTarget2;
+  const trailedSlAfterT1 =
+    risk > 0
+      ? section === 'long_term'
+        ? computeLongTermTrailingSlAfterT1(entryMid, stopLoss)
+        : section === 'swing'
+          ? computeSwingTrailingSlAfterT1(entryMid, stopLoss)
+          : computeTrailingSlAfterT1(entryMid, stopLoss)
+      : stopLoss;
 
   // STEP 5: Strict Validation Using Entry_Mid (NOT CMP when pullback required)
   const levelsValid =
@@ -225,6 +339,7 @@ export function computeProRiskLevels(
     stopLoss > 0 &&
     entryLow > 0 &&
     risk > 0 &&
+    !swingSlTooWide &&
     stopLoss < entryLow &&
     entryLow <= entryHigh &&
     entryMid < target1 &&
@@ -233,7 +348,9 @@ export function computeProRiskLevels(
   if (!levelsValid) {
     buySignalAllowed = false;
     rsiEntryStatus = 'INVALID_LEVELS';
-    actionLabel = 'Invalid Levels — No BUY';
+    actionLabel = swingSlTooWide
+      ? `Invalid Levels — Swing SL (${swingRiskPct.toFixed(1)}%) > 9.0% Max Cap`
+      : 'Invalid Levels — No BUY';
   }
 
   // Blended R:R matching exact 30% T1 + 70% T2 exit rule, calculated strictly from Entry_Mid

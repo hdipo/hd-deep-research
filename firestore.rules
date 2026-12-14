@@ -41,12 +41,17 @@ service cloud.firestore {
       return status in [
         'TARGET_HIT', 'SL_HIT', 'NOT_TRIGGERED', 'MISSED_MOVE', 'CLOSED_1515',
         'OUT_OF_RANGE', 'SL_TOUCHED_PRE_ENTRY', 'TARGET_TOUCHED_PRE_ENTRY',
-        'CIRCUIT_AT_ENTRY', 'SKIPPED_CAP', 'RR_FAILED_AT_ENTRY', 'DATA_MISSING_AT_ENTRY'
+        'CIRCUIT_AT_ENTRY', 'SKIPPED_CAP', 'SKIPPED_KILL_SWITCH',
+        'RR_FAILED_AT_ENTRY', 'DATA_MISSING_AT_ENTRY'
       ];
     }
 
     function isValidOptionalNumber(data, field) {
       return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
     }
 
     function isValidOptionalString(data, field, maxLen) {
@@ -66,7 +71,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'tradeDate', 'symbol', 'companyName', 'exchange', 'sector', 'side', 'category',
           'newsTitle', 'newsSource', 'newsUrl', 'newsTime', 'filterTime', 'score',
-          'impactTag', 'entry', 'sl', 'target', 'risk', 'rr', 'tag', 'qtyMultiplier',
+          'impactTag', 'entry', 'entryMin', 'entryMax', 'sl', 'target', 'risk', 'rr',
+          'limitRr', 'costR', 'surveillanceStale', 'first5mVolume', 'tag', 'qtyMultiplier',
           'status', 'statusReason', 'rank', 'rankScore', 'source', 'ownerUid',
           'atr14', 'prevClose', 'preOpenPrice', 'volumeSurgeRatio', 'gapPct',
           'tenDayMoveAtr', 'dailyTurnoverCr', 'triggeredAt', 'triggerPrice',
@@ -88,7 +94,8 @@ service cloud.firestore {
           'WATCHLIST', 'DRAFT', 'PENDING', 'TRIGGERED',
           'TARGET_HIT', 'SL_HIT', 'NOT_TRIGGERED', 'MISSED_MOVE', 'CLOSED_1515',
           'OUT_OF_RANGE', 'SL_TOUCHED_PRE_ENTRY', 'TARGET_TOUCHED_PRE_ENTRY',
-          'CIRCUIT_AT_ENTRY', 'SKIPPED_CAP', 'RR_FAILED_AT_ENTRY', 'DATA_MISSING_AT_ENTRY'
+          'CIRCUIT_AT_ENTRY', 'SKIPPED_CAP', 'SKIPPED_KILL_SWITCH',
+          'RR_FAILED_AT_ENTRY', 'DATA_MISSING_AT_ENTRY'
         ] &&
         data.rank is number && data.rank >= 1 && data.rank <= 999 &&
         data.source in ['MORNING', 'LIVE'] &&
@@ -106,10 +113,16 @@ service cloud.firestore {
         isValidOptionalString(data, 'exitTime', 40) &&
         isValidOptionalString(data, 'outcome', 16) &&
         isValidOptionalNumber(data, 'entry') &&
+        isValidOptionalNumber(data, 'entryMin') &&
+        isValidOptionalNumber(data, 'entryMax') &&
         isValidOptionalNumber(data, 'sl') &&
         isValidOptionalNumber(data, 'target') &&
         isValidOptionalNumber(data, 'risk') &&
         isValidOptionalNumber(data, 'rr') &&
+        isValidOptionalNumber(data, 'limitRr') &&
+        isValidOptionalNumber(data, 'costR') &&
+        isValidOptionalBool(data, 'surveillanceStale') &&
+        isValidOptionalNumber(data, 'first5mVolume') &&
         isValidOptionalNumber(data, 'qtyMultiplier') &&
         isValidOptionalNumber(data, 'rankScore') &&
         isValidOptionalNumber(data, 'atr14') &&
@@ -150,7 +163,7 @@ service cloud.firestore {
         isValidOptionalString(data, 'filterTime', 40);
     }
 
-    function isValidLockedSystemCall(data) {
+    function isValidLockedSystemCallCore(data) {
       return data.keys().hasAll([
           'id', 'section', 'market', 'symbol', 'companyName', 'currency',
           'calledAt', 'entryPriceRef', 'entryMin', 'entryMax', 'stopLoss',
@@ -168,6 +181,9 @@ service cloud.firestore {
           'currentPrice', 'dayChangePct', 'liveReturnPct', 'highestPriceSinceCall', 'lowestPriceSinceCall',
           'daysHeld', 'lastCheckedAt', 'retentionUntil',
           'healthStatus', 'healthWeakStreakDays', 'healthWeakLastDate', 'rawHealthStatus',
+          'longTermPolicyVersion', 'activeTrailingSl', 'thesisStatus', 'lastFundamentalAuditAt',
+          'cfoToPatRatio', 'cfoMissingFlag', 'valuationStretchedFlag',
+          'grossReturnPct', 'deliveryCostPct', 'netReturnPct', 'netR', 'complianceDisclaimer',
           'ownerUid', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id.size() >= 5 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
@@ -184,12 +200,15 @@ service cloud.firestore {
         data.target1 is number && data.target1 > data.entryPriceRef &&
         data.target2 is number && data.target2 >= data.target1 &&
         data.hdRating is number && data.hdRating >= 1 && data.hdRating <= 10 &&
-        data.status in ['ACTIVE', 'TARGET_1_HIT', 'TARGET_2_HIT', 'T1_CLOSED_PROFIT', 'SL_HIT', 'EXPIRED'] &&
+        data.status in ['ACTIVE', 'TARGET_1_HIT', 'TARGET_2_HIT', 'T1_CLOSED_PROFIT', 'SL_HIT', 'EXPIRED', 'MANUAL_EXIT'] &&
         data.isClosed is bool &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 && data.ownerUid == request.auth.uid &&
         data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
-        data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40 &&
-        isValidOptionalString(data, 'exchange', 10) &&
+        data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40;
+    }
+
+    function isValidLockedSystemCallOptionalMeta(data) {
+      return isValidOptionalString(data, 'exchange', 10) &&
         isValidOptionalString(data, 'sector', 60) &&
         isValidOptionalString(data, 'callDateLabel', 24) &&
         isValidOptionalString(data, 'expiryAt', 40) &&
@@ -211,9 +230,6 @@ service cloud.firestore {
         isValidOptionalString(data, 'closedReason', 280) &&
         isValidOptionalString(data, 'lastCheckedAt', 40) &&
         isValidOptionalString(data, 'retentionUntil', 40) &&
-        isValidOptionalString(data, 'healthStatus', 24) &&
-        isValidOptionalString(data, 'healthWeakLastDate', 10) &&
-        isValidOptionalString(data, 'rawHealthStatus', 24) &&
         isValidOptionalNumber(data, 'expiryDays') &&
         isValidOptionalNumber(data, 'accuracyScore') &&
         isValidOptionalNumber(data, 'passCount') &&
@@ -224,8 +240,35 @@ service cloud.firestore {
         isValidOptionalNumber(data, 'liveReturnPct') &&
         isValidOptionalNumber(data, 'highestPriceSinceCall') &&
         isValidOptionalNumber(data, 'lowestPriceSinceCall') &&
-        isValidOptionalNumber(data, 'daysHeld') &&
-        isValidOptionalNumber(data, 'healthWeakStreakDays');
+        isValidOptionalNumber(data, 'daysHeld');
+    }
+
+    function isValidLockedSystemCallLongTermV2(data) {
+      return isValidOptionalString(data, 'healthStatus', 24) &&
+        isValidOptionalString(data, 'healthWeakLastDate', 10) &&
+        isValidOptionalString(data, 'rawHealthStatus', 24) &&
+        isValidOptionalNumber(data, 'healthWeakStreakDays') &&
+        isValidOptionalString(data, 'longTermPolicyVersion', 16) &&
+        isValidOptionalNumber(data, 'activeTrailingSl') &&
+        isValidOptionalString(data, 'thesisStatus', 24) &&
+        isValidOptionalString(data, 'lastFundamentalAuditAt', 40) &&
+        isValidOptionalNumber(data, 'cfoToPatRatio') &&
+        isValidOptionalBool(data, 'cfoMissingFlag') &&
+        isValidOptionalBool(data, 'valuationStretchedFlag') &&
+        isValidOptionalNumber(data, 'grossReturnPct') &&
+        isValidOptionalNumber(data, 'deliveryCostPct') &&
+        isValidOptionalNumber(data, 'netReturnPct') &&
+        isValidOptionalNumber(data, 'netR') &&
+        isValidOptionalString(data, 'complianceDisclaimer', 200) &&
+        isValidOptionalString(data, 'swingPolicyVersion', 16) &&
+        isValidOptionalString(data, 'nextEarningsDateIso', 16) &&
+        isValidOptionalBool(data, 'earningsDateMissingFlag');
+    }
+
+    function isValidLockedSystemCall(data) {
+      return isValidLockedSystemCallCore(data) &&
+        isValidLockedSystemCallOptionalMeta(data) &&
+        isValidLockedSystemCallLongTermV2(data);
     }
 
     // 1. Intraday News Calls Ledger (90-day TTL on expiresAt)
@@ -255,22 +298,24 @@ service cloud.firestore {
             existing().ownerUid == request.auth.uid &&
             !isTerminalStatus(existing().status) &&
             (
-              // Action 1: Stage 1 / Stage 2 lock transition from WATCHLIST/DRAFT
+              // Action 1: Stage 1 / Stage 2 (09:20 SL-Limit) lock transition from WATCHLIST/DRAFT
               (
                 existing().status in ['WATCHLIST', 'DRAFT'] &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'status', 'statusReason', 'rank', 'rankScore', 'impactTag',
-                  'entry', 'sl', 'target', 'risk', 'rr', 'tag', 'qtyMultiplier',
+                  'entry', 'entryMin', 'entryMax', 'sl', 'target', 'risk', 'rr',
+                  'limitRr', 'costR', 'surveillanceStale', 'first5mVolume',
+                  'tag', 'qtyMultiplier',
                   'atr14', 'prevClose', 'preOpenPrice', 'volumeSurgeRatio',
                   'gapPct', 'tenDayMoveAtr', 'dailyTurnoverCr', 'updatedAt'
                 ])
               ) ||
-              // Action 2a: 09:20 single-shot entry fill (re-anchors SL/Target at fill price) or skip
+              // Action 2a: 09:20-11:30 SL-Limit entry fill or skip (including SKIPPED_KILL_SWITCH)
               (
                 existing().status == 'PENDING' &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'status', 'statusReason', 'sector',
-                  'entry', 'sl', 'target', 'risk', 'rr',
+                  'entry', 'entryMin', 'entryMax', 'sl', 'target', 'risk', 'rr', 'limitRr', 'costR',
                   'triggeredAt', 'triggerPrice',
                   'exitTime', 'exitPrice', 'updatedAt'
                 ])
@@ -353,6 +398,8 @@ service cloud.firestore {
               'highestPriceSinceCall', 'lowestPriceSinceCall',
               'daysHeld', 'lastCheckedAt',
               'healthStatus', 'healthWeakStreakDays', 'healthWeakLastDate', 'rawHealthStatus',
+              'activeTrailingSl', 'thesisStatus', 'lastFundamentalAuditAt',
+              'grossReturnPct', 'deliveryCostPct', 'netReturnPct', 'netR',
               'updatedAt'
             ])
           )

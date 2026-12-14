@@ -444,8 +444,8 @@ const PRO_MASTER_FORMULAS: PdfRuleItem[] = [
   },
   {
     category: `News Desk v${NEWS_DESK_CONFIG.SPEC_VERSION}`,
-    name: `Strict 1-Session Intraday News Desk (09:14 Final Top-4 Lock & ${formatIstMinutes24h(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN)} Open Static Range)`,
-    target: `Morning window: previous trading day ${formatIstMinutes24h(NEWS_DESK_CONFIG.NIGHT_INGEST_START_MIN)} IST to ${formatIstMinutes24h(NEWS_DESK_CONFIG.MORNING_NEWS_CUTOFF_MIN)} IST (NSE holiday calendar). Stage 2 (${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN)}) locks Final Rank 1-${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} with equilibrium pre-open price (Static Entry Range + Static SL + Static Target, R:R >= ${NEWS_DESK_CONFIG.MIN_REAL_RR.toFixed(1)}). Active immediately at ${formatIstMinutes24h(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN)}:00 IST market open (no 09:20 wait), day caps max ${NEWS_DESK_CONFIG.DAY_MAX_OPEN_TRADES} trades / <= ${NEWS_DESK_CONFIG.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% open risk / max ${NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR} per sector, ${NEWS_DESK_CONFIG.COST_R}R cost, mandatory ${formatIstMinutes24h(NEWS_DESK_CONFIG.HARD_EXIT_MIN)} hard exit, and ${NEWS_DESK_CONFIG.RETENTION_DAYS}-day ledger.`,
+    name: `Strict 1-Session Intraday News Desk (${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)} Static SL-Limit Lock & ${formatIstMinutes24h(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.ENTRY_WINDOW_END_MIN)} Window)`,
+    target: `Morning window: previous trading day ${formatIstMinutes24h(NEWS_DESK_CONFIG.NIGHT_INGEST_START_MIN)} IST to ${formatIstMinutes24h(NEWS_DESK_CONFIG.MORNING_NEWS_CUTOFF_MIN)} IST (NSE holiday calendar). Stage 2 (${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN)}) locks Final Rank 1-${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} using the completed 09:15-09:20 5m candle (SL-Limit Trigger/Limit + Static SL + Static Target, Dual R:R >= ${NEWS_DESK_CONFIG.MIN_REAL_RR.toFixed(1)} trigger / >= ${NEWS_DESK_CONFIG.MIN_LIMIT_REAL_RR.toFixed(1)} limit). Entry window ${formatIstMinutes24h(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN)}-${formatIstMinutes24h(NEWS_DESK_CONFIG.ENTRY_WINDOW_END_MIN)} IST, day caps max ${NEWS_DESK_CONFIG.DAY_MAX_OPEN_TRADES} trades / <= ${NEWS_DESK_CONFIG.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% open risk / max ${NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR} per sector, ${NEWS_DESK_CONFIG.COST_R_LIQUID}R/${NEWS_DESK_CONFIG.COST_R_LOW_LIQUIDITY}R tiered cost, mandatory ${formatIstMinutes24h(NEWS_DESK_CONFIG.HARD_EXIT_MIN)} hard exit, and ${NEWS_DESK_CONFIG.RETENTION_DAYS}-day ledger.`,
   },
   {
     category: 'Swing Expiry',
@@ -537,7 +537,7 @@ export function downloadNewsDeskRulesV3Pdf(maybeCfg?: NewsDeskQuantConfig | unkn
   const liveEnd12 = formatIstMinutes12h(cfg.LIVE_ENTRY_END_MIN);
   const hardExit12 = formatIstMinutes12h(cfg.HARD_EXIT_MIN);
 
-  const openingIgnoreMins = Math.max(0, cfg.ENTRY_WINDOW_START_MIN - cfg.MARKET_OPEN_MIN);
+  const entryEnd12 = formatIstMinutes12h(cfg.ENTRY_WINDOW_END_MIN);
   const buyIgnoredPctStr = fmtSignedPctConfig(cfg.NEWS_IGNORED_DROP_PCT, 1);
   const sellIgnoredPctStr = fmtSignedPctConfig(Math.abs(cfg.NEWS_IGNORED_DROP_PCT), 1);
   const niftyMinGapStr = fmtSignedPctConfig(cfg.MARKET_FILTER_MIN_NIFTY_GAP_PCT, 1);
@@ -545,8 +545,10 @@ export function downloadNewsDeskRulesV3Pdf(maybeCfg?: NewsDeskQuantConfig | unkn
   const minScoreStr = cfg.MIN_NEWS_SCORE.toFixed(1);
   const partlyPricedScoreStr = cfg.PARTLY_PRICED_MIN_SCORE.toFixed(1);
   const minRrStr = cfg.MIN_REAL_RR.toFixed(1);
+  const minLimitRrStr = cfg.MIN_LIMIT_REAL_RR.toFixed(1);
   const targetRiskMultStr = cfg.TARGET_RISK_MULT.toFixed(1);
   const entryAtrOffsetStr = fmtConfigNumber(cfg.ENTRY_ATR_OFFSET_MULT);
+  const slLimitBufAtrStr = fmtConfigNumber(cfg.SL_LIMIT_BUFFER_ATR_MULT);
   const riskBaseAtrStr = fmtConfigNumber(cfg.RISK_BASE_ATR_MULT);
   const riskMinAtrStr = fmtConfigNumber(cfg.RISK_MIN_ATR_MULT);
   const riskMaxAtrStr = fmtConfigNumber(cfg.RISK_MAX_ATR_MULT);
@@ -556,6 +558,7 @@ export function downloadNewsDeskRulesV3Pdf(maybeCfg?: NewsDeskQuantConfig | unkn
   const maxLossCapPctStr = `${fmtConfigNumber(cfg.DAY_MAX_LOSS_CAPITAL_PCT)}%`;
   const maxLossCapPctAbsStr = `${fmtConfigNumber(Math.abs(cfg.DAY_MAX_LOSS_CAPITAL_PCT))}%`;
   const costRStr = fmtConfigNumber(cfg.COST_R);
+  const lowLiqCostRStr = fmtConfigNumber(cfg.COST_R_LOW_LIQUIDITY);
   const defaultRiskPctStr = cfg.DEFAULT_RISK_PCT.toFixed(1);
   const maxRiskPctStr = cfg.MAX_RISK_PCT.toFixed(1);
   const stage2StartTimeOnly = stage2Start12.replace(/\s*(AM|PM)$/, '');
@@ -572,7 +575,7 @@ export function downloadNewsDeskRulesV3Pdf(maybeCfg?: NewsDeskQuantConfig | unkn
       category: '1. Window & Calendar',
       name: `${nightStart24} Prev Trading Day -> ${cutoff24} IST Cutoff`,
       target:
-        `All trading dates follow the official NSE holiday calendar (Asia/Kolkata IST). Friday night news maps to Monday (or the next trading day). Zero synthetic or default values: if ATR14, pre-open/open price, prev close, turnover, Nifty gap, or VIX is missing, the call is SKIPPED and logged.`,
+        `All trading dates follow the official NSE holiday calendar (Asia/Kolkata IST). Friday night news maps to Monday (or the next trading day). Zero synthetic or default values: if ATR14, completed 09:15-09:20 5m candle, prev close, turnover, Nifty gap, or VIX is missing, the call is SKIPPED and logged.`,
       simpleNote:
         `Pichhle market din ${nightStart12} se aaj subah ${cutoff12} tak ki khabar hi morning list me aati hai. Agar koi bhi zaroori data (jaise ATR = stock ka rozana average move, ya price) na mile to andaza nahi lagate, us stock ko chhod dete hain.`,
     },
@@ -580,15 +583,15 @@ export function downloadNewsDeskRulesV3Pdf(maybeCfg?: NewsDeskQuantConfig | unkn
       category: '2. Morning 2-Stage Lock',
       name: `WATCHLIST -> DRAFT (${stage1Start24}-${stage1End24}) -> LOCK (${stage2Start24}-${stage2End24}) -> ${fallback24} Cleanup`,
       target:
-        `Night ingest (every ${cfg.NIGHT_INGEST_INTERVAL_MIN} min) creates WATCHLIST cards (rank ${cfg.WATCHLIST_RANK}, levels Pending ${stage2Start24}). Stage 1 (${stage1Start24}-${stage1End24}) shortlists hidden DRAFTs (max ${cfg.STAGE1_MAX_DRAFTS}). Stage 2 (${stage2Start24}-${stage2End24}) locks up to ${cfg.MORNING_MAX_LOCKED} PENDING calls using NSE pre-open equilibrium price. At ${fallback24} fallback, remaining drafts use ${marketOpen24} confirmed open and any unlocked WATCHLIST/DRAFT moves to news_rejects (${cfg.RETENTION_DAYS}-day TTL). No manual Scan or Recheck after ${stage2End24}.`,
+        `Night ingest (every ${cfg.NIGHT_INGEST_INTERVAL_MIN} min) creates WATCHLIST cards (rank ${cfg.WATCHLIST_RANK}, levels Pending ${stage2Start24}). Stage 1 (${stage1Start24}-${stage1End24}) shortlists hidden DRAFTs (max ${cfg.STAGE1_MAX_DRAFTS}). Stage 2 (${stage2Start24}-${stage2End24}) locks up to ${cfg.MORNING_MAX_LOCKED} PENDING SL-Limit calls using the completed ${marketOpen24}-${stage2Start24} 5m candle + fail-closed Gemini AI verification. After ${fallback24} cleanup, all unlocked WATCHLIST/DRAFT calls move to news_rejects (${cfg.RETENTION_DAYS}-day TTL; no late locking).`,
       simpleNote:
-        `Raat bhar har ${cfg.NIGHT_INGEST_INTERVAL_MIN} min me achhi khabar wale stock WATCHLIST me dikhte hain (levels ${stage2Start12} par aayenge). ${stage2StartTimeOnly} se ${stage2End12} ke beech pre-open price aate hi top ${cfg.MORNING_MAX_LOCKED} calls lock hoti hain. ${fallback12} par bachi hui calls ${marketOpenTimeOnly} ke open price se lock hoti hain; phir bhi jo lock na ho wo hat jati hain.`,
+        `Raat bhar har ${cfg.NIGHT_INGEST_INTERVAL_MIN} min me achhi khabar wale stock WATCHLIST me dikhte hain (levels ${stage2Start12} par aayenge). ${stage2StartTimeOnly} se ${stage2End12} ke beech ${marketOpenTimeOnly} ke baad bani pehli 5m candle se top ${cfg.MORNING_MAX_LOCKED} calls lock hoti hain; ${fallback12} ke baad unlocked items hat jati hain.`,
     },
     {
       category: '3. Verified News & Score',
       name: `${cfg.VERIFIED_CATEGORIES_COUNT} Official Categories | 0-${cfg.SCORE_MAX_TOTAL} Score (>= ${minScoreStr}) | F&O-Only SELL`,
       target:
-        `Only NSE/BSE filings, official press releases, and exchange data pass (${cfg.VERIFIED_CATEGORIES_COUNT} categories): Results, Major Order Wins/Contracts, M&A/Demergers, Bulk/Block Deals (clear direction), Regulatory Approvals/Actions, Brokerage Upgrades/Guidance, and Corporate Actions (Tender Buyback >= ${cfg.BUYBACK_MIN_PREMIUM_PCT}% premium, Bonus/Split on Board Approval day, Special Dividend >= ${cfg.SPECIAL_DIVIDEND_MIN_YIELD_PCT}% yield). Score = Freshness ${cfg.SCORE_MAX_FRESHNESS.toFixed(1)} + Surprise ${cfg.SCORE_MAX_SURPRISE.toFixed(1)} + Earnings Impact ${cfg.SCORE_MAX_EARNINGS_IMPACT.toFixed(1)} + Sector Tailwind ${cfg.SCORE_MAX_SECTOR_TAILWIND.toFixed(1)} (min ${minScoreStr}). Positive = BUY; Negative = SELL strictly on F&O stocks only.`,
+        `Only NSE/BSE filings, official press releases, and exchange data pass (${cfg.VERIFIED_CATEGORIES_COUNT} categories): Results, Major Order Wins/Contracts, M&A/Demergers, Bulk/Block Deals (clear direction), Regulatory Approvals/Actions, Brokerage Upgrades/Guidance, and Corporate Actions (Tender Buyback >= ${cfg.BUYBACK_MIN_PREMIUM_PCT}% premium, Bonus/Split on Board Approval day, Special Dividend >= ${cfg.SPECIAL_DIVIDEND_MIN_YIELD_PCT}% yield). Score = Freshness ${cfg.SCORE_MAX_FRESHNESS.toFixed(1)} + Surprise ${cfg.SCORE_MAX_SURPRISE.toFixed(1)} + Earnings Impact ${cfg.SCORE_MAX_EARNINGS_IMPACT.toFixed(1)} + Sector Tailwind ${cfg.SCORE_MAX_SECTOR_TAILWIND.toFixed(1)} (live NSE sectoral delta ${cfg.SCORE_MIN_SECTOR_TAILWIND}..+${cfg.SCORE_MAX_SECTOR_TAILWIND}, neutral 0.0; min ${minScoreStr}). Positive = BUY; Negative = SELL strictly on F&O stocks only.`,
       simpleNote:
         `Sirf pakki NSE/BSE aur company ki official khabar lete hain, WhatsApp ya afwah nahi. Har khabar ko ${cfg.SCORE_MAX_TOTAL} me se number milte hain (${minScoreStr} se kam = skip). Negative khabar par SELL (girne par munafa) sirf F&O (Futures & Options) stocks me hi allowed hai.`,
     },
@@ -596,25 +599,25 @@ export function downloadNewsDeskRulesV3Pdf(maybeCfg?: NewsDeskQuantConfig | unkn
       category: '4. Safety & Priced-In',
       name: `Regime Guard, Liquidity, Priced-In Gap & ${cfg.TEN_DAY_LOOKBACK_DAYS}-Day Move Checks`,
       target:
-        `Nifty pre-open gap < ${niftyMinGapStr} or India VIX > ${cfg.MARKET_FILTER_MAX_INDIA_VIX} skips all BUY calls; Nifty gap > ${niftyUpGapStr} halves SELL Qty Guide. Skips ASM/GSM, T2T, circuit-locked (>= ${cfg.CIRCUIT_LOCK_MIN_MOVE_PCT}% flat OHLC), and turnover < Rs. ${cfg.MIN_TURNOVER_SKIP_CR} Cr (Rs. ${cfg.MIN_TURNOVER_SKIP_CR}-${cfg.MIN_DAILY_TURNOVER_CR} Cr tagged LOW LIQUIDITY). Priced-In skip if |PreOpenGap%| >= ${cfg.PRICED_IN_GAP_ATR_MULT}x ATR%; BUY gap <= ${buyIgnoredPctStr} = NEWS_IGNORED; SELL news par gap >= ${sellIgnoredPctStr} = NEWS_IGNORED. News ke baad move > ${cfg.POST_NEWS_MOVE_MAX_ATR}x ATR = skip. ${cfg.TEN_DAY_LOOKBACK_DAYS}-day move > ${tenDayMaxAtrStr}x ATR = skip (${tenDayLeftAtrStr}-${tenDayMaxAtrStr}x ATR needs score >= ${partlyPricedScoreStr}, tagged PARTLY PRICED). SELL news par stock pehle hi ${sellDroppedAtrStr}x ATR gira ho = skip.`,
+        `Nifty pre-open gap < ${niftyMinGapStr} or India VIX > ${cfg.MARKET_FILTER_MAX_INDIA_VIX} skips all BUY calls; Nifty gap > ${niftyUpGapStr} halves SELL Qty Guide. Skips ASM/GSM, T2T (BE/BZ/T/Z), circuit-locked (>= ${cfg.CIRCUIT_LOCK_MIN_MOVE_PCT}% 5%/10%/20% band or flat OHLC), and turnover < Rs. ${cfg.MIN_TURNOVER_SKIP_CR} Cr (Rs. ${cfg.MIN_TURNOVER_SKIP_CR}-${cfg.MIN_DAILY_TURNOVER_CR} Cr tagged LOW LIQUIDITY, 0.5x qty & ${lowLiqCostRStr}R cost; stale ASM/GSM feed caps qty at 0.5x). Priced-In skip if |PreOpenGap%| >= ${cfg.PRICED_IN_GAP_ATR_MULT}x ATR%; BUY gap <= ${buyIgnoredPctStr} = NEWS_IGNORED; SELL news par gap >= ${sellIgnoredPctStr} = NEWS_IGNORED. News ke baad move > ${cfg.POST_NEWS_MOVE_MAX_ATR}x ATR = skip. ${cfg.TEN_DAY_LOOKBACK_DAYS}-day move > ${tenDayMaxAtrStr}x ATR = skip (${tenDayLeftAtrStr}-${tenDayMaxAtrStr}x ATR needs score >= ${partlyPricedScoreStr}, tagged PARTLY PRICED). SELL news par stock pehle hi ${sellDroppedAtrStr}x ATR gira ho = skip.`,
       simpleNote:
         `Agar poora market gir raha ho (Nifty ${niftyMinGapStr} se neeche ya VIX = market darr > ${cfg.MARKET_FILTER_MAX_INDIA_VIX}) to BUY nahi lete. News ke baad price pehle hi zyada bhaag chuka ho (> ${cfg.POST_NEWS_MOVE_MAX_ATR}x ATR ya gap >= ${cfg.PRICED_IN_GAP_ATR_MULT}x ATR%), ya khabar ke ulta chale (BUY me ${buyIgnoredPctStr} / SELL me ${sellIgnoredPctStr}), ya SELL se pehle hi ${sellDroppedAtrStr}x ATR gir chuka ho to us stock ko chhod do. Pichle ${cfg.TEN_DAY_LOOKBACK_DAYS} din me stock news ki direction me pehle hi ${tenDayMaxAtrShortStr}x ATR se zyada chal chuka ho to use chhod do; ${tenDayLeftAtrShortStr}x se ${tenDayMaxAtrShortStr}x ATR ho to sirf score ${partlyPricedScoreShortStr} ya zyada par lo.`,
     },
     {
-      category: '5. Levels & 09:15 Entry',
-      name: `Static Entry Range + SL + Target (R:R >= ${minRrStr}) | Open ${entryStart24}:00 (+${cfg.ENTRY_CHECK_GRACE_SEC}s) | ${hardExit24} Exit`,
+      category: '5. Levels & SL-Limit Entry',
+      name: `09:20 SL-Limit + Dual R:R (>= ${minRrStr} / ${minLimitRrStr}) | Window ${entryStart24}-${entryEnd24} (+${cfg.ENTRY_CHECK_GRACE_SEC}s) | ${hardExit24} Exit`,
       target:
-        `09:12-09:14 Static Lock: Entry = PreOpen +/- ${entryAtrOffsetStr}x ATR (with Static Entry Range), Risk = ${riskBaseAtrStr}x ATR (clamped ${riskMinAtrStr}-${riskMaxAtrStr}x ATR), Target = ${targetRiskMultStr}x Risk, tick-rounded (Rs. ${tickSizeStr}) after Prev-Day High/Low path-clear check (R:R >= ${minRrStr}). Active immediately at ${entryStart24}:00 IST market open (no 09:20 wait; ${cfg.ENTRY_CHECK_GRACE_SEC}s delay). Triggers as soon as live price / 5m bar trades inside locked Static Entry Range (|LTP - Entry| <= ${cfg.TRIGGER_CHASE_MAX_ATR_MULT}x ATR AND BUY: LTP >= PreOpen; SELL: LTP <= PreOpen). Skip statuses: OUT_OF_RANGE (untouched till ${hardExit24}), SL_TOUCHED_PRE_ENTRY / TARGET_TOUCHED_PRE_ENTRY (gap-away touch without range fill), CIRCUIT_AT_ENTRY. On valid fill, 09:14 locked Entry Range, SL & Target stay 100% STATIC in the 90-day ledger. Same ${cfg.MARKET_BAR_INTERVAL_MIN}-min bar hitting SL & Target = SL_HIT; open trades close at ${hardExit24} IST (CLOSED_1515).`,
+        `${stage2Start24}-${stage2End24} Static Lock (5m exhaustion guard: range <= ${cfg.FIRST_5M_EXHAUSTION_MAX_ATR_MULT}x ATR, no opposite close > ${cfg.FIRST_5M_OPPOSITE_CLOSE_ATR_MULT}x ATR): Trigger = 5m High/Low +/- 1 NSE tiered tick (base Rs. ${tickSizeStr}; <250: 0.01, 250-1k: 0.05, 1k-5k: 0.10, 5k-10k: 0.50, 10k-20k: 1.00, >20k: 5.00), Limit = Trigger +/- ${slLimitBufAtrStr}x ATR (offset ref PreOpen +/- ${entryAtrOffsetStr}x ATR), Risk = ${riskBaseAtrStr}x ATR (clamped 1.0%-2.5% of trigger; legacy ref ${riskMinAtrStr}-${riskMaxAtrStr}x ATR), Target = ${targetRiskMultStr}x Risk after Prev-Day High/Low path-clear check (Dual R:R >= ${minRrStr} from trigger AND >= ${minLimitRrStr} from limit). Trigger window strictly ${entryStart24}:00-${entryEnd24} IST (+${cfg.ENTRY_CHECK_GRACE_SEC}s; |LTP - Entry| <= ${cfg.TRIGGER_CHASE_MAX_ATR_MULT}x ATR); untouched after ${entryEnd24} = OUT_OF_RANGE. Conservative fill & zero look-ahead: triggering ${cfg.MARKET_BAR_INTERVAL_MIN}-min bar checks SL only (never TARGET_HIT on entry bar); open trades close at ${hardExit24} IST (CLOSED_1515).`,
       simpleNote:
-        `09:14 par har call ki Static Entry Range, SL aur Target (${targetRiskMultStr}x risk, kam se kam R:R 1:${minRrStr}) lock ho jate hain aur static rehte hain. ${entryStart12} market open par turant Static Entry Range active ho jati hai (${cfg.ENTRY_CHECK_GRACE_SEC} sec delay, koi 09:20 wait nahi), aur ${hardExit12} par sab open trades band kar diye jate hain.`,
+        `${stage2Start12} par pehli 5-min candle complete hote hi SL-Limit Trigger, Limit, SL aur Target (${targetRiskMultStr}x risk, kam se kam R:R 1:${minRrStr} / limit 1:${minLimitRrStr}) lock ho jate hain. ${entryStart12} se ${entryEnd12} tak (${cfg.ENTRY_CHECK_GRACE_SEC} sec delay) entry active rehti hai, aur ${hardExit12} par sab open trades band kar diye jate hain.`,
     },
     {
       category: '6. Day Caps & 90d Ledger',
-      name: `Max ${cfg.DAY_MAX_OPEN_TRADES} Trades | <= ${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% Risk | Max ${cfg.DAY_MAX_TRADES_PER_SECTOR}/Sector | ${costRStr}R Cost`,
+      name: `Max ${cfg.DAY_MAX_OPEN_TRADES} Trades | <= ${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% Risk | Max ${cfg.DAY_MAX_TRADES_PER_SECTOR}/Sector | ${costRStr}R/${lowLiqCostRStr}R Cost`,
       target:
-        `From ${entryStart24}:00 IST in strict rank order: max ${cfg.DAY_MAX_OPEN_TRADES} filled trades/day, total open risk <= ${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital, and max ${cfg.DAY_MAX_TRADES_PER_SECTOR} trades from any single sector (excess valid calls marked SKIPPED_CAP). Live Breaking News is ${cfg.LIVE_NEWS_ENABLED ? `ENABLED (${liveStart24}-${liveEnd24}, max ${cfg.LIVE_MAX_DAILY_CALLS}/day)` : 'DISABLED (LIVE_NEWS_ENABLED=false)'}. Risk % defaults to ${defaultRiskPctStr}% (max ${maxRiskPctStr}%). STOP FOR TODAY triggers at ${cfg.DAY_MAX_SL_HITS} SL hits, <= ${maxLossRStr}R net loss, or <= ${maxLossCapPctStr} capital (${costRStr}R cost per trade). Win Rate uses ONLY TARGET_HIT, SL_HIT, CLOSED_1515 (min ${cfg.MIN_WINRATE_SAMPLE_SIZE} decided trades); skip statuses (OUT_OF_RANGE, SKIPPED_CAP, etc.) are counted separately in the ${cfg.RETENTION_DAYS}-day ledger.`,
+        `From ${entryStart24}:00 IST in strict rank order: max ${cfg.DAY_MAX_OPEN_TRADES} filled trades/day, total open risk <= ${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital, and max ${cfg.DAY_MAX_TRADES_PER_SECTOR} trades from any single sector (excess valid calls marked SKIPPED_CAP). Live Breaking News is ${cfg.LIVE_NEWS_ENABLED ? `ENABLED (${liveStart24}-${liveEnd24}, max ${cfg.LIVE_MAX_DAILY_CALLS}/day)` : 'DISABLED (LIVE_NEWS_ENABLED=false)'}. Risk % defaults to ${defaultRiskPctStr}% (max ${maxRiskPctStr}%). Server-enforced STOP FOR TODAY kill switch triggers at ${cfg.DAY_MAX_SL_HITS} SL hits, <= ${maxLossRStr}R net loss, or <= ${maxLossCapPctStr} capital (${costRStr}R cost liquid / ${lowLiqCostRStr}R low-liq), marking remaining PENDING calls SKIPPED_KILL_SWITCH. Win Rate uses ONLY TARGET_HIT, SL_HIT, CLOSED_1515 (min ${cfg.MIN_WINRATE_SAMPLE_SIZE} decided trades); skip statuses are counted separately in the ${cfg.RETENTION_DAYS}-day ledger.`,
       simpleNote:
-        `${entryStart12} open se rank order me max ${cfg.DAY_MAX_OPEN_TRADES} trades fill honge (total risk <= ${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital, ek sector se max ${cfg.DAY_MAX_TRADES_PER_SECTOR} trades); baaki valid calls SKIPPED_CAP hongi. Ek din me ${cfg.DAY_MAX_SL_HITS} SL hit, ${maxLossRAbsStr}R nuksaan, ya ${maxLossCapPctAbsStr} capital nuksaan (har trade par ${costRStr}R cost) par STOP FOR TODAY. Win Rate sirf poore trades (Target, SL, ${hardExit24}) se gina jata hai; skip calls alag count hoti hain.`,
+        `${entryStart12} open se rank order me max ${cfg.DAY_MAX_OPEN_TRADES} trades fill honge (total risk <= ${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital, ek sector se max ${cfg.DAY_MAX_TRADES_PER_SECTOR} trades); baaki valid calls SKIPPED_CAP hongi. Ek din me ${cfg.DAY_MAX_SL_HITS} SL hit, ${maxLossRAbsStr}R nuksaan, ya ${maxLossCapPctAbsStr} capital nuksaan (har trade par ${costRStr}R cost) par STOP FOR TODAY kill switch baki PENDING calls rok deta hai. Win Rate sirf poore trades (Target, SL, ${hardExit24}) se gina jata hai; skip calls alag count hoti hain.`,
     },
   ];
 
@@ -622,24 +625,24 @@ export function downloadNewsDeskRulesV3Pdf(maybeCfg?: NewsDeskQuantConfig | unkn
   const nowLabel = fmtPdfDateTime(new Date().toISOString());
   pdf.addBanner(
     `Intraday News Desk - Master Spec v${cfg.SPEC_VERSION} Rules`,
-    'NSE / BSE (INR) | Asia/Kolkata IST | 09:14 Static Top-4 & 09:15 Open Entry Range',
+    `NSE / BSE (INR) | Asia/Kolkata IST | ${stage2Start24} Static SL-Limit Lock & ${entryStart24}-${entryEnd24} Entry`,
     `Generated: ${nowLabel}`
   );
   pdf.addHighlights([
     { label: 'MORNING CUTOFF', value: `${nightStart24} -> ${cutoff24}` },
-    { label: 'LOCK WINDOW', value: `${stage2Start24}-${stage2End24}`, subValue: `fallback ${fallback24}` },
+    { label: 'LOCK WINDOW', value: `${stage2Start24}-${stage2End24}`, subValue: `cleanup ${fallback24}` },
     {
-      label: '09:15 ENTRY & CAPS',
-      value: `${entryStart24}:00 (+${cfg.ENTRY_CHECK_GRACE_SEC}s)`,
+      label: 'SL-LIMIT & CAPS',
+      value: `${entryStart24}-${entryEnd24}`,
       subValue: `max ${cfg.DAY_MAX_OPEN_TRADES} | <=${cfg.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% | ${cfg.DAY_MAX_TRADES_PER_SECTOR}/sec`,
     },
     {
       label: 'HARD EXIT & COST',
       value: hardExit24,
-      subValue: `${cfg.RETENTION_DAYS}d TTL | ${costRStr}R cost`,
+      subValue: `${cfg.RETENTION_DAYS}d TTL | ${costRStr}R/${lowLiqCostRStr}R`,
     },
   ]);
-  pdf.addSectionTitle(`Master Spec v${cfg.SPEC_VERSION} Rules (Zero Defaults | 09:14 Static Lock -> 09:15 Entry)`);
+  pdf.addSectionTitle(`Master Spec v${cfg.SPEC_VERSION} Rules (Zero Defaults | ${stage2Start24} SL-Limit Lock -> ${entryStart24}-${entryEnd24} Entry)`);
   pdf.addRulesList(rules);
 
   const datePart = getIstDateIso();
@@ -835,6 +838,14 @@ export function downloadLockedCallPdf(call: LockedSystemCall): void {
       'Strict Stoploss',
       `${fmtPdfPrice(call.stopLoss, call.currency)} (${fmtPdfPctDiff(call.entryPriceRef, call.stopLoss)})`,
     ],
+    ...(typeof call.activeTrailingSl === 'number' && call.activeTrailingSl > call.stopLoss
+      ? [
+          [
+            'Active Trailed SL',
+            `${fmtPdfPrice(call.activeTrailingSl, call.currency)} (${fmtPdfPctDiff(call.entryPriceRef, call.activeTrailingSl)})`,
+          ] as [string, string],
+        ]
+      : []),
     [
       'Target 1 (30%)',
       `${fmtPdfPrice(call.target1, call.currency)} (${fmtPdfPctDiff(call.entryPriceRef, call.target1)})`,
@@ -844,9 +855,36 @@ export function downloadLockedCallPdf(call: LockedSystemCall): void {
       `${fmtPdfPrice(call.target2, call.currency)} (${fmtPdfPctDiff(call.entryPriceRef, call.target2)})`,
     ],
     [
-      'Live Price & P&L',
-      `${fmtPdfPrice(call.currentPrice, call.currency)} (${call.liveReturnPct >= 0 ? '+' : ''}${call.liveReturnPct.toFixed(2)}%)`,
+      call.isClosed && typeof call.netReturnPct === 'number'
+        ? 'Closed Net P&L (after 0.45% cost)'
+        : 'Live Price & P&L',
+      call.isClosed && typeof call.netReturnPct === 'number'
+        ? `${fmtPdfPrice(call.closedPrice ?? call.currentPrice, call.currency)} (Net ${call.netReturnPct >= 0 ? '+' : ''}${call.netReturnPct.toFixed(2)}%${typeof call.netR === 'number' ? ` / ${call.netR >= 0 ? '+' : ''}${call.netR.toFixed(2)}R` : ''})`
+        : `${fmtPdfPrice(call.currentPrice, call.currency)} (${call.liveReturnPct >= 0 ? '+' : ''}${call.liveReturnPct.toFixed(2)}%)`,
     ],
+    ...(!isLong && (call.earningsDateMissingFlag || call.nextEarningsDateIso)
+      ? [
+          [
+            'Upcoming Earnings',
+            call.earningsDateMissingFlag
+              ? 'Earnings Date Missing (Review before entry)'
+              : String(call.nextEarningsDateIso),
+          ] as [string, string],
+        ]
+      : []),
+    ...(isLong && call.thesisStatus
+      ? [
+          [
+            '90-Day Thesis Audit',
+            call.thesisStatus === 'FUNDAMENTAL_BREAK'
+              ? `FUNDAMENTAL_BREAK (${(call.fundamentalBreakReasons || []).join('; ') || 'EXIT SUGGESTED'})`
+              : 'INTACT',
+          ] as [string, string],
+        ]
+      : []),
+    ...(isLong && typeof call.cfoToPatRatio === 'number'
+      ? [['Cash Flow Quality (CFO/PAT)', `${call.cfoToPatRatio.toFixed(2)}x`] as [string, string]]
+      : []),
   ]);
 
   pdf.addSectionTitle('Full Selection Reason & Execution Plan');
@@ -860,6 +898,17 @@ export function downloadLockedCallPdf(call: LockedSystemCall): void {
     pdf.addSectionTitle(`Complete 8-Point Audit (${call.passCount}/${call.totalChecks} Passed)`);
     pdf.addParametersAudit(call.parameters);
   }
+
+  pdf.addSectionTitle('Compliance Disclaimer & Data Provenance');
+  pdf.addParagraph(
+    'SEBI Retail Research Notice',
+    call.complianceDisclaimer ||
+      'Rule-Based Quantitative Model / Educational Research Output — Not SEBI-Registered Investment Advice'
+  );
+  pdf.addKeyValues([
+    ['Data Source', 'Yahoo Finance Live NSE/BSE Feed & NSE ASM/GSM/Series Surveillance'],
+    ['Report Timestamp', fmtPdfDateTime(call.lastCheckedAt || call.calledAt)],
+  ]);
 
   pdf.finalizeAndSave(`HD-${isLong ? 'LongTerm' : 'Swing'}-${call.symbol}-${call.calledAt.slice(0, 10)}.pdf`);
 }

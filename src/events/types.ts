@@ -4,7 +4,7 @@ export type FilterVerdict = 'PASS' | 'SKIP' | 'PENDING_VERIFICATION' | 'PRE_WATC
 
 export type CorporateEventStage = 'INTIMATION_ONLY' | 'BOARD_APPROVED' | 'RECORD_DATE_DECLARED';
 
-export type BuybackOfferType = 'TENDER' | 'OPEN_MARKET';
+export type BuybackOfferType = 'TENDER' | 'OPEN_MARKET' | 'UNKNOWN';
 
 export type BuybackDualExitMode = 'BOOK_PROFIT_T_MINUS_1' | 'HOLD_FOR_FULL_TENDER';
 
@@ -40,12 +40,13 @@ export interface CorporateEventRecord {
   exchange: 'NSE' | 'BSE';
   eventType: CorporateEventType;
   eventStage?: CorporateEventStage;
-  /** True when Split/Bonus is announced alongside QIP, Rights Issue, or Preferential Warrants */
+  /** True when Split/Bonus is announced alongside QIP, Rights Issue, or Preferential Warrants within ±60 days */
   combinedDilutionRedFlag?: boolean;
+  combinedDilutionDetail?: string | null;
   /** True for All-India live/V2 records where missing fundamentals must never be guessed as true */
   strictAllIndiaV2?: boolean;
   sourceFilingUrl?: string;
-  announceDate: string; // YYYY-MM-DD
+  announceDate: string | null; // YYYY-MM-DD (null when historical notice date is unresolved — never faked to today)
   /** Board Meeting / First Announcement Date (Intimation Date, YYYY-MM-DD) */
   boardMeetingDate?: string | null;
   /** Final Board Approval / Outcome Date when Bonus / Split / Buyback was finalized (YYYY-MM-DD) */
@@ -67,19 +68,32 @@ export interface CorporateEventRecord {
   isCustom?: boolean;
   notes?: string;
 
-  // === Universal 7-Filter All-Market Inputs ===
+  // === Universal Safety Gate & All-Market Inputs (FY 2026-27) ===
   upperCircuitLocked: boolean;
-  entryDayGapUpPct: number; // <= +8% universal trap (< +6% for Split entry check)
-  avgDailyValueCr: number; // 20-Day Avg Daily Traded/Delivery Value in ₹ Cr (>= 5 Cr)
+  /** Daily circuit band % (e.g. 2, 5, 10, 20). Stocks with band < 10% are hard-rejected. */
+  priceBandPct?: number | null;
+  /** NSE trading series (e.g. EQ, BE, BZ, Z). BE/BZ/Z = Trade-to-Trade hard reject. */
+  tradingSeries?: string | null;
+  /** BSE equity group (e.g. A, B, T, XT, Z). T/XT/Z/MT/ST = Trade-to-Trade hard reject. */
+  bseGroup?: string | null;
+  isTradeToTrade?: boolean | null;
+  entryDayGapUpPct: number; // Hard-blocked if > +5% on T+1 entry day
+  avgDailyValueCr: number; // 20-Day Median Daily Turnover in ₹ Cr (>= 5 Cr Split/Bonus, >= 3 Cr Buyback)
   aboveEma50: boolean;
   aboveEma200: boolean;
-  rsi14: number; // Strictly 55 to 78 (>78 overbought = SKIP, <55 weak = SKIP)
+  rsi14: number; // Pre-notice RSI(14) <= 70
   promoterPledgePct: number | null; // < 10% (null = unverified on All-India live feed)
   netProfitPositive: boolean | null; // Operating Net Profit > 0 (null = unverified)
-  asmGsmFlag?: boolean | null; // True if stock is in SEBI ASM Stage 2/3/4 or GSM list
-  marketCapCr?: number | null; // F6: >= ₹500 Cr
-  avgDelivery5dPct?: number | null; // F6: >= 40% 5-Day Average Delivery Volume
-  preAnnounce15dReturnPct?: number | null; // F7: < +25% prior 15-trading-day return before announcement
+  operatingCashflowPositive?: boolean | null; // Positive Operating Cash Flow (Bonus quality check)
+  operatingCashflowCr?: number | null;
+  asmGsmFlag?: boolean | null; // True if stock is in ANY ASM stage, ANY GSM stage, IRP, or T2T
+  asmGsmDetail?: string | null;
+  asmStageLabel?: string | null;
+  gsmStageLabel?: string | null;
+  irpFlag?: boolean | null;
+  marketCapCr?: number | null; // Hard blocker: >= ₹1,000 Cr
+  avgDelivery5dPct?: number | null; // Informational 5-Day Average Delivery Volume %
+  preAnnounce15dReturnPct?: number | null; // <= +15% prior 15-trading-day return before announcement
 
   // === Strategy 1: Buyback Inputs ===
   offerType?: BuybackOfferType;
@@ -89,6 +103,8 @@ export interface CorporateEventRecord {
   preRecordPeakPrice?: number;
   lowestPreRecordPrice?: number; // Used to test -7% pre-record hard SL
   acceptanceRatioPct?: number;
+  /** Optional alias for estimated retail acceptance ratio % (defaults conservatively to 30%) */
+  estAcceptanceRatio?: number;
   postRecordExitPrice?: number;
 
   // === Strategy 2: Stock Split Inputs ===
@@ -161,6 +177,7 @@ export interface EvaluatedEventTrade {
   buybackDualExitMode?: BuybackDualExitMode;
   buybackDualExitBadge?: string;
   buybackRemainingPremiumPct?: number;
+  buybackEstAcceptanceRatioPct?: number;
   buybackDualExitAdvice?: string;
 
   // Execution Outcome
@@ -168,18 +185,18 @@ export interface EvaluatedEventTrade {
   exitLabel: string;
   effectiveExitPrice: number;
 
-  // Gross-to-Net Waterfall (INR) — FY 2026-27 (0.35% Cost + 20% STCG)
+  // Gross-to-Net Waterfall (INR) — FY 2026-27 (0.45% Cost + 20.8% STCG incl. 4% cess)
   grossProceeds: number;
   grossPnl: number;
   grossRoiPct: number;
-  brokerageAndSlippage: number; // 0.35%
+  brokerageAndSlippage: number; // 0.45%
   profitAfterCost: number;
-  stcgTax: number; // 20% STCG on positive profitAfterCost
+  stcgTax: number; // 20.8% STCG on positive profitAfterCost
   netPnl: number;
   netRoiPct: number;
 }
 
-/** Exact V2 Strict JSON Decision Schema */
+/** Exact FY 2026-27 Strict JSON Decision Schema */
 export interface EventV2DecisionJson {
   stock_info: {
     company_name: string;
@@ -192,14 +209,26 @@ export interface EventV2DecisionJson {
   };
   extracted_event_details: {
     ratio_or_offer_price: string;
-    buyback_route: 'TENDER_OFFER' | 'OPEN_MARKET' | 'NA';
+    buyback_route: 'TENDER_OFFER' | 'OPEN_MARKET' | 'UNKNOWN' | 'NA';
     promoter_participating: boolean | 'UNKNOWN' | 'NA';
     record_date: string;
     ex_date: string;
     t_minus_1_golden_exit_date: string;
     combined_dilution_red_flag: boolean;
   };
-  universal_7_filters_audit: {
+  safety_gate_audit: {
+    circuit_pass: boolean;
+    liquidity_pass: boolean;
+    asm_gsm_pass: boolean;
+    dilution_pass: boolean;
+    market_cap_pass: boolean;
+    gap_up_pass: boolean;
+    timing_t_minus_2_pass: boolean;
+    pre_rally_and_rsi_pass: boolean;
+    missing_unverified_fields: string[];
+  };
+  /** Optional backward-compatible mirror for cached localStorage AI audits */
+  universal_7_filters_audit?: {
     f1_circuit_and_gap_pass: boolean;
     f2_liquidity_5cr_pass: boolean;
     f3_ema_and_rsi_55_78_pass: boolean;

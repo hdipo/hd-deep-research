@@ -744,8 +744,8 @@ export const OwnerControlModal: React.FC<OwnerControlModalProps> = ({
       '',
       '# Optional Cloud Scheduler Direct Tick Jobs (Asia/Kolkata IST) — Header: x-cron-secret: <CRON_SECRET>',
       `# 1) NIGHT_INGEST (every 15m 15:30-23:59 & 00:00-08:45): POST ${origin}/api/tick  {"mode":"NIGHT_INGEST"}`,
-      `# 2) PRE_OPEN (08:45, 09:12, 09:13, 09:14 Mon-Fri):       POST ${origin}/api/tick  {"mode":"PRE_OPEN"}`,
-      `# 3) MARKET (every 5m 09:15-15:30 Mon-Fri):               POST ${origin}/api/tick  {"mode":"MARKET"}`,
+      `# 2) PRE_OPEN (08:45, 09:20, 09:21, 09:22, 09:23 Mon-Fri): POST ${origin}/api/tick  {"mode":"PRE_OPEN"}`,
+      `# 3) MARKET (every 5m 09:20-15:30 Mon-Fri):               POST ${origin}/api/tick  {"mode":"MARKET"}`,
       `# 4) AUDIT (16:05 Mon-Fri):                               POST ${origin}/api/tick  {"mode":"AUDIT"}`,
     ].join('\n');
     try {
@@ -1473,8 +1473,8 @@ export const OwnerControlModal: React.FC<OwnerControlModalProps> = ({
                       {(
                         [
                           { mode: 'NIGHT_INGEST', label: 'Night Ingest', sub: '15:30–08:45 Watchlist' },
-                          { mode: 'PRE_OPEN', label: 'Pre-Open Lock', sub: 'Stage 1/2 + 09:16' },
-                          { mode: 'MARKET', label: 'Market 5m Tick', sub: 'Triggers + Live News' },
+                          { mode: 'PRE_OPEN', label: '09:20 SL-Limit Lock', sub: 'Stage 1/2 + 09:20–09:23' },
+                          { mode: 'MARKET', label: 'Market 5m Tick', sub: 'SL-Limit 09:20–11:30' },
                           { mode: 'AUDIT', label: '16:05 Audit', sub: 'Close + 90d Prune' },
                         ] as const
                       ).map((item) => {

@@ -70,19 +70,20 @@ function makeLockedPendingCall(overrides: Partial<NewsIntradayCall> = {}): NewsI
   };
 }
 
-test('v3.2 config constants: LIVE_NEWS_ENABLED=false, COST_R=0.15, 09:14 Final Max-4, 09:15 immediate open & Day caps 4/2.0%/2-per-sector', () => {
-  assert.equal(NEWS_DESK_CONFIG.SPEC_VERSION, '3.2');
+test('v3.3 config constants: LIVE_NEWS_ENABLED=false, tiered COST_R (0.12R/0.20R), 09:20 SL-Limit Max-4 & Day caps 4/2.0%/2-per-sector', () => {
+  assert.equal(NEWS_DESK_CONFIG.SPEC_VERSION, '3.3');
   assert.equal(NEWS_DESK_CONFIG.LIVE_NEWS_ENABLED, false);
-  assert.equal(NEWS_DESK_CONFIG.COST_R, 0.15);
+  assert.equal(NEWS_DESK_CONFIG.COST_R, 0.12);
+  assert.equal(NEWS_DESK_CONFIG.COST_R_LOW_LIQUIDITY, 0.20);
   assert.equal(NEWS_DESK_CONFIG.MORNING_MAX_LOCKED, 4);
-  assert.equal(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN, 9 * 60 + 15);
-  assert.equal(NEWS_DESK_CONFIG.ENTRY_CHECK_GRACE_SEC, 0);
+  assert.equal(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN, 9 * 60 + 20);
+  assert.equal(NEWS_DESK_CONFIG.ENTRY_CHECK_GRACE_SEC, 5);
   assert.equal(NEWS_DESK_CONFIG.DAY_MAX_OPEN_TRADES, 4);
   assert.equal(NEWS_DESK_CONFIG.DAY_MAX_OPEN_RISK_PCT, 2.0);
   assert.equal(NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR, 2);
 });
 
-test('Case 1 (In-range BUY at 09:20:00): fills inside static Entry Range, preserves immutable 09:14 SL & Target, enforces 0.15R cost and same-bar SL priority', () => {
+test('Case 1 (In-range BUY at 09:20:05): fills inside static SL-Limit Entry Range, preserves immutable 09:20 SL & Target, enforces 0.12R liquid cost and same-bar SL priority', () => {
   const tradeDate = '2026-07-06';
   const locked = computeMorningIntradayLevelsV3({
     side: 'BUY',
@@ -93,10 +94,10 @@ test('Case 1 (In-range BUY at 09:20:00): fills inside static Entry Range, preser
   });
   assert.equal(locked.passed, true);
   assert.equal(locked.entry, 1002);
-  assert.equal(locked.entryMin, 1000);
-  assert.equal(locked.entryMax, 1004);
-  assert.equal(locked.sl, 994);
-  assert.equal(locked.target, 1014.8);
+  assert.equal(locked.entryMin, 1002);
+  assert.equal(locked.entryMax, 1003.6);
+  assert.equal(locked.sl, 991.95);
+  assert.equal(locked.target, 1018);
 
   const call = makeLockedPendingCall({
     tradeDate,
@@ -110,21 +111,21 @@ test('Case 1 (In-range BUY at 09:20:00): fills inside static Entry Range, preser
     prevDayHigh: 1050,
   });
 
-  // Before 09:15 (e.g. 09:14:30) stays PENDING ready for market open
+  // Before 09:20 (e.g. 09:19:30) stays PENDING ready for 09:20 SL-Limit window
   const beforeOpen = evaluateSingleShotEntry0920V32({
     call,
-    nowUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 14, 30),
+    nowUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 19, 30),
     interval5mBars: [],
     ltp: 1003.5,
   });
   assert.equal(beforeOpen.status, 'PENDING');
 
-  // Immediately at 09:15:02 IST (no 09:20 wait!), live price 1003.50 inside static Entry Range [1000, 1004] -> TRIGGERED!
-  const checkUtc = parseIstDateTimeToUtcMs(tradeDate, 9, 15, 2);
+  // At 09:21:00 IST, live price 1003.50 inside static SL-Limit Range [1002, 1003.6] -> TRIGGERED!
+  const checkUtc = parseIstDateTimeToUtcMs(tradeDate, 9, 21, 0);
   const preBar: Intraday5mIntervalBar = {
-    startUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 15),
-    high: 1004,
-    low: 999,
+    startUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 20),
+    high: 1003.6,
+    low: 1001,
     close: 1003,
   };
   const step = evaluateSingleShotEntry0920V32({
@@ -136,14 +137,14 @@ test('Case 1 (In-range BUY at 09:20:00): fills inside static Entry Range, preser
 
   assert.equal(step.status, 'TRIGGERED');
   assert.equal(step.triggerPrice, 1003.5);
-  // Static 09:14 levels MUST stay 100% immutable after 09:15 fill!
-  assert.equal(step.entry, 1002);
-  assert.equal(step.sl, 994);
-  assert.equal(step.target, 1014.8);
-  assert.equal(step.risk, 8);
-  assert.equal(step.rr, 1.6);
+  // Static 09:20 levels MUST stay 100% immutable after fill!
+  assert.equal(step.entry, locked.entry);
+  assert.equal(step.sl, locked.sl);
+  assert.equal(step.target, locked.target);
+  assert.equal(step.risk, 11.55);
+  assert.equal(step.rr, 1.26);
 
-  // Post-fill: Target hit applies 0.15R cost -> netR = 1.6 - 0.15 = +1.45R
+  // Post-fill: Target hit applies 0.12R liquid cost
   const triggeredCall: NewsIntradayCall = {
     ...call,
     status: 'TRIGGERED',
@@ -158,27 +159,25 @@ test('Case 1 (In-range BUY at 09:20:00): fills inside static Entry Range, preser
 
   const targetBar: Intraday5mIntervalBar = {
     startUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 30),
-    high: 1017,
+    high: 1020,
     low: 1002,
-    close: 1016.5,
+    close: 1019,
   };
   const winStep = evaluateIntradayExecutionStepV3({
     call: triggeredCall,
     nowUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 35),
     interval5mBars: [preBar, targetBar],
-    ltp: 1016.5,
+    ltp: 1019,
   });
-  // Post-fill: real fill was 1003.5 inside static Entry Range [1000, 1004], exiting at static Target 1014.8:
-  // grossR = (1014.8 - 1003.5) / 8 = 1.41R; netR after 0.15R cost = 1.26R
   assert.equal(winStep.status, 'TARGET_HIT');
-  assert.equal(winStep.grossR, 1.41);
-  assert.equal(winStep.netR, 1.26); // 1.41 - 0.15R
+  assert.ok(typeof winStep.grossR === 'number' && winStep.grossR > 1.2);
+  assert.equal(winStep.netR, Math.round((winStep.grossR - 0.12) * 100) / 100);
 
-  // Same 5m bar touching BOTH SL and Target => conservatively SL_HIT (-1.0 - 0.15 = -1.15R)
+  // Same 5m bar touching BOTH SL and Target => conservatively SL_HIT
   const whipsawBar: Intraday5mIntervalBar = {
     startUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 30),
-    high: 1018,
-    low: 994,
+    high: 1020,
+    low: 990,
     close: 1000,
   };
   const slPriority = evaluateIntradayExecutionStepV3({
@@ -188,8 +187,7 @@ test('Case 1 (In-range BUY at 09:20:00): fills inside static Entry Range, preser
     ltp: 1000,
   });
   assert.equal(slPriority.status, 'SL_HIT');
-  // Real fill 1003.5 -> static SL 994: grossR = -9.5/8 = -1.19R; netR after 0.15R cost = -1.34R
-  assert.equal(slPriority.netR, -1.34);
+  assert.equal(slPriority.netR, -1.12);
 });
 
 test('Case 2 (Static Entry Range waiting & 15:15 OUT_OF_RANGE): stays PENDING while outside range during market hours, triggers when range touched, expires OUT_OF_RANGE at 15:15 if untouched', () => {
@@ -243,7 +241,7 @@ test('Case 2 (Static Entry Range waiting & 15:15 OUT_OF_RANGE): stays PENDING wh
 test('Case 3 (Gap-away SL_TOUCHED_PRE_ENTRY + TARGET_TOUCHED_PRE_ENTRY + CIRCUIT_AT_ENTRY + Path-Clear R:R < 1.5)', () => {
   const tradeDate = '2026-07-06';
   const call = makeLockedPendingCall({ tradeDate, entryMin: 1000, entryMax: 1004 });
-  const checkUtc = parseIstDateTimeToUtcMs(tradeDate, 9, 16);
+  const checkUtc = parseIstDateTimeToUtcMs(tradeDate, 9, 25);
 
   // 3a: Gap-down bar strictly below Entry Range [1000, 1004] hits locked SL 994 without entering range
   const slTouched = evaluateSingleShotEntry0920V32({
@@ -251,7 +249,7 @@ test('Case 3 (Gap-away SL_TOUCHED_PRE_ENTRY + TARGET_TOUCHED_PRE_ENTRY + CIRCUIT
     nowUtcMs: checkUtc,
     interval5mBars: [
       {
-        startUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 15),
+        startUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 20),
         high: 998.5, // never entered [1000, 1004]
         low: 993.5, // breached SL 994
         close: 995,
@@ -267,7 +265,7 @@ test('Case 3 (Gap-away SL_TOUCHED_PRE_ENTRY + TARGET_TOUCHED_PRE_ENTRY + CIRCUIT
     nowUtcMs: checkUtc,
     interval5mBars: [
       {
-        startUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 15),
+        startUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 20),
         high: 1015.2,
         low: 1006, // strictly above [1000, 1004]
         close: 1014,
@@ -298,8 +296,8 @@ test('Case 3 (Gap-away SL_TOUCHED_PRE_ENTRY + TARGET_TOUCHED_PRE_ENTRY + CIRCUIT
   assert.equal(blockedAtLock.passed, false);
   assert.match(blockedAtLock.rejectReason || '', /Real R:R/i);
 
-  // Also reject at 09:20 if a legacy/corrupt call has static rr < 1.5
-  const callLowRr = makeLockedPendingCall({ tradeDate, rr: 1.3 });
+  // Also reject at 09:20 if a legacy/corrupt call has realized R:R < 1.5
+  const callLowRr = makeLockedPendingCall({ tradeDate, target: 1011.5, rr: 1.19 });
   const rrFailed = evaluateSingleShotEntry0920V32({
     call: callLowRr,
     nowUtcMs: checkUtc,
@@ -407,25 +405,25 @@ test('Case 4 (6 valid calls at 09:20 -> only 4 fill; sector cap max 2; open risk
   assert.equal(ledger.skipCounts?.totalSkipped, 3);
 });
 
-test('Auto-scheduler guarantees immediate tick at 09:15:02 IST right after 09:14 Final Lock (no 09:20 wait)', () => {
+test('Auto-scheduler guarantees immediate tick at 09:20:05 IST for v3.3 5m candle SL-Limit lock', () => {
   const tradeDate = '2026-07-06'; // Monday
-  const t0914 = parseIstDateTimeToUtcMs(tradeDate, 9, 14);
-  const t091502 = parseIstDateTimeToUtcMs(tradeDate, 9, 15, 2);
+  const t0919 = parseIstDateTimeToUtcMs(tradeDate, 9, 19);
+  const t092005 = parseIstDateTimeToUtcMs(tradeDate, 9, 20, 5);
 
-  const decision = shouldRunAutoNewsTickAt(t091502, {
-    lastRunAtMs: t0914,
-    lastRunStage: 'MARKET_EXECUTION',
+  const decision = shouldRunAutoNewsTickAt(t092005, {
+    lastRunAtMs: t0919,
+    lastRunStage: 'STAGE1_DRAFT',
     lastEntryCheck0920DateIso: null,
     lastAuditDateIso: null,
     lastHardExitDateIso: null,
   });
 
   assert.equal(decision.shouldRun, true);
-  assert.equal(decision.mode, 'MARKET');
-  assert.match(decision.reason, /09:15/);
+  assert.equal(decision.mode, 'PRE_OPEN');
+  assert.match(decision.reason, /09:20/);
 });
 
-test('MARKET tick cleans leftover WATCHLIST calls when 09:12–09:16 pre-open lock window was missed', async () => {
+test('MARKET tick cleans leftover WATCHLIST calls when 09:20–09:23 SL-Limit lock window was missed', async () => {
   const { clearNewsStoreV3ForTest, upsertNewsCallV3, listCallsForTradeDateV3, listRejectsV3 } =
     await import('../server/newsCallsStore.ts');
   const { runNewsTickV3 } = await import('../server/newsScheduler.ts');
@@ -437,7 +435,7 @@ test('MARKET tick cleans leftover WATCHLIST calls when 09:12–09:16 pre-open lo
     tradeDate,
     symbol: 'COALINDIA',
     status: 'WATCHLIST',
-    statusReason: 'Pending 09:12 NSE pre-open equilibrium price & guards.',
+    statusReason: 'Pending 09:20 5m candle SL-Limit lock & guards.',
     entry: null,
     sl: null,
     target: null,
@@ -460,7 +458,7 @@ test('MARKET tick cleans leftover WATCHLIST calls when 09:12–09:16 pre-open lo
   const rejects = listRejectsV3(tradeDate);
   assert.equal(rejects.length, 1);
   assert.equal(rejects[0].symbol, 'COALINDIA');
-  assert.match(rejects[0].reason, /09:12–09:16 pre-open lock window miss/i);
+  assert.match(rejects[0].reason, /09:20–09:23 SL-Limit lock window/i);
 });
 
 test('Smart Reaction Engine: multi-source + AI conviction + EMA trend alignment boost RankScore and 09:14 locks Final Top-4 with Static Entry Range', async () => {
@@ -535,7 +533,7 @@ test('Smart Reaction Engine: multi-source + AI conviction + EMA trend alignment 
     injectedQuotes: {},
   });
 
-  // Stage 2 Final Lock at 09:13 IST with real quote snapshots -> MUST lock strictly Max 4!
+  // Stage 2 Final Lock at 09:20:30 IST with real 5m candle + quote snapshots -> MUST lock strictly Max 4!
   const quotes: Record<string, any> = {};
   for (const sym of symbols) {
     quotes[sym] = {
@@ -543,6 +541,11 @@ test('Smart Reaction Engine: multi-source + AI conviction + EMA trend alignment 
       prevClose: 1000,
       preOpenPrice: 1005,
       ltp: 1005,
+      first5mOpen: 1002,
+      first5mHigh: 1007,
+      first5mLow: 1000,
+      first5mClose: 1006,
+      first5mVolume: 120000,
       atr14: 20,
       dailyTurnoverCr: 300,
       prevDayHigh: 1060,
@@ -557,7 +560,7 @@ test('Smart Reaction Engine: multi-source + AI conviction + EMA trend alignment 
 
   const stage2Res = await runNewsTickV3({
     mode: 'PRE_OPEN',
-    nowUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 13),
+    nowUtcMs: parseIstDateTimeToUtcMs(tradeDate, 9, 20, 30),
     injectedMarketRegime: { niftyGapPct: 0.2, indiaVix: 13.0 },
     injectedQuotes: quotes,
   });

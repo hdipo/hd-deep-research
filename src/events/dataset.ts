@@ -13,7 +13,7 @@ export const DATASET_AUDIT_METADATA = {
   source: 'Audited NSE Historical Daily OHLCV (Yahoo Finance .NS Archive)',
   dateRangeLabel: 'Jan 2021 – Dec 2025',
   methodology:
-    'Chronological bar-by-bar execution (no look-ahead bias), split/bonus unadjusted historical NSE entry prices, 0.35% FY 2026-27 statutory cost/STT/DP/slippage, and 20% STCG tax.',
+    'Chronological bar-by-bar execution (no look-ahead bias), split/bonus unadjusted historical NSE entry prices, 0.45% FY 2026-27 statutory cost/STT/DP/slippage, and 20.8% STCG tax (20% + 4% cess).',
   totalEvents: 52,
 } as const;
 

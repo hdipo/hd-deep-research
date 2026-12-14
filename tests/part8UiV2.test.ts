@@ -41,8 +41,8 @@ test('8.2: Semantic colors map strictly (green=hold/target, red=SL/stop, yellow=
   assert.equal(getNewsUiV2StatusStyle('CLOSED_1515').semanticColor, 'blue');
 });
 
-test('8.3: Card level & rank formatters preserve Pending 09:12 and DATA NOT AVAILABLE (zero mock)', () => {
-  assert.equal(formatNewsCardLevelV2({ status: 'WATCHLIST' }, null), '09:12');
+test('8.3: Card level & rank formatters preserve Pending 09:20 and DATA NOT AVAILABLE (zero mock)', () => {
+  assert.equal(formatNewsCardLevelV2({ status: 'WATCHLIST' }, null), '09:20');
   assert.equal(formatNewsCardLevelV2({ status: 'PENDING' }, 1450.5), '₹1,451');
   assert.equal(formatNewsCardLevelV2({ status: 'PENDING' }, 425.5), '₹425.50');
   assert.equal(formatNewsCardLevelV2({ status: 'PENDING' }, null), 'DATA NOT AVAILABLE');

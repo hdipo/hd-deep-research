@@ -55,11 +55,14 @@ interface PlannerFormState {
   upperCircuitLocked: boolean;
   entryDayGapUpPct: string;
   avgDailyValueCr: string;
+  marketCapCr: string;
+  priceBandPct: string;
   aboveEma50: boolean;
   aboveEma200: boolean;
   rsi14: string;
   promoterPledgePct: string;
   netProfitPositive: boolean;
+  operatingCashflowPositive: boolean;
 
   // Buyback
   offerType: BuybackOfferType;
@@ -115,11 +118,14 @@ const PRESETS: Array<{
       upperCircuitLocked: false,
       entryDayGapUpPct: '1.8',
       avgDailyValueCr: '920',
+      marketCapCr: '1420000',
+      priceBandPct: '20',
       aboveEma50: true,
       aboveEma200: true,
       rsi14: '64.5',
       promoterPledgePct: '0.4',
       netProfitPositive: true,
+      operatingCashflowPositive: true,
       offerType: 'TENDER',
       buybackPrice: '4900',
       promoterParticipating: false,
@@ -156,23 +162,26 @@ const PRESETS: Array<{
       buyDate: '2026-06-09',
       recordOrExDate: '2026-06-30',
       tMinus1ExitDate: '2026-06-29',
-      entryPrice: '6180',
+      entryPrice: '4250',
       upperCircuitLocked: false,
       entryDayGapUpPct: '2.4',
       avgDailyValueCr: '420',
+      marketCapCr: '64000',
+      priceBandPct: '20',
       aboveEma50: true,
       aboveEma200: true,
       rsi14: '66.8',
       promoterPledgePct: '0',
       netProfitPositive: true,
+      operatingCashflowPositive: true,
       offerType: 'TENDER',
-      buybackPrice: '7500',
+      buybackPrice: '5200',
       promoterParticipating: false,
       sebiRetailQuotaApplicable: true,
       acceptanceRatioPct: '50',
-      preRecordPeakPrice: '6950',
-      lowestPreRecordPrice: '6040',
-      postRecordExitPrice: '6450',
+      preRecordPeakPrice: '4850',
+      lowestPreRecordPrice: '4150',
+      postRecordExitPrice: '4450',
       splitRatioLabel: '1:5',
       announcementVolumeMultiple: '2.5',
       closeInTop30PctRange: true,
@@ -180,11 +189,11 @@ const PRESETS: Array<{
       bonusRatioLabel: '1:1',
       roePct: '23',
       healthyFreeReserves: true,
-      high52W: '6420',
+      high52W: '4420',
       aboveEma20: true,
-      peakPriceBeforeExit: '6980',
-      lowestPriceBeforeExit: '6040',
-      tMinus1ExitPrice: '6845',
+      peakPriceBeforeExit: '4850',
+      lowestPriceBeforeExit: '4150',
+      tMinus1ExitPrice: '4725',
     },
   },
   {
@@ -205,11 +214,14 @@ const PRESETS: Array<{
       upperCircuitLocked: false,
       entryDayGapUpPct: '2.8',
       avgDailyValueCr: '410',
+      marketCapCr: '25000',
+      priceBandPct: '20',
       aboveEma50: true,
       aboveEma200: true,
       rsi14: '69.4',
       promoterPledgePct: '0',
       netProfitPositive: true,
+      operatingCashflowPositive: true,
       offerType: 'TENDER',
       buybackPrice: '2900',
       promoterParticipating: false,
@@ -250,11 +262,14 @@ const PRESETS: Array<{
       upperCircuitLocked: true,
       entryDayGapUpPct: '10.0',
       avgDailyValueCr: '2.1',
+      marketCapCr: '420',
+      priceBandPct: '5',
       aboveEma50: true,
       aboveEma200: false,
       rsi14: '84.5',
       promoterPledgePct: '22.0',
       netProfitPositive: false,
+      operatingCashflowPositive: false,
       offerType: 'OPEN_MARKET',
       buybackPrice: '370',
       promoterParticipating: true,
@@ -346,17 +361,21 @@ export const ScreenerCalculator: React.FC<ScreenerCalculatorProps> = ({
       upperCircuitLocked: form.upperCircuitLocked,
       entryDayGapUpPct: Number(form.entryDayGapUpPct) || 0,
       avgDailyValueCr: Number(form.avgDailyValueCr) || 0,
+      marketCapCr: Number(form.marketCapCr) || undefined,
+      priceBandPct: Number(form.priceBandPct) || undefined,
       aboveEma50: form.aboveEma50,
       aboveEma200: form.aboveEma200,
       rsi14: Number(form.rsi14) || 0,
       promoterPledgePct: Number(form.promoterPledgePct) || 0,
       netProfitPositive: form.netProfitPositive,
+      operatingCashflowPositive: form.operatingCashflowPositive,
 
       offerType: form.offerType,
       buybackPrice: Number(form.buybackPrice) || 0,
       promoterParticipating: form.promoterParticipating,
       sebiRetailQuotaApplicable: form.sebiRetailQuotaApplicable,
       acceptanceRatioPct: Number(form.acceptanceRatioPct) || 0,
+      estAcceptanceRatio: Number(form.acceptanceRatioPct) || 0,
       preRecordPeakPrice: Number(form.preRecordPeakPrice) || 0,
       lowestPreRecordPrice: Number(form.lowestPreRecordPrice) || entryPrice,
       postRecordExitPrice: Number(form.postRecordExitPrice) || entryPrice,
@@ -608,7 +627,8 @@ export const ScreenerCalculator: React.FC<ScreenerCalculatorProps> = ({
                     onChange={(e) => updateField('offerType', e.target.value as BuybackOfferType)}
                     className={`${inputCls} font-sans`}
                   >
-                    <option value="TENDER">Tender Offer (Allowed)</option>
+                    <option value="TENDER">Tender Offer (Confirmed)</option>
+                    <option value="UNKNOWN">Unconfirmed / Unknown (VERIFY)</option>
                     <option value="OPEN_MARKET">Open Market (SKIP)</option>
                   </select>
                 </div>
@@ -775,7 +795,7 @@ export const ScreenerCalculator: React.FC<ScreenerCalculatorProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className={labelCls}>Company ROE % (&gt; 15%)</label>
+                  <label className={labelCls}>Company ROE % (&gt;= 12%)</label>
                   <input
                     type="number"
                     step="0.1"
@@ -889,6 +909,26 @@ export const ScreenerCalculator: React.FC<ScreenerCalculatorProps> = ({
                   className={inputCls}
                 />
               </div>
+              <div>
+                <label className={labelCls}>MCap (₹ Cr)</label>
+                <input
+                  type="number"
+                  step="100"
+                  value={form.marketCapCr}
+                  onChange={(e) => updateField('marketCapCr', e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Band % (&gt;=10)</label>
+                <input
+                  type="number"
+                  step="5"
+                  value={form.priceBandPct}
+                  onChange={(e) => updateField('priceBandPct', e.target.value)}
+                  className={inputCls}
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs text-slate-700 dark:text-slate-300">
@@ -920,6 +960,15 @@ export const ScreenerCalculator: React.FC<ScreenerCalculatorProps> = ({
                 <span>Net Profit Positive</span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.operatingCashflowPositive}
+                  onChange={(e) => updateField('operatingCashflowPositive', e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                />
+                <span>Operating Cash Flow +ve</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer col-span-2">
                 <input
                   type="checkbox"
                   checked={form.upperCircuitLocked}
@@ -1176,7 +1225,7 @@ export const ScreenerCalculator: React.FC<ScreenerCalculatorProps> = ({
                       <span>{hi ? 'Expected Net Profit (Post-Tax)' : 'Expected Net Profit (Post-Tax)'}</span>
                     </span>
                     <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                      -0.35% Cost · -20% STCG
+                      -0.45% Cost · -20.8% STCG
                     </span>
                   </div>
                   {isPass ? (

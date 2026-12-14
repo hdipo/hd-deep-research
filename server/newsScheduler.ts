@@ -3,7 +3,9 @@ import {
   NEWS_DESK_CONFIG,
   getIstClock,
   getMorningNewsWindowUtc,
+  getPreviousTradingDay,
   isNseTradingDay,
+  maybeRefreshNseFnoSymbolsInBackground,
   parseIstDateTimeToUtcMs,
   resolveNewsTradeDate,
 } from './newsDeskConfig.ts';
@@ -18,6 +20,7 @@ import {
   apply0920DayRiskCapsV32,
   buildStoryHash,
   classifyVerifiedNewsV3,
+  computeDayRiskStateV3,
   computeLiveNewsLevelsV3,
   computeMorningIntradayLevelsV3,
   computeRankScoreV3,
@@ -52,6 +55,7 @@ import {
 import {
   fetchNseAsmGsmSymbols,
   fetchNsePreOpenIndicativePrice,
+  fetchNseSeriesAndCircuitBand,
 } from './newsQuantEngine.ts';
 import {
   getOfficialNifty500Map,
@@ -128,6 +132,11 @@ export interface InjectedQuoteSnapshot {
   prevClose?: number | null;
   preOpenPrice?: number | null;
   open0915Price?: number | null;
+  first5mOpen?: number | null;
+  first5mHigh?: number | null;
+  first5mLow?: number | null;
+  first5mClose?: number | null;
+  first5mVolume?: number | null;
   ltp?: number | null;
   atr14?: number | null;
   dailyTurnoverCr?: number | null;
@@ -144,6 +153,8 @@ export interface InjectedQuoteSnapshot {
   isAsmGsm?: boolean;
   isT2T?: boolean;
   isCircuitLocked?: boolean;
+  priceBandPct?: number | null;
+  surveillanceStale?: boolean;
 }
 
 export interface InjectedMarketRegime {
@@ -158,6 +169,7 @@ export interface NewsTickParams {
   injectedQuotes?: Record<string, InjectedQuoteSnapshot>;
   injected5mBars?: Record<string, Intraday5mIntervalBar[]>;
   injectedMarketRegime?: InjectedMarketRegime;
+  enforceFailClosedAiGate?: boolean;
 }
 
 export interface NewsTickSummary {
@@ -302,10 +314,11 @@ function deriveScoreBreakdown(params: {
         : 1.8;
   const earningsImpact = Math.min(3.0, baseEarnings + (hasStrongNumber ? 0.3 : 0) + (params.earningsImpactBoost ?? 0));
 
+  // v3.3: Neutral default 0.0 (no fake +1.2 score inflation); live NSE sectoral delta adds -0.5..+1.5
   const sectorTailwind =
     typeof params.sectorTailwindScore === 'number' && Number.isFinite(params.sectorTailwindScore)
       ? params.sectorTailwindScore
-      : 1.2;
+      : 0.0;
 
   return scoreVerifiedNewsV3({
     freshness,
@@ -464,12 +477,54 @@ async function fetchYahooChartRaw(
   return null;
 }
 
+let nseSectoralDeltaCache: { fetchedAtMs: number; byIndex: Map<string, number> } | null = null;
+const NSE_SECTORAL_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function mapSectorToNseIndexKey(sector?: string | null): string | null {
+  const s = String(sector || '').trim().toUpperCase();
+  if (!s) return null;
+  if (s.includes('IT') || s.includes('SOFTWARE') || s.includes('TECH')) return 'NIFTY IT';
+  if (s.includes('PSU BANK')) return 'NIFTY PSU BANK';
+  if (s.includes('BANK')) return 'NIFTY BANK';
+  if (s.includes('FINANC') || s.includes('NBFC') || s.includes('INSUR')) return 'NIFTY FINANCIAL SERVICES';
+  if (s.includes('PHARMA') || s.includes('HEALTH')) return 'NIFTY PHARMA';
+  if (s.includes('AUTO')) return 'NIFTY AUTO';
+  if (s.includes('FMCG') || s.includes('CONSUMER')) return 'NIFTY FMCG';
+  if (s.includes('METAL') || s.includes('MINING') || s.includes('STEEL')) return 'NIFTY METAL';
+  if (s.includes('REALTY') || s.includes('REAL ESTATE')) return 'NIFTY REALTY';
+  if (s.includes('OIL') || s.includes('GAS') || s.includes('PETRO')) return 'NIFTY OIL & GAS';
+  if (s.includes('ENERGY') || s.includes('POWER') || s.includes('UTILIT')) return 'NIFTY ENERGY';
+  if (s.includes('INFRA') || s.includes('CAPITAL GOODS') || s.includes('CONSTRUCT')) return 'NIFTY INFRASTRUCTURE';
+  if (s.includes('MEDIA') || s.includes('TELECOM')) return 'NIFTY MEDIA';
+  return null;
+}
+
+export function resolveSectorTailwindFromIndexDelta(
+  sector: string | null | undefined,
+  side: 'BUY' | 'SELL',
+  indexDeltaMap?: Map<string, number> | null
+): number {
+  if (!indexDeltaMap || indexDeltaMap.size === 0) return 0.0;
+  const key = mapSectorToNseIndexKey(sector);
+  if (!key) return 0.0;
+  const pct = indexDeltaMap.get(key);
+  if (typeof pct !== 'number' || !Number.isFinite(pct)) return 0.0;
+  const alignedPct = side === 'BUY' ? pct : -pct;
+  if (alignedPct >= 1.5) return 1.5;
+  if (alignedPct >= 0.75) return 1.0;
+  if (alignedPct >= 0.25) return 0.5;
+  if (alignedPct <= -0.75) return -0.5;
+  return 0.0;
+}
+
 async function fetchNseLiveIndicesSnapshot(): Promise<{
   niftyGapPct: number | null;
   indiaVix: number | null;
+  sectoralDelta: Map<string, number>;
 }> {
   const ua =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+  const sectoralDelta = new Map<string, number>();
   try {
     let cookieHeader = '';
     try {
@@ -499,7 +554,7 @@ async function fetchNseLiveIndicesSnapshot(): Promise<{
       },
       signal: AbortSignal.timeout(4500),
     });
-    if (!res.ok) return { niftyGapPct: null, indiaVix: null };
+    if (!res.ok) return { niftyGapPct: null, indiaVix: null, sectoralDelta };
     const json = (await res.json()) as {
       data?: Array<{
         index?: string;
@@ -511,6 +566,17 @@ async function fetchNseLiveIndicesSnapshot(): Promise<{
     };
     let niftyGapPct: number | null = null;
     let indiaVix: number | null = null;
+
+    for (const row of json.data || []) {
+      const idxName = String(row.index || '').trim().toUpperCase();
+      const pct = Number(row.percentChange);
+      if (idxName && Number.isFinite(pct)) {
+        sectoralDelta.set(idxName, Number(pct.toFixed(2)));
+      }
+    }
+    if (sectoralDelta.size > 0) {
+      nseSectoralDeltaCache = { fetchedAtMs: Date.now(), byIndex: sectoralDelta };
+    }
 
     const nifty = json.data?.find((row) => String(row.index || '').toUpperCase() === 'NIFTY 50');
     if (nifty) {
@@ -535,10 +601,18 @@ async function fetchNseLiveIndicesSnapshot(): Promise<{
       }
     }
 
-    return { niftyGapPct, indiaVix };
+    return { niftyGapPct, indiaVix, sectoralDelta };
   } catch {
-    return { niftyGapPct: null, indiaVix: null };
+    return { niftyGapPct: null, indiaVix: null, sectoralDelta };
   }
+}
+
+async function getCachedNseSectoralDelta(): Promise<Map<string, number>> {
+  if (nseSectoralDeltaCache && Date.now() - nseSectoralDeltaCache.fetchedAtMs < NSE_SECTORAL_CACHE_TTL_MS) {
+    return nseSectoralDeltaCache.byIndex;
+  }
+  const snap = await fetchNseLiveIndicesSnapshot();
+  return snap.sectoralDelta;
 }
 
 async function fetchLiveMarketRegime(nowUtcMs = Date.now()): Promise<InjectedMarketRegime> {
@@ -624,6 +698,7 @@ async function fetchLiveQuoteSnapshot(
     isPreOpenWindow?: boolean;
     newsTimeMs?: number;
     asmGsmSymbols?: Set<string>;
+    surveillanceStale?: boolean;
   }
 ): Promise<InjectedQuoteSnapshot | null> {
   const cleanSym = normalizeNewsSymbol(symbol);
@@ -631,13 +706,14 @@ async function fetchLiveQuoteSnapshot(
   const nowUtcMs = options?.nowUtcMs ?? Date.now();
   const todayIst = getIstClock(nowUtcMs).dateIso;
 
-  const [daily, intraday, preOpenRes, asmRes] = await Promise.all([
-    fetchYahooChartRaw(yahooSym, '2mo', '1d'),
+  const [daily, intraday, preOpenRes, asmRes, seriesInfo] = await Promise.all([
+    fetchYahooChartRaw(yahooSym, '6mo', '1d'),
     fetchYahooChartRaw(yahooSym, '1d', '5m'),
     options?.isPreOpenWindow
       ? fetchNsePreOpenIndicativePrice(cleanSym, 'NSE')
       : Promise.resolve(null),
     options?.asmGsmSymbols ? Promise.resolve(null) : fetchNseAsmGsmSymbols(),
+    fetchNseSeriesAndCircuitBand(cleanSym),
   ]);
 
   if (!daily?.quote?.close || !daily.quote.high || !daily.quote.low) return null;
@@ -699,7 +775,6 @@ async function fetchLiveQuoteSnapshot(
     todayIst
   );
   // CRITICAL IMMUTABILITY FIX: Compute ATR14 strictly from COMPLETED prior trading days ONLY
-  // (exclude today's still-forming live intraday candle so SL/Target NEVER drift mid-session!)
   const completedDaysForAtr = cleanDays.slice(0, prevDayIdx + 1);
   const atr14 = computeAtr14FromDaily(
     completedDaysForAtr.map((d) => d.h),
@@ -725,7 +800,6 @@ async function fetchLiveQuoteSnapshot(
   const regularPrice = Number(meta.regularMarketPrice);
   const ltp = Number.isFinite(regularPrice) && regularPrice > 0 ? regularPrice : null;
 
-  // NEVER fall back to daily.meta.chartPreviousClose (which is 2 MONTHS ago, not yesterday!)
   const safeMetaPrevClose =
     intraday?.meta && Number.isFinite(Number(intraday.meta.chartPreviousClose)) && Number(intraday.meta.chartPreviousClose) > 0
       ? Number(intraday.meta.chartPreviousClose)
@@ -746,37 +820,84 @@ async function fetchLiveQuoteSnapshot(
         ? reconciled.prevClose
         : prevDay.c;
 
-  // NEVER fake NSE pre-open equilibrium price with yesterday's Yahoo close during 09:12-09:14!
   const preOpenPrice = options?.isPreOpenWindow
     ? preOpenRes?.preOpenPrice ?? null
     : ltp;
 
   let open0915Price: number | null = null;
+  let first5mOpen: number | null = null;
+  let first5mHigh: number | null = null;
+  let first5mLow: number | null = null;
+  let first5mClose: number | null = null;
+  let first5mVolume: number | null = null;
   let priceAtNews: number | null = null;
+
+  const nowIst = getIstClock(nowUtcMs);
+  const first5mCompleted =
+    nowIst.dateIso > todayIst ||
+    (nowIst.dateIso === todayIst && nowIst.minutesOfDay >= NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN);
+
   if (intraday?.timestamp && intraday.quote?.open) {
     for (let i = 0; i < intraday.timestamp.length; i += 1) {
       const tsMs = intraday.timestamp[i] * 1000;
       const clock = getIstClock(tsMs);
       if (clock.dateIso !== todayIst) continue;
       const op = intraday.quote.open[i];
+      const hi = intraday.quote.high?.[i];
+      const lo = intraday.quote.low?.[i];
+      const cl = intraday.quote.close?.[i];
+      const vo = intraday.quote.volume?.[i];
+
       if (
         open0915Price === null &&
         clock.minutesOfDay >= 555 &&
-        clock.minutesOfDay <= 560 &&
+        clock.minutesOfDay < 560 &&
         typeof op === 'number' &&
         Number.isFinite(op) &&
         op > 0
       ) {
-        open0915Price = op;
+        open0915Price = Number(op.toFixed(2));
+        if (
+          first5mCompleted &&
+          typeof hi === 'number' &&
+          typeof lo === 'number' &&
+          typeof cl === 'number' &&
+          Number.isFinite(hi) &&
+          Number.isFinite(lo) &&
+          Number.isFinite(cl) &&
+          hi > 0 &&
+          lo > 0 &&
+          cl > 0
+        ) {
+          first5mOpen = Number(op.toFixed(2));
+          first5mHigh = Number(hi.toFixed(2));
+          first5mLow = Number(lo.toFixed(2));
+          first5mClose = Number(cl.toFixed(2));
+          first5mVolume = typeof vo === 'number' && Number.isFinite(vo) && vo >= 0 ? vo : null;
+        }
       }
       if (typeof options?.newsTimeMs === 'number' && tsMs <= options.newsTimeMs) {
-        const cl = intraday.quote.close?.[i];
         if (typeof cl === 'number' && Number.isFinite(cl) && cl > 0) {
           priceAtNews = cl;
         }
       }
     }
   }
+
+  // Morning news pre-news close resolution (P0 #6): if news arrived before prevDay market close,
+  // anchor priceAtNews to the daily close immediately preceding the news date; if after prevDay 15:30, prevClose.
+  if (priceAtNews === null && typeof options?.newsTimeMs === 'number' && Number.isFinite(options.newsTimeMs)) {
+    const newsClock = getIstClock(options.newsTimeMs);
+    if (newsClock.dateIso === prevDay.dateIst && newsClock.minutesOfDay < 15 * 60 + 30) {
+      priceAtNews = prevDayIdx >= 1 ? cleanDays[prevDayIdx - 1].c : prevClose;
+    } else if (newsClock.dateIso < prevDay.dateIst) {
+      const priorBar = [...completedDaysForAtr].reverse().find((d) => d.dateIst <= newsClock.dateIso);
+      priceAtNews = priorBar ? priorBar.c : prevClose;
+    } else {
+      priceAtNews = prevClose;
+    }
+  }
+
   // Immutable fallback if 5m 09:15 bar wasn't returned: use today's fixed official daily open (NEVER live LTP!)
   if (open0915Price === null) {
     if (lastDay.dateIst === todayIst && typeof lastDay.o === 'number' && lastDay.o > 0) {
@@ -794,20 +915,38 @@ async function fetchLiveQuoteSnapshot(
     }
   }
 
-  const avgVolSlice = cleanDays.slice(Math.max(0, prevDayIdx - 20), prevDayIdx);
+  // P1 Volume Surge Ratio Fix: compare 09:15–09:20 5m volume against expected 5m share (5% of 20D avg daily vol)
+  const avgVolSlice = cleanDays.slice(Math.max(0, prevDayIdx - 19), prevDayIdx + 1);
   const avgVol20 =
     avgVolSlice.reduce((acc, d) => acc + d.v, 0) / Math.max(1, avgVolSlice.length);
+  const expectedFirst5mVol = avgVol20 * NEWS_DESK_CONFIG.FIRST_5M_VOLUME_SHARE_RATIO;
   const volumeSurgeRatio =
-    avgVol20 > 0 && lastDay.v > 0 ? Number((lastDay.v / avgVol20).toFixed(2)) : null;
+    first5mVolume !== null && first5mVolume > 0 && expectedFirst5mVol > 0
+      ? Number((first5mVolume / expectedFirst5mVol).toFixed(2))
+      : null;
 
   const dayHigh = Number(meta.regularMarketDayHigh);
   const dayLow = Number(meta.regularMarketDayLow);
   const asmSet = options?.asmGsmSymbols ?? asmRes?.symbols ?? new Set<string>();
+  const surveillanceStale =
+    typeof options?.surveillanceStale === 'boolean'
+      ? options.surveillanceStale
+      : Boolean(asmRes?.stale);
 
-  // Real Yahoo technical trend & 5-day momentum (zero extra API calls — uses existing 2mo daily bars)
+  const upperHit =
+    seriesInfo.upperCircuit !== null &&
+    ((first5mHigh !== null && first5mHigh >= seriesInfo.upperCircuit - 0.05) ||
+      (ltp !== null && ltp >= seriesInfo.upperCircuit - 0.05));
+  const lowerHit =
+    seriesInfo.lowerCircuit !== null &&
+    ((first5mLow !== null && first5mLow <= seriesInfo.lowerCircuit + 0.05) ||
+      (ltp !== null && ltp <= seriesInfo.lowerCircuit + 0.05));
+  const isCircuitLocked = Boolean(preOpenRes?.isCircuitLocked || upperHit || lowerHit);
+
+  // Real Yahoo technical trend & 5-day momentum (6mo daily chart => true EMA50!)
   const completedCloses = cleanDays.slice(0, prevDayIdx + 1).map((d) => d.c);
   const ema20 = computeEmaFromCloses(completedCloses, 20);
-  const ema50 = computeEmaFromCloses(completedCloses, Math.min(50, completedCloses.length >= 30 ? 30 : 50));
+  const ema50 = computeEmaFromCloses(completedCloses, 50);
   const fiveDayAgoClose =
     prevDayIdx >= 5 ? cleanDays[prevDayIdx - 5]?.c ?? null : null;
   const ret5dPct =
@@ -818,8 +957,13 @@ async function fetchLiveQuoteSnapshot(
   return {
     symbol: cleanSym,
     prevClose,
-    preOpenPrice,
+    preOpenPrice: first5mOpen ?? open0915Price ?? preOpenPrice,
     open0915Price,
+    first5mOpen,
+    first5mHigh,
+    first5mLow,
+    first5mClose,
+    first5mVolume,
     ltp,
     atr14,
     dailyTurnoverCr,
@@ -833,9 +977,11 @@ async function fetchLiveQuoteSnapshot(
     ema20,
     ema50,
     ret5dPct,
-    isAsmGsm: asmSet.has(cleanSym),
-    isT2T: false,
-    isCircuitLocked: Boolean(preOpenRes?.isCircuitLocked),
+    isAsmGsm: asmSet.has(cleanSym) || seriesInfo.isSurveillance,
+    isT2T: seriesInfo.isT2t,
+    isCircuitLocked,
+    priceBandPct: seriesInfo.priceBandPct,
+    surveillanceStale,
   };
 }
 
@@ -845,8 +991,9 @@ async function fetchLive5mBars(symbol: string): Promise<Intraday5mIntervalBar[]>
   if (!intraday?.timestamp || !intraday.quote) return [];
 
   const bars: Intraday5mIntervalBar[] = [];
-  const { high = [], low = [], close = [] } = intraday.quote;
+  const { open = [], high = [], low = [], close = [] } = intraday.quote;
   for (let i = 0; i < intraday.timestamp.length; i += 1) {
+    const o = open[i];
     const h = high[i];
     const l = low[i];
     const c = close[i];
@@ -862,6 +1009,7 @@ async function fetchLive5mBars(symbol: string): Promise<Intraday5mIntervalBar[]>
     }
     bars.push({
       startUtcMs: intraday.timestamp[i] * 1000,
+      ...(typeof o === 'number' && Number.isFinite(o) && o > 0 ? { open: o } : {}),
       high: h,
       low: l,
       close: c,
@@ -934,13 +1082,15 @@ async function fetchOfficialNseCorporateFilings(nowUtcMs: number): Promise<Injec
 async function fetchOfficialBseCorporateFilings(nowUtcMs: number): Promise<InjectedNewsItem[]> {
   const out: InjectedNewsItem[] = [];
   const ist = getIstClock(nowUtcMs);
-  const ymd = ist.dateIso.replace(/-/g, '');
+  const todayYmd = ist.dateIso.replace(/-/g, '');
+  // P1 Fix: span previous trading day -> today so post-15:30 overnight BSE filings are never missed after midnight!
+  const prevYmd = getPreviousTradingDay(ist.dateIso).replace(/-/g, '');
   const ua =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
   const pageResults = await Promise.all(
     [1, 2, 3, 4, 5].map(async (pageNo) => {
       try {
-        const url = `https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w?pageno=${pageNo}&strCat=-1&strPrevDate=${ymd}&strScrip=&strSearch=P&strToDate=${ymd}&strType=C&subcategory=-1`;
+        const url = `https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w?pageno=${pageNo}&strCat=-1&strPrevDate=${prevYmd}&strScrip=&strSearch=P&strToDate=${todayYmd}&strType=C&subcategory=-1`;
         const res = await fetch(url, {
           headers: {
             'User-Agent': ua,
@@ -1071,6 +1221,7 @@ async function fetchDirectTier1FinancialRss(nowUtcMs: number): Promise<InjectedN
 
 async function fetchLiveVerifiedNewsFeed(nowUtcMs: number): Promise<InjectedNewsItem[]> {
   maybeRefreshOfficialNifty500InBackground().catch(() => undefined);
+  maybeRefreshNseFnoSymbolsInBackground();
   const items: InjectedNewsItem[] = [];
   const seenKey = new Set<string>();
   const pushUnique = (item: InjectedNewsItem) => {
@@ -1241,19 +1392,20 @@ export function resolveAutoTickMode(nowUtcMs: number): {
     return { mode: 'SKIPPED_NON_TRADING_DAY', stage: 'HOLIDAY_OR_WEEKEND' };
   }
 
-  // Pre-open window: 08:45–09:14 IST (Stage 1 08:45–09:10 -> Stage 2 09:12–09:14 Final Top-4 Lock)
-  if (m >= NEWS_DESK_CONFIG.MORNING_NEWS_CUTOFF_MIN && m < NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN) {
+  // Pre-open & Stage-2 09:20 Lock Window:
+  // 08:45–09:10 = STAGE1_SHORTLIST | 09:11–09:19 = WAIT_STAGE2_0920 (09:15–09:20 5m candle) | 09:20–09:23 = STAGE2_LOCK_0920
+  if (m >= NEWS_DESK_CONFIG.MORNING_NEWS_CUTOFF_MIN && m <= NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN) {
     if (m <= NEWS_DESK_CONFIG.STAGE1_DRAFT_END_MIN) {
       return { mode: 'PRE_OPEN', stage: 'STAGE1_SHORTLIST' };
     }
     if (m < NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN) {
-      return { mode: 'PRE_OPEN', stage: 'WAIT_STAGE2_0912' };
+      return { mode: 'PRE_OPEN', stage: 'WAIT_STAGE2_0920' };
     }
-    return { mode: 'PRE_OPEN', stage: 'STAGE2_LOCK_0912' };
+    return { mode: 'PRE_OPEN', stage: 'STAGE2_LOCK_0920' };
   }
 
-  // Live Market execution immediately at 09:15–15:29 IST (Zero 09:20 wait!)
-  if (m >= NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN && m < NEWS_DESK_CONFIG.NIGHT_INGEST_START_MIN) {
+  // Live Market execution: 09:24–15:29 IST (SL-Limit entry window 09:20–11:30, hard exit 15:15)
+  if (m > NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN && m < NEWS_DESK_CONFIG.NIGHT_INGEST_START_MIN) {
     return { mode: 'MARKET', stage: 'MARKET_EXECUTION' };
   }
 
@@ -1299,6 +1451,7 @@ async function resolveQuoteForSymbol(
     isPreOpenWindow?: boolean;
     newsTimeMs?: number;
     asmGsmSymbols?: Set<string>;
+    surveillanceStale?: boolean;
   }
 ): Promise<InjectedQuoteSnapshot | null> {
   const key = normalizeNewsSymbol(symbol);
@@ -1374,8 +1527,14 @@ function tryLockSingleCandidate(params: {
     isAsmGsm: quote.isAsmGsm,
     isT2t: quote.isT2T,
     isCircuitLocked: quote.isCircuitLocked,
+    priceBandPct: quote.priceBandPct ?? null,
+    surveillanceStale: quote.surveillanceStale,
     dayHigh: quote.dayHigh ?? null,
     dayLow: quote.dayLow ?? null,
+    first5mOpen: quote.first5mOpen ?? null,
+    first5mHigh: quote.first5mHigh ?? null,
+    first5mLow: quote.first5mLow ?? null,
+    first5mClose: quote.first5mClose ?? null,
   });
 
   if (!safety.passed || !safety.impactTag || !safety.liquidityTag) {
@@ -1386,6 +1545,10 @@ function tryLockSingleCandidate(params: {
     side: call.side,
     preOpenPrice: referencePrice,
     atr14: quote.atr14,
+    first5mOpen: quote.first5mOpen ?? null,
+    first5mHigh: quote.first5mHigh ?? null,
+    first5mLow: quote.first5mLow ?? null,
+    first5mClose: quote.first5mClose ?? null,
     prevDayHigh: quote.prevDayHigh ?? null,
     prevDayLow: quote.prevDayLow ?? null,
   });
@@ -1407,7 +1570,7 @@ function tryLockSingleCandidate(params: {
   const tenDayAtrVal = typeof safety.tenDayMoveAtr === 'number' ? safety.tenDayMoveAtr : 0;
   const slRiskPct = levels.entry > 0 ? (levels.risk / levels.entry) * 100 : 0;
 
-  // Anti-chase guard 1: Block buying stocks that ALREADY rallied >= 0.8x ATR over 10d AND gapped up >= 1.5% (exhaustion top trap)
+  // Anti-chase guard 1: Block buying stocks that ALREADY rallied >= 0.8x ATR over 10d AND gapped up >= 1.5%
   if (dirGapPct >= 1.5 && tenDayAtrVal >= 0.8) {
     return {
       passed: false,
@@ -1415,7 +1578,7 @@ function tryLockSingleCandidate(params: {
     };
   }
 
-  // Anti-whipsaw guard 2: Block ultra-tight SL (< 1.15%) on a meaningful gap (>= 1.2%) where opening 10-min pullback sweeps SL
+  // Anti-whipsaw guard 2: Block ultra-tight SL (< 1.15%) on a meaningful gap (>= 1.2%)
   if (Math.abs(gapPctVal) >= 1.2 && slRiskPct < 1.15) {
     return {
       passed: false,
@@ -1444,20 +1607,15 @@ function tryLockSingleCandidate(params: {
     ret5dPct: quote.ret5dPct ?? call.ret5dPct ?? null,
   });
 
-  const rangeLabel =
-    typeof levels.entryMin === 'number' && typeof levels.entryMax === 'number'
-      ? `Entry Range ₹${levels.entryMin}–₹${levels.entryMax}`
-      : `Entry ₹${levels.entry}`;
+  const limitPrice = call.side === 'BUY' ? (levels.entryMax ?? levels.entry) : (levels.entryMin ?? levels.entry);
+  const rangeLabel = `SL-Limit Trigger ₹${levels.entry} / Limit ₹${limitPrice}`;
 
   return {
     passed: true,
     rankScore,
     lockedPatch: {
       status: 'PENDING',
-      statusReason:
-        params.stage === 'STAGE2'
-          ? `09:14 Static Lock (${rangeLabel} · SL ₹${levels.sl} · Target ₹${levels.target})`
-          : `09:16 Fallback Static Lock (${rangeLabel} · SL ₹${levels.sl} · Target ₹${levels.target})`,
+      statusReason: `09:20 Static Lock (${rangeLabel} · SL ₹${levels.sl} · Target ₹${levels.target})`,
       impactTag: safety.impactTag,
       tag: safety.liquidityTag,
       qtyMultiplier: safety.qtyMultiplier,
@@ -1468,6 +1626,10 @@ function tryLockSingleCandidate(params: {
       target: levels.target,
       risk: levels.risk,
       rr: levels.rr,
+      limitRr: levels.limitRr ?? null,
+      costR: safety.costR ?? NEWS_DESK_CONFIG.COST_R_LIQUID,
+      ...(safety.surveillanceStale ? { surveillanceStale: true } : {}),
+      ...(typeof quote.first5mVolume === 'number' ? { first5mVolume: quote.first5mVolume } : {}),
       rankScore,
       ...(typeof trendAligned === 'boolean' ? { trendAligned } : {}),
       ...(typeof quote.ret5dPct === 'number' ? { ret5dPct: quote.ret5dPct } : {}),
@@ -1508,10 +1670,8 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
       if (modeRequested === 'NIGHT_INGEST') stage = 'NIGHT_WATCHLIST';
       else if (modeRequested === 'PRE_OPEN') {
         if (ist.minutesOfDay <= NEWS_DESK_CONFIG.STAGE1_DRAFT_END_MIN) stage = 'STAGE1_SHORTLIST';
-        else if (ist.minutesOfDay < NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN) stage = 'WAIT_STAGE2_0912';
-        else if (ist.minutesOfDay <= NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN) stage = 'STAGE2_LOCK_0912';
-        else if (ist.minutesOfDay < NEWS_DESK_CONFIG.FALLBACK_LOCK_MIN) stage = 'WAIT_FALLBACK_0916';
-        else stage = 'FALLBACK_AND_CLEANUP_0916';
+        else if (ist.minutesOfDay < NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN) stage = 'WAIT_STAGE2_0920';
+        else stage = 'STAGE2_LOCK_0920';
       } else if (modeRequested === 'MARKET') stage = 'MARKET_EXECUTION';
       else stage = 'AUDIT_1605';
     }
@@ -2014,7 +2174,7 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
         tag: 'LIQUID',
         qtyMultiplier: 1,
         status: 'WATCHLIST',
-        statusReason: `Watchlist me added — 09:14 IST par Top ${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} Final Static List (Entry Range, SL, Target) lock hogi.`,
+        statusReason: `Watchlist me added — 09:20 IST (09:15–09:20 5m candle) par Top ${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} SL-Limit Static List lock hogi.`,
         rank: NEWS_DESK_CONFIG.WATCHLIST_RANK,
         rankScore: 0,
         source: 'MORNING',
@@ -2195,7 +2355,7 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
           upsertNewsCallV3({
             ...c,
             status: 'DRAFT',
-            statusReason: 'Stage 1 shortlisted — awaiting 09:12 NSE pre-open equilibrium lock.',
+            statusReason: 'Stage 1 shortlisted — awaiting 09:20 IST (09:15–09:20 5m candle) SL-Limit lock.',
             updatedAt: nowIso,
           });
           summary.shortlisted += 1;
@@ -2230,15 +2390,10 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
       };
     }
 
-    // Wait minute 09:11 (NSE pre-open matching 09:10–09:12) or 09:15 (before 09:16 fallback): NEVER lock outside 09:12–09:14!
-    if (
-      m < NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN ||
-      (m > NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN && m < NEWS_DESK_CONFIG.FALLBACK_LOCK_MIN)
-    ) {
+    // Wait window 09:11–09:19 IST: NEVER lock before completed 09:15–09:20 5m candle!
+    if (m < NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN) {
       notes.push(
-        m < NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN
-          ? 'Waiting for 09:12 IST (NSE pre-open matching finishes at 09:12 — no lock before 09:12).'
-          : 'Stage 2 lock window closed at 09:14 — awaiting 09:16 fallback with 09:15 confirmed open.'
+        'Waiting for 09:20:05 IST (completed 09:15–09:20 5m candle required for v3.3 SL-Limit lock).'
       );
       recordNewsTickMetaV3(stage, nowUtcMs);
       return {
@@ -2254,361 +2409,315 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
       };
     }
 
-    // Stage 2 (STRICTLY 09:12–09:14 IST): Lock using NSE pre-open equilibrium price
-    if (m >= NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN && m <= NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN) {
-      const rawRegime = await resolveMarketRegime(params.injectedMarketRegime, nowUtcMs);
-      setMarketRegimeSnapshotV3(buildMarketRegimeSnapshot(rawRegime, nowUtcMs));
-
-      if (rawRegime.niftyGapPct === null || rawRegime.indiaVix === null) {
-        notes.push('Stage 2 skipped: Nifty pre-open gap or India VIX missing (NO-DEFAULT rule).');
-        recordNewsTickMetaV3(stage, nowUtcMs);
-        return {
-          ok: true,
-          modeRequested,
-          modeExecuted: effectiveMode,
-          stage,
-          tradeDate,
-          istTime: formatIstString(nowUtcMs),
-          skippedHoliday: false,
-          summary,
-          notes,
-        };
-      }
-
-      let drafts = morningCalls.filter((c) => c.status === 'DRAFT');
-      if (drafts.length === 0) {
-        const watchlists = morningCalls
-          .filter((c) => c.status === 'WATCHLIST')
-          .sort((a, b) => b.score - a.score)
-          .slice(0, NEWS_DESK_CONFIG.STAGE1_MAX_DRAFTS);
-        for (const w of watchlists) {
-          upsertNewsCallV3({ ...w, status: 'DRAFT', updatedAt: nowIso });
-        }
-        drafts = listCallsForTradeDateV3(tradeDate, 'MORNING').filter((c) => c.status === 'DRAFT');
-      }
-
-      const alreadyLocked = listCallsForTradeDateV3(tradeDate, 'MORNING').filter(
-        (c) => c.status === 'PENDING' || c.status === 'TRIGGERED'
-      );
-      const remainingSlots = Math.max(
-        0,
-        NEWS_DESK_CONFIG.MORNING_MAX_LOCKED - alreadyLocked.length
-      );
-
-      const passing: Array<{
-        call: NewsIntradayCall;
-        lockedPatch: Partial<NewsIntradayCall>;
-        rankScore: number;
-      }> = [];
-
-      const asmGsmSymbols = params.injectedQuotes
-        ? undefined
-        : (await fetchNseAsmGsmSymbols()).symbols;
-
-      let stage2LiquidityPassed = 0;
-      let stage2PricedInPassed = 0;
-
-      // Strict Stage 2 AI safety gate on live runs: verify any still-unverified draft before 09:12 lock
-      if (!params.injectedNews && !params.injectedQuotes && isAiNewsFilterAvailable()) {
-        const unverifiedDrafts = drafts.filter((d) => !d.aiVerified);
-        if (unverifiedDrafts.length > 0) {
-          const s2Reviews = await reviewNewsCandidatesWithAi(
-            unverifiedDrafts.map((u) => ({
-              id: u.id,
-              symbol: u.symbol,
-              companyName: u.companyName || u.symbol,
-              title: u.newsTitle,
-              source: u.newsSource,
-              ruleSide: u.side,
-              ruleCategory: u.category,
-            }))
-          );
-          for (const u of unverifiedDrafts) {
-            const rev = s2Reviews.get(u.id);
-            if (!rev) {
-              // If Gemini AI is temporarily unavailable or rate-limited (429/503), continue with strict deterministic filters
-              notes.push(`${u.symbol}: AI review unavailable (quota/network) — proceeding with deterministic 09:14 guards.`);
-              continue;
-            }
-            if (!rev.keep || !rev.isCorrectBeneficiary || rev.direction === 'NEUTRAL') {
-              moveUnlockedCallToRejectsV3(u.id, 'STAGE2', `AI_FILTER: ${rev.rejectReason}`, nowUtcMs);
-              summary.rejected += 1;
-              continue;
-            }
-            const nextSide = rev.direction === 'SELL' ? 'SELL' : 'BUY';
-            const sideCheck = validateSideEligibilityV3(u.symbol, nextSide);
-            if (!sideCheck.passed) {
-              moveUnlockedCallToRejectsV3(
-                u.id,
-                'STAGE2',
-                `AI_FILTER: ${sideCheck.rejectReason || 'SELL blocked on cash-only stock'}`,
-                nowUtcMs
-              );
-              summary.rejected += 1;
-              continue;
-            }
-            upsertNewsCallV3({
-              ...u,
-              side: nextSide,
-              aiVerified: true,
-              aiSummaryHinglish: rev.hinglishSummary || u.aiSummaryHinglish,
-              aiReactionLabel: rev.expectedReaction,
-              aiConvictionScore: rev.reactionConviction,
-              ...(rev.reactionReasonHinglish ? { aiReactionNote: rev.reactionReasonHinglish } : {}),
-              updatedAt: nowIso,
-            });
-          }
-          drafts = listCallsForTradeDateV3(tradeDate, 'MORNING').filter((c) => c.status === 'DRAFT');
-        }
-      }
-
-      for (const draft of drafts) {
-        const quote = await resolveQuoteForSymbol(draft.symbol, params.injectedQuotes, {
-          nowUtcMs,
-          isPreOpenWindow: true,
-          asmGsmSymbols,
-        });
-        // If preOpenPrice is explicitly missing at 09:12, defer DRAFT to 09:16 fallback
-        if (!quote || quote.preOpenPrice === null || quote.preOpenPrice === undefined) {
-          notes.push(`${draft.symbol}: pre-open price unavailable at 09:12 — deferred to 09:16 fallback.`);
-          continue;
-        }
-        const evalRes = tryLockSingleCandidate({
-          call: draft,
-          quote,
-          referencePrice: quote.preOpenPrice,
-          marketRegime: rawRegime,
-          stage: 'STAGE2',
-          nowUtcMs,
-        });
-        if (!evalRes.passed) {
-          if (
-            typeof quote.dailyTurnoverCr === 'number' &&
-            quote.dailyTurnoverCr >= NEWS_DESK_CONFIG.MIN_TURNOVER_SKIP_CR &&
-            !/^DATA_MISSING:|^SKIP: Missing required|Daily turnover/i.test(evalRes.reason)
-          ) {
-            stage2LiquidityPassed += 1;
-          }
-          moveUnlockedCallToRejectsV3(draft.id, 'STAGE2', evalRes.reason, nowUtcMs);
-          summary.rejected += 1;
-          summary.cleanedToRejects += 1;
-          continue;
-        }
-        stage2LiquidityPassed += 1;
-        stage2PricedInPassed += 1;
-        passing.push({
-          call: draft,
-          lockedPatch: evalRes.lockedPatch,
-          rankScore: evalRes.rankScore,
-        });
-      }
-
-      passing.sort((a, b) => b.rankScore - a.rankScore);
-
-      // Enforce Final 09:14 Static Top-4 cap AND Max 2 per sector in strict Smart Rank order
-      const universeMapStage2 = getOfficialNifty500Map();
-      const sectorCountStage2 = new Map<string, number>();
-      for (const existing of alreadyLocked) {
-        const sec = (existing.sector || universeMapStage2.get(existing.symbol)?.sector || '').trim().toUpperCase();
-        if (sec) sectorCountStage2.set(sec, (sectorCountStage2.get(sec) || 0) + 1);
-      }
-
-      const toLock: typeof passing = [];
-      const overflow: Array<{ item: (typeof passing)[number]; reason: string }> = [];
-      for (const item of passing) {
-        if (toLock.length >= remainingSlots) {
-          overflow.push({
-            item,
-            reason: `Ranked outside Final 09:14 Top-${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} static list cap`,
-          });
-          continue;
-        }
-        const sec = (item.call.sector || universeMapStage2.get(item.call.symbol)?.sector || '').trim().toUpperCase();
-        if (sec && (sectorCountStage2.get(sec) || 0) >= NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR) {
-          overflow.push({
-            item,
-            reason: `Sector cap reached (${sec}: max ${NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR} in 09:14 Final Top-${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED})`,
-          });
-          continue;
-        }
-        toLock.push(item);
-        if (sec) sectorCountStage2.set(sec, (sectorCountStage2.get(sec) || 0) + 1);
-      }
-
-      let nextRank = alreadyLocked.length + 1;
-      for (const item of toLock) {
-        upsertNewsCallV3({
-          ...item.call,
-          ...item.lockedPatch,
-          rank: nextRank,
-          updatedAt: nowIso,
-        });
-        nextRank += 1;
-        summary.locked += 1;
-      }
-
-      for (const extra of overflow) {
-        moveUnlockedCallToRejectsV3(extra.item.call.id, 'STAGE2', extra.reason, nowUtcMs);
-        summary.rejected += 1;
-        summary.cleanedToRejects += 1;
-      }
-
-      notes.push(
-        `Stage 2 (09:12–09:14): locked ${summary.locked} PENDING call(s), rejected ${summary.rejected}.`
-      );
-      recordNewsPipelineTelemetryV1({
-        tradeDate,
-        nowUtcMs,
-        isIngestRun: true,
-        pricedInPassed: stage2PricedInPassed,
-        liquidityPassed: stage2LiquidityPassed,
-      });
-      if (summary.locked > 0) {
-        recordDebugCounterDeltaV2({
-          tradeDate,
-          nowUtcMs,
-          callBaniDelta: summary.locked,
-        });
-      }
-      recordNewsTickMetaV3(stage, nowUtcMs);
-      return {
-        ok: true,
-        modeRequested,
-        modeExecuted: effectiveMode,
-        stage,
-        tradeDate,
-        istTime: formatIstString(nowUtcMs),
-        skippedHoliday: false,
-        summary,
-        notes,
-      };
-    }
-
-    // Fallback & 09:16 Cleanup (m >= 556)
+    // Stage 2 (STRICTLY 09:20–09:23 IST): Precision SL-Limit Static Lock from completed 09:15–09:20 5m candle
     const rawRegime = await resolveMarketRegime(params.injectedMarketRegime, nowUtcMs);
-    const prevRegime = getMarketRegimeSnapshotV3();
-    const effectiveRegime: InjectedMarketRegime = {
-      niftyGapPct: rawRegime.niftyGapPct ?? prevRegime.niftyGapPct,
-      indiaVix: rawRegime.indiaVix ?? prevRegime.indiaVix,
-    };
-    setMarketRegimeSnapshotV3(buildMarketRegimeSnapshot(effectiveRegime, nowUtcMs));
+    setMarketRegimeSnapshotV3(buildMarketRegimeSnapshot(rawRegime, nowUtcMs));
 
-    const currentMorning = listCallsForTradeDateV3(tradeDate, 'MORNING');
-    const alreadyLocked = currentMorning.filter(
+    const isFinalLockMinute = m >= NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN;
+
+    if (rawRegime.niftyGapPct === null || rawRegime.indiaVix === null) {
+      notes.push('Stage 2 (09:20) waiting: Nifty gap or India VIX missing (NO-DEFAULT rule).');
+      if (isFinalLockMinute) {
+        const stragglers = listCallsForTradeDateV3(tradeDate, 'MORNING').filter(
+          (c) => c.status === 'WATCHLIST' || c.status === 'DRAFT'
+        );
+        for (const s of stragglers) {
+          moveUnlockedCallToRejectsV3(
+            s.id,
+            'FALLBACK_0916',
+            '09:23 cleanup: Nifty gap / India VIX unavailable — unlocked draft rejected.',
+            nowUtcMs
+          );
+          summary.cleanedToRejects += 1;
+          summary.rejected += 1;
+        }
+      }
+      recordNewsTickMetaV3(stage, nowUtcMs);
+      return {
+        ok: true,
+        modeRequested,
+        modeExecuted: effectiveMode,
+        stage,
+        tradeDate,
+        istTime: formatIstString(nowUtcMs),
+        skippedHoliday: false,
+        summary,
+        notes,
+      };
+    }
+
+    let drafts = morningCalls.filter((c) => c.status === 'DRAFT');
+    if (drafts.length === 0) {
+      const watchlists = morningCalls
+        .filter((c) => c.status === 'WATCHLIST')
+        .sort((a, b) => b.score - a.score)
+        .slice(0, NEWS_DESK_CONFIG.STAGE1_MAX_DRAFTS);
+      for (const w of watchlists) {
+        upsertNewsCallV3({ ...w, status: 'DRAFT', updatedAt: nowIso });
+      }
+      drafts = listCallsForTradeDateV3(tradeDate, 'MORNING').filter((c) => c.status === 'DRAFT');
+    }
+
+    const alreadyLocked = listCallsForTradeDateV3(tradeDate, 'MORNING').filter(
       (c) => c.status !== 'WATCHLIST' && c.status !== 'DRAFT'
     );
-    let nextRank = alreadyLocked.length + 1;
-    const remainingDrafts = currentMorning
-      .filter((c) => c.status === 'DRAFT' || c.status === 'WATCHLIST')
-      .sort((a, b) => b.score - a.score);
+    const remainingSlots = Math.max(
+      0,
+      NEWS_DESK_CONFIG.MORNING_MAX_LOCKED - alreadyLocked.length
+    );
 
-    const fallbackCandidates: Array<{
+    const passing: Array<{
       call: NewsIntradayCall;
       lockedPatch: Partial<NewsIntradayCall>;
       rankScore: number;
     }> = [];
 
-    if (
-      effectiveRegime.niftyGapPct !== null &&
-      effectiveRegime.indiaVix !== null &&
-      nextRank <= NEWS_DESK_CONFIG.MORNING_MAX_LOCKED
-    ) {
-      const asmGsmSymbols = params.injectedQuotes
-        ? undefined
-        : (await fetchNseAsmGsmSymbols()).symbols;
-      for (const draft of remainingDrafts) {
-        const quote = await resolveQuoteForSymbol(draft.symbol, params.injectedQuotes, {
-          nowUtcMs,
-          isPreOpenWindow: false,
-          asmGsmSymbols,
-        });
-        const confirmedOpen = quote?.open0915Price ?? null;
-        const evalRes = tryLockSingleCandidate({
-          call: draft,
-          quote,
-          referencePrice: confirmedOpen,
-          marketRegime: effectiveRegime,
-          stage: 'FALLBACK_0916',
-          nowUtcMs,
-        });
-        if (!evalRes.passed) {
-          moveUnlockedCallToRejectsV3(draft.id, 'FALLBACK_0916', evalRes.reason, nowUtcMs);
-          summary.rejected += 1;
-          summary.cleanedToRejects += 1;
-          continue;
-        }
-        fallbackCandidates.push({
-          call: draft,
-          lockedPatch: evalRes.lockedPatch,
-          rankScore: evalRes.rankScore,
-        });
-      }
+    const asmRes = params.injectedQuotes ? null : await fetchNseAsmGsmSymbols();
+    const asmGsmSymbols = asmRes?.symbols;
+    const surveillanceStale = Boolean(asmRes?.stale);
+    const sectoralDeltaMap = params.injectedQuotes ? null : await getCachedNseSectoralDelta();
 
-      fallbackCandidates.sort((a, b) => b.rankScore - a.rankScore);
-      const slotsLeft = Math.max(0, NEWS_DESK_CONFIG.MORNING_MAX_LOCKED - alreadyLocked.length);
-      const universeMapFb = getOfficialNifty500Map();
-      const sectorCountFb = new Map<string, number>();
-      for (const existing of alreadyLocked) {
-        const sec = (existing.sector || universeMapFb.get(existing.symbol)?.sector || '').trim().toUpperCase();
-        if (sec) sectorCountFb.set(sec, (sectorCountFb.get(sec) || 0) + 1);
-      }
+    let stage2LiquidityPassed = 0;
+    let stage2PricedInPassed = 0;
 
-      let fbLocked = 0;
-      for (const item of fallbackCandidates) {
-        const sec = (item.call.sector || universeMapFb.get(item.call.symbol)?.sector || '').trim().toUpperCase();
-        if (fbLocked >= slotsLeft) {
-          moveUnlockedCallToRejectsV3(
-            item.call.id,
-            'FALLBACK_0916',
-            `Exceeded morning top-${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} static lock cap at 09:16 fallback`,
-            nowUtcMs
-          );
-          summary.rejected += 1;
-          summary.cleanedToRejects += 1;
-          continue;
+    // P0 Fail-Closed Gemini AI Gate on live runs (and when explicitly tested): NEVER lock unverified candidates via regex alone!
+    if (params.enforceFailClosedAiGate || (!params.injectedNews && !params.injectedQuotes)) {
+      const unverifiedDrafts = drafts.filter((d) => !d.aiVerified);
+      if (unverifiedDrafts.length > 0) {
+        const s2Reviews =
+          !params.enforceFailClosedAiGate && isAiNewsFilterAvailable()
+            ? await reviewNewsCandidatesWithAi(
+              unverifiedDrafts.map((u) => ({
+                id: u.id,
+                symbol: u.symbol,
+                companyName: u.companyName || u.symbol,
+                title: u.newsTitle,
+                source: u.newsSource,
+                ruleSide: u.side,
+                ruleCategory: u.category,
+              }))
+            )
+          : new Map();
+        for (const u of unverifiedDrafts) {
+          const rev = s2Reviews.get(u.id);
+          if (!rev) {
+            if (isFinalLockMinute) {
+              moveUnlockedCallToRejectsV3(
+                u.id,
+                'STAGE2',
+                'AI_UNVERIFIED: Gemini AI unavailable/rate-limited at 09:20 lock — fail-closed skip.',
+                nowUtcMs
+              );
+              summary.rejected += 1;
+              summary.cleanedToRejects += 1;
+            } else {
+              notes.push(`${u.symbol}: AI_UNVERIFIED (retrying before 09:23 cutoff — fail-closed hold).`);
+            }
+            continue;
+          }
+          if (!rev.keep || !rev.isCorrectBeneficiary || rev.direction === 'NEUTRAL') {
+            moveUnlockedCallToRejectsV3(u.id, 'STAGE2', `AI_FILTER: ${rev.rejectReason}`, nowUtcMs);
+            summary.rejected += 1;
+            continue;
+          }
+          const nextSide = rev.direction === 'SELL' ? 'SELL' : 'BUY';
+          const sideCheck = validateSideEligibilityV3(u.symbol, nextSide);
+          if (!sideCheck.passed) {
+            moveUnlockedCallToRejectsV3(
+              u.id,
+              'STAGE2',
+              `AI_FILTER: ${sideCheck.rejectReason || 'SELL blocked on cash-only stock'}`,
+              nowUtcMs
+            );
+            summary.rejected += 1;
+            continue;
+          }
+          upsertNewsCallV3({
+            ...u,
+            side: nextSide,
+            aiVerified: true,
+            aiSummaryHinglish: rev.hinglishSummary || u.aiSummaryHinglish,
+            aiReactionLabel: rev.expectedReaction,
+            aiConvictionScore: rev.reactionConviction,
+            ...(rev.reactionReasonHinglish ? { aiReactionNote: rev.reactionReasonHinglish } : {}),
+            updatedAt: nowIso,
+          });
         }
-        if (sec && (sectorCountFb.get(sec) || 0) >= NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR) {
-          moveUnlockedCallToRejectsV3(
-            item.call.id,
-            'FALLBACK_0916',
-            `Sector cap reached (${sec}: max ${NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR}) at 09:16 fallback`,
-            nowUtcMs
-          );
-          summary.rejected += 1;
-          summary.cleanedToRejects += 1;
-          continue;
-        }
-        upsertNewsCallV3({
-          ...item.call,
-          ...item.lockedPatch,
-          rank: nextRank,
-          updatedAt: nowIso,
-        });
-        if (sec) sectorCountFb.set(sec, (sectorCountFb.get(sec) || 0) + 1);
-        nextRank += 1;
-        fbLocked += 1;
-        summary.fallbackLocked += 1;
+        drafts = listCallsForTradeDateV3(tradeDate, 'MORNING').filter(
+          (c) => c.status === 'DRAFT' && Boolean(c.aiVerified)
+        );
       }
     }
 
-    // Mandatory 09:16 CLEANUP: move ALL remaining unlocked WATCHLIST/DRAFT to news_rejects & delete from news_intraday_calls
-    const stragglers = listCallsForTradeDateV3(tradeDate, 'MORNING').filter(
-      (c) => c.status === 'WATCHLIST' || c.status === 'DRAFT'
-    );
-    for (const s of stragglers) {
-      moveUnlockedCallToRejectsV3(
-        s.id,
-        'FALLBACK_0916',
-        '09:16 cleanup: call not locked in pre-open/fallback window',
-        nowUtcMs
-      );
-      summary.cleanedToRejects += 1;
+    const universeMapStage2 = getOfficialNifty500Map();
+    for (const draft of drafts) {
+      const newsMsParsed = Date.parse(draft.newsTime);
+      const quote = await resolveQuoteForSymbol(draft.symbol, params.injectedQuotes, {
+        nowUtcMs,
+        isPreOpenWindow: false,
+        newsTimeMs: Number.isFinite(newsMsParsed) ? newsMsParsed : undefined,
+        asmGsmSymbols,
+        surveillanceStale,
+      });
+
+      const has5mCandle =
+        quote &&
+        typeof quote.first5mHigh === 'number' &&
+        typeof quote.first5mLow === 'number' &&
+        Number.isFinite(quote.first5mHigh) &&
+        Number.isFinite(quote.first5mLow);
+      const refPrice = quote?.first5mOpen ?? quote?.open0915Price ?? quote?.preOpenPrice ?? null;
+
+      // Wait for completed 09:15–09:20 5m candle until 09:23 IST
+      if (!quote || refPrice === null || !has5mCandle) {
+        if (!isFinalLockMinute) {
+          notes.push(`${draft.symbol}: 09:15–09:20 5m candle settling — retrying before 09:23 IST.`);
+          continue;
+        }
+        moveUnlockedCallToRejectsV3(
+          draft.id,
+          'STAGE2',
+          'DATA_MISSING: Completed 09:15–09:20 5m candle unavailable by 09:23 IST',
+          nowUtcMs
+        );
+        summary.rejected += 1;
+        summary.cleanedToRejects += 1;
+        continue;
+      }
+
+      // Apply live NSE sectoral tailwind delta (-0.5..+1.5) onto score breakdown at 09:20 lock
+      let evalCall = draft;
+      if (sectoralDeltaMap && sectoralDeltaMap.size > 0 && draft.scoreBreakdown) {
+        const secName = draft.sector || universeMapStage2.get(draft.symbol)?.sector;
+        const liveTailwind = resolveSectorTailwindFromIndexDelta(secName, draft.side, sectoralDeltaMap);
+        if (liveTailwind !== draft.scoreBreakdown.sectorTailwind) {
+          const rescored = scoreVerifiedNewsV3({
+            freshness: draft.scoreBreakdown.freshness,
+            surprise: draft.scoreBreakdown.surprise,
+            earningsImpact: draft.scoreBreakdown.earningsImpact,
+            sectorTailwind: liveTailwind,
+          });
+          evalCall = {
+            ...draft,
+            score: rescored.breakdown.total,
+            scoreBreakdown: rescored.breakdown,
+          };
+        }
+      }
+
+      const evalRes = tryLockSingleCandidate({
+        call: evalCall,
+        quote,
+        referencePrice: refPrice,
+        marketRegime: rawRegime,
+        stage: 'STAGE2',
+        nowUtcMs,
+      });
+      if (!evalRes.passed) {
+        if (
+          typeof quote.dailyTurnoverCr === 'number' &&
+          quote.dailyTurnoverCr >= NEWS_DESK_CONFIG.MIN_TURNOVER_SKIP_CR &&
+          !/^DATA_MISSING:|^SKIP: Missing required|Daily turnover/i.test(evalRes.reason)
+        ) {
+          stage2LiquidityPassed += 1;
+        }
+        moveUnlockedCallToRejectsV3(draft.id, 'STAGE2', evalRes.reason, nowUtcMs);
+        summary.rejected += 1;
+        summary.cleanedToRejects += 1;
+        continue;
+      }
+      stage2LiquidityPassed += 1;
+      stage2PricedInPassed += 1;
+      passing.push({
+        call: evalCall,
+        lockedPatch: evalRes.lockedPatch,
+        rankScore: evalRes.rankScore,
+      });
+    }
+
+    passing.sort((a, b) => b.rankScore - a.rankScore);
+
+    // Enforce Final 09:20 Static Top-4 cap AND Max 2 per sector in strict Smart Rank order
+    const sectorCountStage2 = new Map<string, number>();
+    for (const existing of alreadyLocked) {
+      const sec = (existing.sector || universeMapStage2.get(existing.symbol)?.sector || '').trim().toUpperCase();
+      if (sec) sectorCountStage2.set(sec, (sectorCountStage2.get(sec) || 0) + 1);
+    }
+
+    const toLock: typeof passing = [];
+    const overflow: Array<{ item: (typeof passing)[number]; reason: string }> = [];
+    for (const item of passing) {
+      if (toLock.length >= remainingSlots) {
+        overflow.push({
+          item,
+          reason: `Ranked outside Final 09:20 Top-${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} static list cap`,
+        });
+        continue;
+      }
+      const sec = (item.call.sector || universeMapStage2.get(item.call.symbol)?.sector || '').trim().toUpperCase();
+      if (sec && (sectorCountStage2.get(sec) || 0) >= NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR) {
+        overflow.push({
+          item,
+          reason: `Sector cap reached (${sec}: max ${NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR} in 09:20 Final Top-${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED})`,
+        });
+        continue;
+      }
+      toLock.push(item);
+      if (sec) sectorCountStage2.set(sec, (sectorCountStage2.get(sec) || 0) + 1);
+    }
+
+    let nextRank = alreadyLocked.length + 1;
+    for (const item of toLock) {
+      upsertNewsCallV3({
+        ...item.call,
+        ...item.lockedPatch,
+        rank: nextRank,
+        updatedAt: nowIso,
+      });
+      nextRank += 1;
+      summary.locked += 1;
+    }
+
+    for (const extra of overflow) {
+      moveUnlockedCallToRejectsV3(extra.item.call.id, 'STAGE2', extra.reason, nowUtcMs);
       summary.rejected += 1;
+      summary.cleanedToRejects += 1;
+    }
+
+    // Mandatory 09:23 CLEANUP: move ALL remaining unlocked WATCHLIST/DRAFT to news_rejects
+    if (isFinalLockMinute) {
+      const stragglers = listCallsForTradeDateV3(tradeDate, 'MORNING').filter(
+        (c) => c.status === 'WATCHLIST' || c.status === 'DRAFT'
+      );
+      for (const s of stragglers) {
+        moveUnlockedCallToRejectsV3(
+          s.id,
+          'FALLBACK_0916',
+          '09:23 cleanup: call not locked in 09:20–09:23 SL-Limit lock window',
+          nowUtcMs
+        );
+        summary.cleanedToRejects += 1;
+        summary.rejected += 1;
+      }
     }
 
     notes.push(
-      `09:16 fallback + cleanup: locked ${summary.fallbackLocked}, cleaned ${summary.cleanedToRejects} unlocked calls to news_rejects.`
+      `Stage 2 (09:20–09:23): locked ${summary.locked} SL-Limit PENDING call(s), rejected ${summary.rejected}.`
     );
+    recordNewsPipelineTelemetryV1({
+      tradeDate,
+      nowUtcMs,
+      isIngestRun: true,
+      pricedInPassed: stage2PricedInPassed,
+      liquidityPassed: stage2LiquidityPassed,
+    });
+    if (summary.locked > 0) {
+      recordDebugCounterDeltaV2({
+        tradeDate,
+        nowUtcMs,
+        callBaniDelta: summary.locked,
+      });
+    }
     recordNewsTickMetaV3(stage, nowUtcMs);
     return {
       ok: true,
@@ -2648,253 +2757,29 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
       );
     }
 
-    // Cold-start / 09:15 confirmed-open fallback recovery:
-    // If any overnight/deferred WATCHLIST or DRAFT candidates remain during live market hours
-    // (either because server slept through 09:12–09:14 OR because NSE pre-open feed was delayed
-    // for a stock like APLAPOLLO) and Final Top-4 still has open slots, lock them cleanly using
-    // today's fixed 09:15 NSE open (never live moving LTP).
-    const alreadyLockedToday = listCallsForTradeDateV3(tradeDate, 'MORNING').filter(
-      (c) => c.status !== 'WATCHLIST' && c.status !== 'DRAFT'
-    );
-    const todayUnlockedCandidates = listCallsForTradeDateV3(tradeDate, 'MORNING').filter(
-      (c) => c.status === 'WATCHLIST' || c.status === 'DRAFT'
-    );
-    const remainingSlotsRec = Math.max(
-      0,
-      NEWS_DESK_CONFIG.MORNING_MAX_LOCKED - alreadyLockedToday.length
-    );
-    const canRecoverQuotes =
-      !params.injectedQuotes ||
-      todayUnlockedCandidates.some((c) => Boolean(params.injectedQuotes?.[c.symbol]));
-
-    // During 09:15–09:19 IST on live runs, Yahoo/NSE 09:15 open & Nifty gap can take 15–90s to settle.
-    // Never delete today's deferred candidates to rejects during this 5-minute grace window if their
-    // 09:15 open quote or Nifty regime hasn't published yet — retry cleanly on the next 1m tick!
-    const isLiveOpenGraceWindow =
-      !params.injectedQuotes &&
-      m >= NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN &&
-      m < NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN + 5;
-    let deferredForLiveOpenFeed = false;
-
-    if (
-      remainingSlotsRec > 0 &&
-      todayUnlockedCandidates.length > 0 &&
-      m < NEWS_DESK_CONFIG.HARD_EXIT_MIN - 5 &&
-      canRecoverQuotes
-    ) {
-      const recoveryRegime = await resolveMarketRegime(params.injectedMarketRegime, nowUtcMs);
-      setMarketRegimeSnapshotV3(buildMarketRegimeSnapshot(recoveryRegime, nowUtcMs));
-
-      const regimeReady =
-        recoveryRegime.niftyGapPct !== null && recoveryRegime.indiaVix !== null;
-
-      if (!regimeReady && isLiveOpenGraceWindow) {
-        deferredForLiveOpenFeed = true;
-        notes.push(
-          '09:15–09:19 grace: Nifty 09:15 open gap / India VIX still settling — keeping deferred morning candidates for 1m retry.'
-        );
-      } else {
-        const asmGsmSymbols = params.injectedQuotes
-          ? undefined
-          : (await fetchNseAsmGsmSymbols()).symbols;
-
-        let recoveryDrafts = [...todayUnlockedCandidates]
-          .sort((a, b) => b.score - a.score)
-          .slice(0, NEWS_DESK_CONFIG.STAGE1_MAX_DRAFTS);
-
-        // AI verify any unverified candidates before recovery lock (live runs only)
-        if (!params.injectedNews && !params.injectedQuotes && isAiNewsFilterAvailable()) {
-          const unverified = recoveryDrafts.filter((d) => !d.aiVerified);
-          if (unverified.length > 0) {
-            const reviews = await reviewNewsCandidatesWithAi(
-              unverified.map((u) => ({
-                id: u.id,
-                symbol: u.symbol,
-                companyName: u.companyName || u.symbol,
-                title: u.newsTitle,
-                source: u.newsSource,
-                ruleSide: u.side,
-                ruleCategory: u.category,
-              }))
-            );
-            for (const u of unverified) {
-              const rev = reviews.get(u.id);
-              if (!rev) continue;
-              if (!rev.keep || !rev.isCorrectBeneficiary || rev.direction === 'NEUTRAL') {
-                moveUnlockedCallToRejectsV3(u.id, 'STAGE2', `AI_FILTER: ${rev.rejectReason}`, nowUtcMs);
-                summary.rejected += 1;
-                continue;
-              }
-              const nextSide = rev.direction === 'SELL' ? 'SELL' : 'BUY';
-              const sideCheck = validateSideEligibilityV3(u.symbol, nextSide);
-              if (!sideCheck.passed) {
-                moveUnlockedCallToRejectsV3(
-                  u.id,
-                  'STAGE2',
-                  `AI_FILTER: ${sideCheck.rejectReason || 'SELL blocked on cash-only stock'}`,
-                  nowUtcMs
-                );
-                summary.rejected += 1;
-                continue;
-              }
-              upsertNewsCallV3({
-                ...u,
-                side: nextSide,
-                aiVerified: true,
-                aiSummaryHinglish: rev.hinglishSummary || u.aiSummaryHinglish,
-                aiReactionLabel: rev.expectedReaction,
-                aiConvictionScore: rev.reactionConviction,
-                ...(rev.reactionReasonHinglish ? { aiReactionNote: rev.reactionReasonHinglish } : {}),
-                updatedAt: nowIso,
-              });
-            }
-            recoveryDrafts = listCallsForTradeDateV3(tradeDate, 'MORNING')
-              .filter((c) => c.status === 'WATCHLIST' || c.status === 'DRAFT')
-              .sort((a, b) => b.score - a.score)
-              .slice(0, NEWS_DESK_CONFIG.STAGE1_MAX_DRAFTS);
-          }
-        }
-
-        const recoveryPassing: Array<{
-          call: NewsIntradayCall;
-          lockedPatch: Partial<NewsIntradayCall>;
-          rankScore: number;
-        }> = [];
-
-        for (const cand of recoveryDrafts) {
-          const quote = await resolveQuoteForSymbol(cand.symbol, params.injectedQuotes, {
-            nowUtcMs,
-            isPreOpenWindow: false,
-            asmGsmSymbols,
-          });
-          // Strictly use fixed 09:15 official open (NEVER fall back to live moving LTP during market hours!)
-          const refPrice = quote?.open0915Price ?? null;
-          if (!quote || refPrice === null || !Number.isFinite(refPrice) || refPrice <= 0) {
-            if (isLiveOpenGraceWindow) {
-              deferredForLiveOpenFeed = true;
-              notes.push(
-                `${cand.symbol}: 09:15 open price not published yet during 09:15–09:19 grace — retrying next minute.`
-              );
-            }
-            continue;
-          }
-          const evalRes = tryLockSingleCandidate({
-            call: cand,
-            quote,
-            referencePrice: refPrice,
-            marketRegime: recoveryRegime,
-            stage: 'STAGE2',
-            nowUtcMs,
-          });
-          if (!evalRes.passed) {
-            moveUnlockedCallToRejectsV3(cand.id, 'STAGE2', evalRes.reason, nowUtcMs);
-            summary.rejected += 1;
-            summary.cleanedToRejects += 1;
-            continue;
-          }
-          recoveryPassing.push({
-            call: cand,
-            lockedPatch: evalRes.lockedPatch,
-            rankScore: evalRes.rankScore,
-          });
-        }
-
-        recoveryPassing.sort((a, b) => b.rankScore - a.rankScore);
-        const universeMapRec = getOfficialNifty500Map();
-        const sectorCountRec = new Map<string, number>();
-        for (const existing of alreadyLockedToday) {
-          const sec = (
-            existing.sector ||
-            universeMapRec.get(existing.symbol)?.sector ||
-            ''
-          )
-            .trim()
-            .toUpperCase();
-          if (sec) sectorCountRec.set(sec, (sectorCountRec.get(sec) || 0) + 1);
-        }
-        let recRank = alreadyLockedToday.length + 1;
-        for (const item of recoveryPassing) {
-          if (recRank > NEWS_DESK_CONFIG.MORNING_MAX_LOCKED) {
-            moveUnlockedCallToRejectsV3(
-              item.call.id,
-              'STAGE2',
-              `Ranked outside Final 09:14 Top-${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} static list cap`,
-              nowUtcMs
-            );
-            summary.rejected += 1;
-            summary.cleanedToRejects += 1;
-            continue;
-          }
-          const sec = (
-            item.call.sector ||
-            universeMapRec.get(item.call.symbol)?.sector ||
-            ''
-          )
-            .trim()
-            .toUpperCase();
-          if (sec && (sectorCountRec.get(sec) || 0) >= NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR) {
-            moveUnlockedCallToRejectsV3(
-              item.call.id,
-              'STAGE2',
-              `Sector cap reached (${sec}: max ${NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR} in 09:14 Final Top-${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED})`,
-              nowUtcMs
-            );
-            summary.rejected += 1;
-            summary.cleanedToRejects += 1;
-            continue;
-          }
-          upsertNewsCallV3({
-            ...item.call,
-            ...item.lockedPatch,
-            rank: recRank,
-            updatedAt: nowIso,
-          });
-          if (sec) sectorCountRec.set(sec, (sectorCountRec.get(sec) || 0) + 1);
-          recRank += 1;
-          summary.locked += 1;
-        }
-
-        if (summary.locked > 0) {
-          notes.push(
-            `Cold-start / 09:15 fallback recovery: locked ${summary.locked} Final Top-${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} static call(s) using today's 09:15 NSE open.`
-          );
-        }
-      }
-    }
-
-    // Safeguard cleanup: move any leftover unlocked WATCHLIST/DRAFT calls to news_rejects so cards
-    // never stay stuck showing Entry/SL/Target "Pending" all day — EXCEPT preserve today's candidates
-    // during the 09:15–09:19 live open grace window while Yahoo/NSE 09:15 open quotes are settling!
-    const lockedCountAfterRecovery = listCallsForTradeDateV3(tradeDate, 'MORNING').filter(
-      (c) => c.status !== 'WATCHLIST' && c.status !== 'DRAFT'
-    ).length;
-    const preserveTodayForGrace =
-      isLiveOpenGraceWindow &&
-      deferredForLiveOpenFeed &&
-      lockedCountAfterRecovery < NEWS_DESK_CONFIG.MORNING_MAX_LOCKED;
-
-    const missedPreOpenStragglers = listAllCallsV3().filter(
+    // After 09:23 IST, move any remaining unlocked WATCHLIST/DRAFT items strictly to news_rejects (v3.3 no late locking)
+    const missedLockStragglers = listAllCallsV3().filter(
       (c) =>
         c.source === 'MORNING' &&
-        (preserveTodayForGrace ? c.tradeDate < tradeDate : c.tradeDate <= tradeDate) &&
+        c.tradeDate <= tradeDate &&
         (c.status === 'WATCHLIST' || c.status === 'DRAFT')
     );
-    for (const s of missedPreOpenStragglers) {
+    for (const s of missedLockStragglers) {
       const missedReason =
         s.tradeDate === tradeDate
-          ? '09:12–09:16 pre-open lock window miss hui (server sleep tha) — late entry blocked (v3.2).'
+          ? '09:23 cleanup: 09:20–09:23 SL-Limit lock window elapsed — late entry blocked (v3.3).'
           : `Previous trade date (${s.tradeDate}) unlocked watchlist auto-cleaned.`;
       moveUnlockedCallToRejectsV3(s.id, 'FALLBACK_0916', missedReason, nowUtcMs);
       summary.cleanedToRejects += 1;
       summary.rejected += 1;
     }
-    if (missedPreOpenStragglers.length > 0) {
+    if (missedLockStragglers.length > 0) {
       notes.push(
-        `Cleaned ${missedPreOpenStragglers.length} unlocked WATCHLIST/DRAFT call(s) whose 09:12–09:16 lock window elapsed.`
+        `Cleaned ${missedLockStragglers.length} unlocked WATCHLIST/DRAFT call(s) after 09:23 IST lock cutoff.`
       );
     }
 
-    // Refresh market regime snapshot during live market if 09:12 check never ran today
+    // Refresh market regime snapshot during live market if 09:20 check never ran today
     const existingRegime = getMarketRegimeSnapshotV3();
     const regimeCheckedDate = existingRegime?.checkedAt
       ? getIstClock(Date.parse(existingRegime.checkedAt)).dateIso
@@ -2909,7 +2794,7 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
       }
     }
 
-    // Step A (v3.2): Single-shot 09:20:00 IST entry check with rank-ordered day risk caps + post-fill monitoring
+    // Step A (v3.3): 09:20–11:30 SL-Limit trigger + Server-enforced STOP FOR TODAY Kill Switch + No-Lookahead Execution
     const todayAllCalls = listCallsForTradeDateV3(tradeDate);
     const pendingCalls = todayAllCalls
       .filter((c) => c.status === 'PENDING')
@@ -2928,7 +2813,38 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
         qtyMultiplier: c.qtyMultiplier,
       }));
 
-    if (pendingCalls.length > 0) {
+    // P0 Server-Enforced STOP FOR TODAY Kill Switch:
+    // If today's decided trades already breached daily SL or Net R kill-switch, immediately cancel all PENDING calls!
+    const initialDayRisk = computeDayRiskStateV3(todayAllCalls);
+    if (pendingCalls.length > 0 && initialDayRisk.stopForToday) {
+      const ksReason = `SKIPPED_KILL_SWITCH: ${initialDayRisk.stopReason || 'Daily loss/SL limit reached — fresh entries blocked.'}`;
+      for (const call of pendingCalls) {
+        upsertNewsCallV3({
+          ...call,
+          status: 'SKIPPED_KILL_SWITCH',
+          statusReason: ksReason,
+          exitTime: nowIso,
+          exitPrice: call.liveLtp ?? null,
+          updatedAt: nowIso,
+        });
+        summary.updatedExecution += 1;
+        recordWaitItemV2({
+          tradeDate: call.tradeDate,
+          symbol: call.symbol,
+          companyName: call.companyName,
+          side: call.side,
+          news: call.newsTitle,
+          newsSource: call.newsSource,
+          newsTime: call.newsTime,
+          filterTime: call.filterTime,
+          stage: 'ENTRY_WINDOW',
+          rawReason: ksReason,
+          score: call.score,
+          nowUtcMs,
+        });
+      }
+      notes.push(`Kill switch active (${initialDayRisk.stopReason}) — skipped ${pendingCalls.length} PENDING call(s).`);
+    } else if (pendingCalls.length > 0) {
       const universeMap = getOfficialNifty500Map();
       const pendingCandidates: DayCapCandidateInputV32[] = [];
       const pendingLtpById = new Map<string, number>();
@@ -2975,8 +2891,39 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
         const bars5m = pendingBarsById.get(call.id) ?? [];
         const resolvedSector = call.sector || universeMap.get(call.symbol)?.sector;
 
-        // If newly TRIGGERED inside Static Entry Range, immediately evaluate post-trigger bars on this tick
-        // so same-bar/subsequent SL, Target, or 15:15 exit resolves without delay.
+        // Re-check Kill Switch dynamically in case an earlier rank in this same tick hit SL_HIT
+        const liveDayRisk = computeDayRiskStateV3(listCallsForTradeDateV3(tradeDate));
+        if (liveDayRisk.stopForToday) {
+          const ksReason = `SKIPPED_KILL_SWITCH: ${liveDayRisk.stopReason || 'Daily loss/SL limit reached.'}`;
+          upsertNewsCallV3({
+            ...call,
+            ...(resolvedSector ? { sector: resolvedSector } : {}),
+            status: 'SKIPPED_KILL_SWITCH',
+            statusReason: ksReason,
+            liveLtp: typeof ltp === 'number' && Number.isFinite(ltp) && ltp > 0 ? ltp : call.liveLtp,
+            exitTime: nowIso,
+            exitPrice: ltp ?? call.liveLtp ?? null,
+            updatedAt: nowIso,
+          });
+          summary.updatedExecution += 1;
+          recordWaitItemV2({
+            tradeDate: call.tradeDate,
+            symbol: call.symbol,
+            companyName: call.companyName,
+            side: call.side,
+            news: call.newsTitle,
+            newsSource: call.newsSource,
+            newsTime: call.newsTime,
+            filterTime: call.filterTime,
+            stage: 'ENTRY_WINDOW',
+            rawReason: ksReason,
+            score: call.score,
+            nowUtcMs,
+          });
+          continue;
+        }
+
+        // If newly TRIGGERED inside SL-Limit range, evaluate post-trigger bars with strict no-lookahead rule
         let finalStep = step;
         if (step.status === 'TRIGGERED') {
           const triggeredCandidate: NewsIntradayCall = {
@@ -3015,7 +2962,6 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
           ltp !== call.liveLtp;
 
         if (changed || ltpChanged) {
-          // Static 09:14 Lock Guarantee: preserve immutable entry/entryMin/entryMax/sl/target/risk/rr
           upsertNewsCallV3({
             ...call,
             ...(resolvedSector ? { sector: resolvedSector } : {}),
@@ -3601,7 +3547,7 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
       upsertNewsCallV3({
         ...call,
         status: 'OUT_OF_RANGE',
-        statusReason: 'Audit 16:05: Static Entry Range (09:15–15:15) poore session touch nahi hui.',
+        statusReason: 'Audit 16:05: SL-Limit Entry Window (09:20–11:30 IST) me trigger nahi hua.',
         exitTime: nowIso,
         outcome: null,
         updatedAt: nowIso,
@@ -3616,7 +3562,7 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
         newsTime: call.newsTime,
         filterTime: call.filterTime,
         stage: 'ENTRY_WINDOW',
-        rawReason: 'Audit 16:05: Static Entry Range (09:15–15:15) poore session touch nahi hui.',
+        rawReason: 'Audit 16:05: SL-Limit Entry Window (09:20–11:30 IST) me trigger nahi hua.',
         score: call.score,
         nowUtcMs,
       });

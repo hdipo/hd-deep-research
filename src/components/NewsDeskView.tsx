@@ -11,6 +11,7 @@ import {
   Clock,
   Cloud,
   CloudOff,
+  Copy,
   ExternalLink,
   FileDown,
   FileText,
@@ -109,7 +110,7 @@ const DEFAULT_RISK_PCT = NEWS_DESK_CONFIG.DEFAULT_RISK_PCT;
 const MAX_RISK_PCT = NEWS_DESK_CONFIG.MAX_RISK_PCT;
 
 const EXECUTION_NOTE =
-  '09:14 par Static Entry Range, SL aur Target lock hote hain. 09:15 IST market open par range me entry milte hi static SL-M aur Target (1.6R) dono saath lagao.';
+  '09:20:05 IST par completed 09:15–09:20 5m candle se Static SL-Limit Trigger, Limit, SL aur Target (1.6R) lock hote hain. 09:20–11:30 IST window me SL-Limit (MIS) order lagao.';
 
 const IS_LIVE_NEWS_ENABLED = NEWS_DESK_CONFIG.LIVE_NEWS_ENABLED;
 
@@ -123,6 +124,7 @@ function isTerminalNewsStatus(status: NewsIntradayStatus): boolean {
     status === 'TARGET_TOUCHED_PRE_ENTRY' ||
     status === 'CIRCUIT_AT_ENTRY' ||
     status === 'SKIPPED_CAP' ||
+    status === 'SKIPPED_KILL_SWITCH' ||
     status === 'RR_FAILED_AT_ENTRY' ||
     status === 'DATA_MISSING_AT_ENTRY' ||
     status === 'NOT_TRIGGERED' ||
@@ -134,19 +136,57 @@ function getEntry0920CountdownLabel(nowUtcMs: number): string {
   const istMs = nowUtcMs + 330 * 60_000;
   const d = new Date(istMs);
   const secOfDay = d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds();
-  const marketOpenSec = NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN * 60; // 09:15:00
+  const entryStartSec = NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN * 60; // 09:20:00
+  const entryEndSec = NEWS_DESK_CONFIG.ENTRY_WINDOW_END_MIN * 60; // 11:30:00
   const hardExitSec = NEWS_DESK_CONFIG.HARD_EXIT_MIN * 60; // 15:15:00
 
-  if (secOfDay >= marketOpenSec && secOfDay < hardExitSec) {
-    return 'Static Entry Range Live (09:15–15:15 IST)';
+  if (secOfDay >= entryStartSec && secOfDay < entryEndSec) {
+    const rem = entryEndSec - secOfDay;
+    if (rem <= 1800) {
+      const mins = Math.floor(rem / 60);
+      const secs = rem % 60;
+      return `SL-Limit Live · 11:30 cutoff me ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s bache`;
+    }
+    return 'SL-Limit Entry Window Live (09:20–11:30 IST)';
   }
-  if (secOfDay < marketOpenSec && marketOpenSec - secOfDay <= 3600) {
-    const rem = marketOpenSec - secOfDay;
+  if (secOfDay >= entryEndSec && secOfDay < hardExitSec) {
+    return '11:30 Entry Window Closed · Hard Exit 15:15 IST';
+  }
+  if (secOfDay < entryStartSec && entryStartSec - secOfDay <= 3600) {
+    const rem = entryStartSec - secOfDay;
     const mins = Math.floor(rem / 60);
     const secs = rem % 60;
-    return `09:15 Market Open · ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s bache`;
+    return `09:20 SL-Limit Lock · ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s bache`;
   }
-  return '09:14 Final Locked · 09:15 Open par Static Range active';
+  return '09:20 Static SL-Limit Locked · Window 09:20–11:30 IST';
+}
+
+function getBrokerOrderFields(call: NewsIntradayCall): {
+  trigger: number | null;
+  limit: number | null;
+} {
+  const trigger = call.entry;
+  const limit =
+    call.side === 'BUY'
+      ? call.entryMax ?? call.entry
+      : call.entryMin ?? call.entry;
+  return { trigger, limit };
+}
+
+function formatBrokerOrderCopyText(
+  call: NewsIntradayCall,
+  qty: { shares: number; riskRupees: number; isHalfQty: boolean } | null
+): string {
+  const { trigger, limit } = getBrokerOrderFields(call);
+  const fmt = (v: number | null | undefined) =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? `Rs.${v.toFixed(2)}` : '-';
+  return [
+    `${call.symbol} (${call.side === 'SELL' ? 'SELL F&O' : 'BUY'}) | SL-LIMIT (MIS)`,
+    `Trigger: ${fmt(trigger)} | Limit: ${fmt(limit)}`,
+    `SL: ${fmt(call.sl)} | Target: ${fmt(call.target)}`,
+    `Qty: ${qty ? `${qty.shares} sh (Risk Rs.${qty.riskRupees}${qty.isHalfQty ? ', 0.5x' : ''})` : '-'}`,
+    `Window: 09:20-11:30 IST | Hard Exit: 15:15 IST`,
+  ].join('\n');
 }
 
 function formatIstDateTime(iso?: string | null): string {
@@ -291,7 +331,7 @@ function mapStatusDisplay(status: NewsIntradayStatus): {
       };
     case 'PENDING':
       return {
-        label: 'READY 09:15',
+        label: 'SL-LIMIT 09:20',
         className:
           'bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300',
         kind: 'waiting',
@@ -350,6 +390,13 @@ function mapStatusDisplay(status: NewsIntradayStatus): {
         label: 'SKIPPED CAP',
         className:
           'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300',
+        kind: 'neutral',
+      };
+    case 'SKIPPED_KILL_SWITCH':
+      return {
+        label: 'KILL SWITCH',
+        className:
+          'bg-red-100 dark:bg-red-950/70 text-red-800 dark:text-red-300',
         kind: 'neutral',
       };
     case 'RR_FAILED_AT_ENTRY':
@@ -413,11 +460,11 @@ function formatStageLabel(stage?: NewsIntradayDeskResponse['stage']): string {
     case 'STAGE1_DRAFT':
       return 'Stage 1 Shortlist (08:45–09:10)';
     case 'STAGE2_LOCK':
-      return 'Stage 2 Pre-Open Lock (09:12–09:14)';
+      return 'Stage 2 Static Lock (09:20–09:23)';
     case 'FALLBACK_0916':
-      return '09:16 Fallback & Cleanup';
+      return '09:23 Lock Cleanup';
     case 'MARKET_LIVE':
-      return 'Market Live (09:15–15:15)';
+      return 'Market Live (09:20–15:15)';
     case 'POST_CLOSE':
       return 'Post-Close Audit (15:15+)';
     default:
@@ -569,8 +616,23 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
   const [selectedCall, setSelectedCall] = useState<NewsIntradayCall | null>(null);
   const [rulesModalOpen, setRulesModalOpen] = useState<boolean>(false);
   const [addedSymbol, setAddedSymbol] = useState<string | null>(null);
+  const [copiedOrderId, setCopiedOrderId] = useState<string | null>(null);
   const [expandedEnglishIds, setExpandedEnglishIds] = useState<Record<string, boolean>>({});
   const [countdownNowMs, setCountdownNowMs] = useState<number>(() => Date.now());
+
+  const handleCopyBrokerOrder = (
+    call: NewsIntradayCall,
+    qty: { shares: number; riskRupees: number; isHalfQty: boolean } | null
+  ) => {
+    const text = formatBrokerOrderCopyText(call, qty);
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).catch(() => {});
+    }
+    setCopiedOrderId(call.id);
+    window.setTimeout(() => {
+      setCopiedOrderId((prev) => (prev === call.id ? null : prev));
+    }, 2000);
+  };
 
   const [capitalInput, setCapitalInput] = useState<string>(() => {
     try {
@@ -1187,6 +1249,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
       targetTouchedPreEntry: closedRows.filter((c) => c.status === 'TARGET_TOUCHED_PRE_ENTRY').length,
       circuitAtEntry: closedRows.filter((c) => c.status === 'CIRCUIT_AT_ENTRY').length,
       skippedCap: closedRows.filter((c) => c.status === 'SKIPPED_CAP').length,
+      skippedKillSwitch: closedRows.filter((c) => c.status === 'SKIPPED_KILL_SWITCH').length,
       rrFailedAtEntry: closedRows.filter((c) => c.status === 'RR_FAILED_AT_ENTRY').length,
       dataMissingAtEntry: closedRows.filter((c) => c.status === 'DATA_MISSING_AT_ENTRY').length,
       legacyNoEntry: closedRows.filter(
@@ -1327,7 +1390,18 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                 {call.tag === 'LOW LIQUIDITY' && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="font-bold text-amber-700 dark:text-amber-300">LOW LIQ</span>
+                    <span className="font-bold text-amber-700 dark:text-amber-300">LOW LIQ (½)</span>
+                  </>
+                )}
+                {call.surveillanceStale && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      title="NSE ASM/GSM surveillance feed stale — qty capped at 0.5x"
+                      className="font-bold text-amber-700 dark:text-amber-300"
+                    >
+                      SURV STALE (½)
+                    </span>
                   </>
                 )}
               </div>
@@ -1459,25 +1533,56 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                 <strong>{mapStatusDisplay(call.status).label}:</strong>{' '}
                 {call.statusReason ||
                   (typeof call.netR === 'number'
-                    ? `Net ${formatSignedR(call.netR)} (after ${NEWS_DESK_CONFIG.COST_R}R cost)`
+                    ? `Net ${formatSignedR(call.netR)} (after ${call.costR ?? NEWS_DESK_CONFIG.COST_R}R cost)`
                     : 'Session completed.')}
               </div>
             </div>
           );
-        })() : isPending ? (
-          <div className="rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/50 px-2 py-1 flex items-center justify-between gap-2 text-[10.5px] font-semibold text-blue-900 dark:text-blue-200 tabular-nums">
-            <span className="inline-flex items-center gap-1 min-w-0 truncate">
-              <Clock className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
-              <span className="truncate">{getEntry0920CountdownLabel(countdownNowMs)}</span>
-            </span>
-            <span className="text-[10px] font-bold text-blue-700 dark:text-blue-300 shrink-0">
-              Static · 15:15
-            </span>
-          </div>
-        ) : (
+        })() : isPending ? (() => {
+          const { trigger, limit } = getBrokerOrderFields(call);
+          const isCopied = copiedOrderId === call.id;
+          return (
+            <div className="rounded-lg bg-blue-50/75 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/50 px-2 py-1.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold text-blue-900 dark:text-blue-200 tabular-nums">
+                <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                  <Clock className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span className="truncate">{getEntry0920CountdownLabel(countdownNowMs)}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleCopyBrokerOrder(call, qty)}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 dark:bg-slate-900 border border-blue-200 dark:border-blue-800 text-[10px] font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-900/40 shrink-0"
+                >
+                  {isCopied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  <span>{isCopied ? 'Copied' : 'Copy Order'}</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] text-slate-700 dark:text-slate-200 tabular-nums">
+                <span className="font-extrabold text-blue-800 dark:text-blue-300">
+                  SL-LIMIT (MIS)
+                </span>
+                <span>
+                  Trig: <strong className="text-slate-900 dark:text-white">{formatInr(trigger)}</strong>
+                </span>
+                <span>
+                  Lim: <strong className="text-slate-900 dark:text-white">{formatInr(limit)}</strong>
+                </span>
+                <span>
+                  SL: <strong className="text-red-600 dark:text-red-400">{formatInr(call.sl)}</strong>
+                </span>
+                <span>
+                  Tgt: <strong className="text-emerald-700 dark:text-emerald-400">{formatInr(call.target)}</strong>
+                </span>
+                <span>
+                  Qty: <strong className="text-slate-900 dark:text-white">{qty ? `${qty.shares}` : '—'}</strong>
+                </span>
+              </div>
+            </div>
+          );
+        })() : (
           <div className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug px-0.5">
             {isWatchlist
-              ? `Watchlist me added — 09:14 IST par Final Top ${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} Static List (Entry Range, SL, Target) lock hogi.`
+              ? `Watchlist me added — 09:20:05 IST par completed 09:15–09:20 5m candle se Final Top ${NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} SL-Limit levels lock honge.`
               : IS_WATCHLIST_VISIBLE_ENABLED
                 ? getLifecycleCardGuidanceTextV2({
                     call,
@@ -1674,18 +1779,21 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                   return (
                     <>
                       <p>
-                        09:14 Final Lock: {fmtMin(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)}–
-                        {fmtMin(NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN)} (Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} static list). Static Entry Range active immediately from{' '}
-                        {fmtMin(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN)} IST (market open) till hard exit{' '}
+                        09:20:05 Static Lock: {fmtMin(NEWS_DESK_CONFIG.STAGE2_LOCK_START_MIN)}–
+                        {fmtMin(NEWS_DESK_CONFIG.STAGE2_LOCK_END_MIN)} (completed 09:15–09:20 5m candle,
+                        Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} SL-Limit setups). Entry Window{' '}
+                        {fmtMin(NEWS_DESK_CONFIG.ENTRY_WINDOW_START_MIN)}–
+                        {fmtMin(NEWS_DESK_CONFIG.ENTRY_WINDOW_END_MIN)} IST; Hard Exit{' '}
                         {fmtMin(NEWS_DESK_CONFIG.HARD_EXIT_MIN)} IST.
                       </p>
                       <p>
                         Day Caps (rank order): Max {NEWS_DESK_CONFIG.DAY_MAX_OPEN_TRADES} trades,
                         open risk ≤ {NEWS_DESK_CONFIG.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital,
                         max {NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR} per sector (excess =
-                        SKIPPED_CAP). Cost {NEWS_DESK_CONFIG.COST_R}R/trade. STOP FOR TODAY at{' '}
-                        {NEWS_DESK_CONFIG.DAY_MAX_SL_HITS} SL hits, ≤{' '}
-                        {NEWS_DESK_CONFIG.DAY_MAX_LOSS_R}R, or ≤{' '}
+                        SKIPPED_CAP). Cost {NEWS_DESK_CONFIG.COST_R_LIQUID}R liquid /{' '}
+                        {NEWS_DESK_CONFIG.COST_R_LOW_LIQUIDITY}R low-liq. Server Kill Switch
+                        (STOP FOR TODAY → SKIPPED_KILL_SWITCH) at {NEWS_DESK_CONFIG.DAY_MAX_SL_HITS} SL
+                        hits, ≤ {NEWS_DESK_CONFIG.DAY_MAX_LOSS_R}R, or ≤{' '}
                         {NEWS_DESK_CONFIG.DAY_MAX_LOSS_CAPITAL_PCT}% capital.
                       </p>
                     </>
@@ -1749,7 +1857,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
         >
           <div className="px-2 py-1.5 text-center sm:text-left">
             <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none truncate">
-              Final 09:14
+              Lock 09:20
             </div>
             <div className="mt-0.5 text-[13.5px] sm:text-sm font-extrabold font-display tabular-nums text-blue-700 dark:text-blue-400 leading-tight">
               {morningRows.length}/{NEWS_DESK_CONFIG.MORNING_MAX_LOCKED}
@@ -1904,7 +2012,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                 ? `Nifty ${regime.niftyGapPct >= 0 ? '+' : ''}${regime.niftyGapPct.toFixed(2)}%${
                     typeof regime?.indiaVix === 'number' ? ` · VIX ${regime.indiaVix.toFixed(1)}` : ''
                   }`
-                : '09:12 pre-open check · 15:15 Exit'}
+                : '09:20 SL-Limit Lock · 15:15 Exit'}
             </span>
           </span>
         </div>
@@ -2104,6 +2212,14 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                 <span>
                   SKIPPED_CAP: <strong className="text-slate-900 dark:text-white">{metrics.skipCounts.skippedCap}</strong>
                 </span>
+                {(metrics.skipCounts.skippedKillSwitch ?? 0) > 0 && (
+                  <span>
+                    KILL_SWITCH:{' '}
+                    <strong className="text-red-600 dark:text-red-400">
+                      {metrics.skipCounts.skippedKillSwitch}
+                    </strong>
+                  </span>
+                )}
                 <span>
                   Pre-Entry SL/Tgt:{' '}
                   <strong className="text-slate-900 dark:text-white">
@@ -2146,7 +2262,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             {activeTab === 'morning'
-              ? 'Night ingest (15:30–08:45 IST) par verified NSE/BSE filings WATCHLIST me aati hain, 09:12–09:14 par Final Top-4 static lock hoti hain aur 09:15 market open se seedha Static Entry Range track hoti hai.'
+              ? 'Night ingest (15:30–08:45 IST) par verified NSE/BSE filings WATCHLIST me aati hain, 09:20:05 IST par completed 09:15–09:20 5m candle se Final Top-4 SL-Limit lock hoti hain aur 09:20–11:30 window me track hoti hain.'
               : 'Target hit, SL hit, 15:15 hard exit aur untouched filter skips automatically 90 din tak yahan record hote hain (Win Rate sirf decided trades se).'}
           </p>
         </div>
@@ -2562,7 +2678,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
               </div>
               {selectedCall.status === 'WATCHLIST' && (
                 <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-900/60 px-3 py-2 text-xs font-semibold text-amber-950 dark:text-amber-200">
-                  Watchlist me added — 09:14 IST par Final Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} Static List (Entry Range, SL &amp; Target) lock hogi.
+                  Watchlist me added — 09:20:05 IST par completed 09:15–09:20 5m candle se Final Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} SL-Limit levels lock honge.
                 </div>
               )}
 
@@ -2594,7 +2710,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                     </div>
                   </div>
                   <div className="rounded-lg bg-slate-50 dark:bg-[#0B0F17] p-2">
-                    <div className="text-[10.5px] text-slate-500">Sector (2.0)</div>
+                    <div className="text-[10.5px] text-slate-500">Sector (-0.5..1.5)</div>
                     <div className="font-bold text-slate-900 dark:text-white">
                       {selectedCall.scoreBreakdown.sectorTailwind.toFixed(1)}
                     </div>
@@ -2629,6 +2745,17 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                       ? `₹${selectedCall.dailyTurnoverCr.toFixed(1)} Cr`
                       : '—'}
                   </div>
+                  {typeof selectedCall.limitRr === 'number' && (
+                    <div>Worst-Fill R:R: 1:{selectedCall.limitRr.toFixed(2)}</div>
+                  )}
+                  {typeof selectedCall.costR === 'number' && (
+                    <div>Cost Tier: {selectedCall.costR.toFixed(2)}R</div>
+                  )}
+                  {selectedCall.surveillanceStale && (
+                    <div className="font-bold text-amber-700 dark:text-amber-300">
+                      Surveillance: STALE (½ Qty)
+                    </div>
+                  )}
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">
                   {EXECUTION_NOTE}
@@ -2696,7 +2823,7 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
                   Intraday News Desk — Master Spec v{NEWS_DESK_CONFIG.SPEC_VERSION}
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  09:14 Final Top-4 Static List · 09:15 Open Execution · Asia/Kolkata IST
+                  09:20:05 Static SL-Limit Lock · 09:20–11:30 Entry Window · Asia/Kolkata IST
                 </p>
               </div>
               <button
@@ -2711,43 +2838,40 @@ const NewsDeskViewInner: React.FC<NewsDeskViewProps> = ({
             <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-2.5 text-xs text-slate-700 dark:text-slate-300">
               <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3 space-y-1">
                 <div className="font-bold text-slate-900 dark:text-white">
-                  1. Watchlist → 09:14 IST Final Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} Static List
+                  1. Watchlist → 09:20:05 IST Final Top {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} SL-Limit Lock
                 </div>
                 <p className="leading-relaxed">
-                  Night ingest (15:30 → 08:45) + Smart AI Reaction &amp; Multi-Source filter WATCHLIST banata hai. 09:12–09:14 IST me NSE pre-open price + EMA20/50 trend alignment se Final Rank #1–#{NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} (1 pass = 1, 2 pass = 2, max {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED}; max {NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR}/sector) lock hote hain: Static Entry Range (PreOpen ± {NEWS_DESK_CONFIG.ENTRY_ATR_OFFSET_MULT}× ATR14 band), Static SL (Risk {NEWS_DESK_CONFIG.RISK_BASE_ATR_MULT}× ATR, clamp {NEWS_DESK_CONFIG.RISK_MIN_ATR_MULT}–{NEWS_DESK_CONFIG.RISK_MAX_ATR_MULT}), Static Target ({NEWS_DESK_CONFIG.TARGET_RISK_MULT}R, R:R ≥ {NEWS_DESK_CONFIG.MIN_REAL_RR.toFixed(1)}).
+                  Night ingest (15:30 → 08:45) + Fail-Closed Gemini AI Reaction &amp; Multi-Source filter WATCHLIST banata hai. 09:20:05 IST (grace till 09:23) par completed 09:15–09:20 5m candle + 5m exhaustion guard (range ≤ {NEWS_DESK_CONFIG.FIRST_5M_EXHAUSTION_MAX_ATR_MULT}× ATR, no opposite close &gt; {NEWS_DESK_CONFIG.FIRST_5M_OPPOSITE_CLOSE_ATR_MULT}× ATR) + NSE tiered tick size se Final Rank #1–#{NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} lock hote hain: Trigger = 5m High/Low ± 1 tick, Limit = Trigger ± {NEWS_DESK_CONFIG.SL_LIMIT_BUFFER_ATR_MULT}× ATR, Risk = clamp({NEWS_DESK_CONFIG.RISK_BASE_ATR_MULT}× ATR, 1%–2.5% of Trigger), Target = {NEWS_DESK_CONFIG.TARGET_RISK_MULT}× Risk (Dual R:R ≥ {NEWS_DESK_CONFIG.MIN_REAL_RR.toFixed(1)} trigger &amp; ≥ {NEWS_DESK_CONFIG.MIN_LIMIT_REAL_RR.toFixed(1)} limit).
                 </p>
                 <p className="text-[11px] text-blue-700 dark:text-blue-300">
-                  Aasan bhasha: 09:14 IST par final rank 1 se max {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} stocks aapke haath me honge — Entry Range, SL aur Target 100% static rahenge (90-day ledger me kabhi nahi badlenge).
+                  Aasan bhasha: 09:20:05 IST par completed pehli 5-min candle ke baad SL-Limit Trigger, Limit, SL aur Target lock ho jate hain — seedha broker me MIS SL-Limit order lagao.
                 </p>
               </div>
               <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3 space-y-1">
                 <div className="font-bold text-slate-900 dark:text-white">
-                  2. Immediate 09:15 Market Open Static Entry Range (No 09:20 Wait)
+                  2. 09:20–11:30 SL-Limit Window &amp; Zero Look-Ahead Execution
                 </div>
                 <p className="leading-relaxed">
-                  09:15 IST par market khulte hi locked Static Entry Range active ho jaati hai — koi 09:20 ka wait nahi. 09:15–15:15 ke beech jaise hi live price ya 5-min bar Static Entry Range touch karta hai, trade TRIGGERED ho jaata hai aur 09:14 ke static SL aur Target same rehte hain. Skip statuses: OUT_OF_RANGE (poore din range touch na hui), SL_TOUCHED_PRE_ENTRY / TARGET_TOUCHED_PRE_ENTRY (range me aaye bina gap-away touch), CIRCUIT_AT_ENTRY.
+                  PENDING → TRIGGERED sirf 09:20–11:30 IST ke beech allowed hai; 11:30 ke baad untouched calls OUT_OF_RANGE mark hoti hain. Conservative SL-Limit fill (gap-past-trigger = limit fill, else trigger fill) aur triggering 5m bar par sirf SL check hota hai (same bar TARGET_HIT nahi gina jata). 15:15 IST par open trades CLOSED_1515.
                 </p>
                 <p className="text-[11px] text-blue-700 dark:text-blue-300">
-                  Aasan bhasha: 09:14 par list haath me aate hi 09:15 open se Static Entry Range me trade active ho jaata hai. Same 5-min bar SL + Target = SL_HIT; 15:15 par open trade CLOSED_1515.
+                  Aasan bhasha: Morning news ka asar subah 09:20–11:30 tak hota hai; dopahar me stale entry nahi li jati.
                 </p>
               </div>
               <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3 space-y-1">
                 <div className="font-bold text-slate-900 dark:text-white">
-                  3. Smart Reaction Engine &amp; Day Risk Caps
+                  3. Live Sectoral Score, Liquidity Tiers &amp; Surveillance Guard
                 </div>
                 <p className="leading-relaxed">
-                  Smart Rank combines Catalyst Score + AI Follow-Through Conviction + Multi-Source Confirmation + Yahoo EMA20/50 Trend Alignment + Volume Surge + Real R:R. Max {NEWS_DESK_CONFIG.DAY_MAX_OPEN_TRADES} filled trades/day, total open risk ≤ {NEWS_DESK_CONFIG.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital, aur ek sector se max {NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR} trades. Live Breaking News OFF (LIVE_NEWS_ENABLED=false).
-                </p>
-                <p className="text-[11px] text-blue-700 dark:text-blue-300">
-                  Aasan bhasha: Weak ya already priced-in / fade-risk news pehle hi reject ho jati hain; sirf highest-conviction max {NEWS_DESK_CONFIG.MORNING_MAX_LOCKED} stocks 09:14 par lock hote hain.
+                  Turnover &lt; ₹{NEWS_DESK_CONFIG.MIN_TURNOVER_SKIP_CR} Cr SKIP, ₹{NEWS_DESK_CONFIG.MIN_TURNOVER_SKIP_CR}–{NEWS_DESK_CONFIG.MIN_DAILY_TURNOVER_CR} Cr LOW LIQUIDITY (0.5× qty, {NEWS_DESK_CONFIG.COST_R_LOW_LIQUIDITY}R cost), ≥ ₹{NEWS_DESK_CONFIG.MIN_DAILY_TURNOVER_CR} Cr LIQUID ({NEWS_DESK_CONFIG.COST_R_LIQUID}R cost). Live NSE series/circuit-band + ASM/GSM surveillance check (stale feed caps qty to 0.5×). Max {NEWS_DESK_CONFIG.DAY_MAX_OPEN_TRADES} filled trades/day, total open risk ≤ {NEWS_DESK_CONFIG.DAY_MAX_OPEN_RISK_PCT.toFixed(1)}% capital, max {NEWS_DESK_CONFIG.DAY_MAX_TRADES_PER_SECTOR}/sector.
                 </p>
               </div>
               <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3 space-y-1">
                 <div className="font-bold text-slate-900 dark:text-white">
-                  4. STOP FOR TODAY Guard, {NEWS_DESK_CONFIG.COST_R}R Cost &amp; 90-Day Ledger
+                  4. Server-Enforced STOP FOR TODAY Kill Switch &amp; 90-Day Ledger
                 </div>
                 <p className="leading-relaxed">
-                  Risk defaults to {NEWS_DESK_CONFIG.DEFAULT_RISK_PCT.toFixed(1)}% (max {NEWS_DESK_CONFIG.MAX_RISK_PCT.toFixed(1)}%). STOP FOR TODAY at {NEWS_DESK_CONFIG.DAY_MAX_SL_HITS} SL hits, ≤ {NEWS_DESK_CONFIG.DAY_MAX_LOSS_R.toFixed(1)}R net loss, or ≤ {NEWS_DESK_CONFIG.DAY_MAX_LOSS_CAPITAL_PCT}% capital ({NEWS_DESK_CONFIG.COST_R}R cost per trade). Win Rate sirf TARGET_HIT, SL_HIT, CLOSED_1515 se calculate hota hai (min {NEWS_DESK_CONFIG.MIN_WINRATE_SAMPLE_SIZE} decided trades); skip statuses alag count hote hain.
+                  Risk defaults to {NEWS_DESK_CONFIG.DEFAULT_RISK_PCT.toFixed(1)}% (max {NEWS_DESK_CONFIG.MAX_RISK_PCT.toFixed(1)}%). STOP FOR TODAY triggers at {NEWS_DESK_CONFIG.DAY_MAX_SL_HITS} SL hits, ≤ {NEWS_DESK_CONFIG.DAY_MAX_LOSS_R.toFixed(1)}R net loss, or ≤ {NEWS_DESK_CONFIG.DAY_MAX_LOSS_CAPITAL_PCT}% capital — backend immediately blocks all remaining PENDING calls as SKIPPED_KILL_SWITCH. Win Rate sirf TARGET_HIT, SL_HIT, CLOSED_1515 se calculate hota hai (min {NEWS_DESK_CONFIG.MIN_WINRATE_SAMPLE_SIZE} decided trades).
                 </p>
               </div>
             </div>

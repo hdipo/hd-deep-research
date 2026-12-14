@@ -3,6 +3,7 @@ import {
   addBusinessDaysIso,
   BROKERAGE_SLIPPAGE_RATE,
   buildEventV2DecisionJson,
+  BUYBACK_DEFAULT_ACCEPTANCE_PCT,
   computeBuybackDualExitVerdict,
   diffCalendarDays,
   evaluateCorporateEvent,
@@ -11,6 +12,8 @@ import {
   parseBonusRatioValue,
   parseSplitRatioFactor,
   STCG_TAX_RATE,
+  UNIVERSAL_MAX_CMP_ABOVE_ANNOUNCE_PCT,
+  UNIVERSAL_MAX_GAP_UP_PCT,
 } from './engine';
 import { DEFAULT_STRATEGY_CONFIG, EVENT_STORAGE_KEY_V2 } from './dataset';
 import type {
@@ -125,7 +128,7 @@ export function signedTradingDays(baseIso: string, targetIso: string): number {
 
 /** Auto-compute Buy Date (T+1 business day) & T-1 Exit Date (Ex-Date - 1 business day) */
 export function deriveFutureEventDates(params: {
-  announceDate: string;
+  announceDate?: string | null;
   declaredRecordOrExDate?: string;
 }): {
   buyDate: string;
@@ -133,14 +136,21 @@ export function deriveFutureEventDates(params: {
   tMinus1ExitDate: string;
   recordDateConfirmed: boolean;
 } {
-  const announce = params.announceDate || getTodayIso();
-  const buyDate = addBusinessDaysIso(announce, 1);
+  const todayIso = getTodayIso();
+  const rawAnnounce = (params.announceDate || '').trim();
+  const hasAnnounce = /^\d{4}-\d{2}-\d{2}$/.test(rawAnnounce);
   const declared = (params.declaredRecordOrExDate || '').trim();
   const hasDeclared = /^\d{4}-\d{2}-\d{2}$/.test(declared);
+
   const recordOrExDate = hasDeclared
     ? snapToBusinessDayIso(declared, 'next')
-    : addCalendarDaysSnapBusiness(announce, 25, 'next');
+    : addCalendarDaysSnapBusiness(hasAnnounce ? rawAnnounce : todayIso, 25, 'next');
   const tMinus1ExitDate = addBusinessDaysIso(recordOrExDate, -1);
+  const buyDate = hasAnnounce
+    ? addBusinessDaysIso(rawAnnounce, 1)
+    : todayIso <= tMinus1ExitDate
+      ? todayIso
+      : tMinus1ExitDate;
 
   return {
     buyDate,
@@ -150,7 +160,7 @@ export function deriveFutureEventDates(params: {
   };
 }
 
-/** Calculate exact realized net profit after 0.35% FY 2026-27 statutory cost & 20% STCG tax */
+/** Calculate exact realized net profit after 0.45% FY 2026-27 statutory cost + slippage & 20.8% STCG tax */
 export function computeRealizedExitOutcome(params: {
   buyPrice: number;
   sellPrice: number;
@@ -190,12 +200,13 @@ export function evaluateRadarItem(
   const effectiveBuyDate =
     (item.lifecycle === 'BOUGHT' || item.lifecycle === 'EXITED') && item.actualBuyDate
       ? item.actualBuyDate
-      : item.record.buyDate || addBusinessDaysIso(item.record.announceDate, 1);
+      : item.record.buyDate ||
+        (item.record.announceDate ? addBusinessDaysIso(item.record.announceDate, 1) : todayIso);
 
   const effectiveSellDate =
     item.record.tMinus1ExitDate || addBusinessDaysIso(item.record.recordOrExDate, -1);
 
-  // Run the exact 5-Year multi-factor rules engine on the live record
+  // Run the exact FY 2026-27 Universal Safety Gate + Strategy Rules Engine on the live record
   const recordForEval: CorporateEventRecord = {
     ...item.record,
     entryPrice: effectiveEntryPrice,
@@ -211,7 +222,7 @@ export function evaluateRadarItem(
       ? item.actualQuantity
       : evaluated.quantity;
 
-  // Live Dual-Action Buyback Verdict evaluated up to T-1 using live CMP vs Offer Price
+  // Live Dual-Action Buyback Verdict evaluated up to T-1 using live CMP vs Offer Price + Est. Acceptance Ratio
   if (
     item.record.eventType === 'BUYBACK' &&
     item.record.buybackPrice &&
@@ -220,28 +231,50 @@ export function evaluateRadarItem(
     const liveEvalPrice =
       typeof item.liveCmp === 'number' && item.liveCmp > 0 ? item.liveCmp : effectiveEntryPrice;
     const liveValueAtOffer = round2(effectiveQuantity * item.record.buybackPrice);
+    const estAccRatio =
+      typeof item.record.estAcceptanceRatio === 'number' &&
+      Number.isFinite(item.record.estAcceptanceRatio)
+        ? item.record.estAcceptanceRatio
+        : typeof item.record.acceptanceRatioPct === 'number' &&
+            Number.isFinite(item.record.acceptanceRatioPct)
+          ? item.record.acceptanceRatioPct
+          : BUYBACK_DEFAULT_ACCEPTANCE_PCT;
     const liveDualExit = computeBuybackDualExitVerdict({
       buybackPrice: item.record.buybackPrice,
       currentPrice: liveEvalPrice,
       sebiRetailQuotaApplicable: item.record.sebiRetailQuotaApplicable !== false,
       sebiBuybackValueAtOfferPrice: liveValueAtOffer,
+      estAcceptanceRatio: estAccRatio,
     });
     evaluated.buybackDualExitMode = liveDualExit.mode;
     evaluated.buybackDualExitBadge = liveDualExit.badge;
     evaluated.buybackRemainingPremiumPct = liveDualExit.remainingPremiumPct;
+    evaluated.buybackEstAcceptanceRatioPct = liveDualExit.estAcceptanceRatio;
     evaluated.buybackDualExitAdvice = liveDualExit.advice;
   }
 
   const effectiveInvestedAmount = round2(effectiveQuantity * effectiveEntryPrice);
 
-  // Ideal Buy Price Zone: CMP to +3% buffer; explicit >8% gap warning
+  // Ideal Buy Price Zone: CMP to +3% buffer; hard-block gap-up exhaustion (> +5% T+1 gap OR > +6% vs announce close)
   const idealBuyMinPrice = round2(effectiveEntryPrice);
   const idealBuyMaxPrice = round2(effectiveEntryPrice * 1.03);
   const gapUpPct = Number(item.record.entryDayGapUpPct ?? 0);
+  const anchorClose =
+    typeof item.record.finalApprovalPrice === 'number' && item.record.finalApprovalPrice > 0
+      ? item.record.finalApprovalPrice
+      : typeof item.record.boardMeetingPrice === 'number' && item.record.boardMeetingPrice > 0
+        ? item.record.boardMeetingPrice
+        : null;
+  const cmpAboveAnnouncePct =
+    anchorClose && anchorClose > 0
+      ? round2(((effectiveEntryPrice - anchorClose) / anchorClose) * 100)
+      : null;
   const gapUpWarning =
-    gapUpPct > 8
-      ? `Entry Gap +${gapUpPct.toFixed(1)}% (> 8% Limit) — Do Not Chase!`
-      : undefined;
+    gapUpPct > UNIVERSAL_MAX_GAP_UP_PCT
+      ? `Gap-Up +${gapUpPct.toFixed(1)}% (> +${UNIVERSAL_MAX_GAP_UP_PCT}% Hard Block) — Exhaustion Trap!`
+      : cmpAboveAnnouncePct != null && cmpAboveAnnouncePct > UNIVERSAL_MAX_CMP_ABOVE_ANNOUNCE_PCT
+        ? `CMP +${cmpAboveAnnouncePct.toFixed(1)}% vs Notice Close (> +${UNIVERSAL_MAX_CMP_ABOVE_ANNOUNCE_PCT}% Hard Block)`
+        : undefined;
 
   // Holding period math (Calendar & Trading Days)
   const totalHoldingCalendarDays = Math.max(1, diffCalendarDays(effectiveBuyDate, effectiveSellDate));
@@ -956,7 +989,13 @@ export function parseNseBseCorporateActionsText(
       declaredRecordOrExDate: parsedExDate || undefined,
     });
 
-    const isOpenMarket = /open\s*market/i.test(purposeText);
+    const isOpenMarket = /\b(open\s*market|stock\s+exchange\s+mechanism)\b/i.test(purposeText);
+    const isExplicitTender = /\b(tender|letter\s+of\s+offer)\b/i.test(purposeText);
+    const parsedOfferType: 'TENDER' | 'OPEN_MARKET' | 'UNKNOWN' = isOpenMarket
+      ? 'OPEN_MARKET'
+      : isExplicitTender
+        ? 'TENDER'
+        : 'UNKNOWN';
     const buybackPrice = eventType === 'BUYBACK' ? extractOfferPrice(purposeText, cmp) : undefined;
     const splitRatioLabel = eventType === 'SPLIT' ? extractSplitRatio(purposeText) : undefined;
     const bonusRatioLabel = eventType === 'BONUS' ? extractBonusRatio(purposeText) : undefined;
@@ -993,11 +1032,12 @@ export function parseNseBseCorporateActionsText(
       promoterPledgePct: 0,
       netProfitPositive: true,
 
-      offerType: isOpenMarket ? 'OPEN_MARKET' : 'TENDER',
+      offerType: parsedOfferType,
       buybackPrice,
       promoterParticipating: false,
-      sebiRetailQuotaApplicable: !isOpenMarket,
-      acceptanceRatioPct: 50,
+      sebiRetailQuotaApplicable: parsedOfferType === 'TENDER',
+      acceptanceRatioPct: 30,
+      estAcceptanceRatio: 30,
       preRecordPeakPrice: buybackPrice ? round2(buybackPrice * 0.95) : round2(cmp * 1.12),
       lowestPreRecordPrice: round2(cmp * 0.97),
       postRecordExitPrice: round2(cmp * 1.03),
@@ -1052,14 +1092,28 @@ export interface LiveTechnicalPatch {
   volumeMultiple?: number;
   closeInTop30PctRange?: boolean;
   upperCircuitLocked?: boolean;
+  prevClose?: number;
+  dayChangePct?: number;
+  priceBandPct?: number | null;
   marketCapCr?: number | null;
   avgDelivery5dPct?: number | null;
   preAnnounce15dReturnPct?: number | null;
   asmGsmFlag?: boolean | null;
+  asmGsmDetail?: string | null;
+  asmStageLabel?: string | null;
+  gsmStageLabel?: string | null;
+  irpFlag?: boolean | null;
+  bseGroup?: string | null;
+  tradingSeries?: string | null;
+  isTradeToTrade?: boolean | null;
   roePct?: number | null;
   netProfitPositive?: boolean | null;
+  operatingCashflowCr?: number | null;
+  operatingCashflowPositive?: boolean | null;
   yoyGrowthPositive?: boolean | null;
   healthyFreeReserves?: boolean | null;
+  combinedDilutionRedFlag?: boolean | null;
+  combinedDilutionDetail?: string | null;
   boardMeetingDate?: string | null;
   finalApprovalDate?: string | null;
   boardMeetingPrice?: number | null;
@@ -1068,7 +1122,7 @@ export interface LiveTechnicalPatch {
   finalToTodayPct?: number | null;
   announceToTodayPct?: number | null;
   buybackOfferPrice?: number | null;
-  buybackOfferType?: 'TENDER' | 'OPEN_MARKET' | null;
+  buybackOfferType?: 'TENDER' | 'OPEN_MARKET' | 'UNKNOWN' | null;
 }
 
 /** Apply a freshly fetched live NSE/BSE exchange price & optional real technicals to a radar item */
@@ -1081,6 +1135,18 @@ export function applyLiveQuoteToRadarItem(
   if (!Number.isFinite(livePrice) || livePrice <= 0) return item;
   const price = round2(livePrice);
   const ts = checkedAt || new Date().toISOString();
+  const nextPrevClose =
+    technicals && typeof technicals.prevClose === 'number' && Number.isFinite(technicals.prevClose) && technicals.prevClose > 0
+      ? round2(technicals.prevClose)
+      : item.livePrevClose;
+  const nextDayChangePct =
+    technicals && typeof technicals.dayChangePct === 'number' && Number.isFinite(technicals.dayChangePct)
+      ? round2(technicals.dayChangePct)
+      : nextPrevClose && nextPrevClose > 0
+        ? round2(((price - nextPrevClose) / nextPrevClose) * 100)
+        : technicals && typeof technicals.gapPct === 'number' && Number.isFinite(technicals.gapPct)
+          ? round2(technicals.gapPct)
+          : item.liveDayChangePct;
 
   // Helper to apply fresh milestone timeline fields (including explicit null resets to clear stale corrupted cache)
   const applyMilestoneFields = (
@@ -1093,6 +1159,13 @@ export function applyLiveQuoteToRadarItem(
     }
     if (typeof tech.finalApprovalDate === 'string' && tech.finalApprovalDate.trim()) {
       targetRec.finalApprovalDate = tech.finalApprovalDate.trim();
+    }
+    // Resolve missing announceDate strictly from real BSE Board Meeting / Final Approval date (never fake todayIso)
+    if (!targetRec.announceDate) {
+      const resolvedMilestone = targetRec.boardMeetingDate || targetRec.finalApprovalDate || null;
+      if (resolvedMilestone && /^\d{4}-\d{2}-\d{2}$/.test(resolvedMilestone)) {
+        targetRec.announceDate = resolvedMilestone;
+      }
     }
     if ('boardMeetingPrice' in tech) {
       if (typeof tech.boardMeetingPrice === 'number' && tech.boardMeetingPrice > 0) {
@@ -1217,6 +1290,8 @@ export function applyLiveQuoteToRadarItem(
     return {
       ...item,
       liveCmp: price,
+      livePrevClose: nextPrevClose,
+      liveDayChangePct: nextDayChangePct,
       liveCmpUpdatedAt: ts,
       targetHitAt,
       slHitAt,
@@ -1296,6 +1371,9 @@ export function applyLiveQuoteToRadarItem(
       if (typeof technicals.upperCircuitLocked === 'boolean') {
         nextRecord.upperCircuitLocked = technicals.upperCircuitLocked;
       }
+      if (typeof technicals.priceBandPct === 'number' && Number.isFinite(technicals.priceBandPct)) {
+        nextRecord.priceBandPct = technicals.priceBandPct;
+      }
       if (typeof technicals.marketCapCr === 'number' && technicals.marketCapCr > 0) {
         nextRecord.marketCapCr = round2(technicals.marketCapCr);
       }
@@ -1305,17 +1383,59 @@ export function applyLiveQuoteToRadarItem(
       if (typeof technicals.asmGsmFlag === 'boolean') {
         nextRecord.asmGsmFlag = technicals.asmGsmFlag;
       }
+      if (typeof technicals.asmGsmDetail === 'string' && technicals.asmGsmDetail.trim()) {
+        nextRecord.asmGsmDetail = technicals.asmGsmDetail.trim();
+      } else if (technicals.asmGsmFlag === false) {
+        nextRecord.asmGsmDetail = null;
+      }
+      if (typeof technicals.asmStageLabel === 'string' && technicals.asmStageLabel.trim()) {
+        nextRecord.asmStageLabel = technicals.asmStageLabel.trim();
+      } else if (technicals.asmGsmFlag === false) {
+        nextRecord.asmStageLabel = null;
+      }
+      if (typeof technicals.gsmStageLabel === 'string' && technicals.gsmStageLabel.trim()) {
+        nextRecord.gsmStageLabel = technicals.gsmStageLabel.trim();
+      } else if (technicals.asmGsmFlag === false) {
+        nextRecord.gsmStageLabel = null;
+      }
+      if (typeof technicals.irpFlag === 'boolean') {
+        nextRecord.irpFlag = technicals.irpFlag;
+      }
+      if (typeof technicals.bseGroup === 'string' && technicals.bseGroup.trim()) {
+        nextRecord.bseGroup = technicals.bseGroup.trim();
+      }
+      if (typeof technicals.tradingSeries === 'string' && technicals.tradingSeries.trim()) {
+        nextRecord.tradingSeries = technicals.tradingSeries.trim();
+      }
+      if (typeof technicals.isTradeToTrade === 'boolean') {
+        nextRecord.isTradeToTrade = technicals.isTradeToTrade;
+      }
       if (typeof technicals.roePct === 'number' && Number.isFinite(technicals.roePct)) {
         nextRecord.roePct = round2(technicals.roePct);
       }
       if (typeof technicals.netProfitPositive === 'boolean') {
         nextRecord.netProfitPositive = technicals.netProfitPositive;
       }
+      if (
+        typeof technicals.operatingCashflowCr === 'number' &&
+        Number.isFinite(technicals.operatingCashflowCr)
+      ) {
+        nextRecord.operatingCashflowCr = round2(technicals.operatingCashflowCr);
+      }
+      if (typeof technicals.operatingCashflowPositive === 'boolean') {
+        nextRecord.operatingCashflowPositive = technicals.operatingCashflowPositive;
+      }
       if (typeof technicals.yoyGrowthPositive === 'boolean') {
         nextRecord.yoyGrowthPositive = technicals.yoyGrowthPositive;
       }
       if (typeof technicals.healthyFreeReserves === 'boolean') {
         nextRecord.healthyFreeReserves = technicals.healthyFreeReserves;
+      }
+      if (technicals.combinedDilutionRedFlag === true) {
+        nextRecord.combinedDilutionRedFlag = true;
+        if (typeof technicals.combinedDilutionDetail === 'string' && technicals.combinedDilutionDetail.trim()) {
+          nextRecord.combinedDilutionDetail = technicals.combinedDilutionDetail.trim();
+        }
       }
       applyMilestoneFields(nextRecord, technicals, price);
       if (nextRecord.eventType === 'BUYBACK') {
@@ -1369,6 +1489,8 @@ export function applyLiveQuoteToRadarItem(
   return {
     ...item,
     liveCmp: price,
+    livePrevClose: nextPrevClose,
+    liveDayChangePct: nextDayChangePct,
     liveCmpUpdatedAt: ts,
     record: nextRecord,
   };

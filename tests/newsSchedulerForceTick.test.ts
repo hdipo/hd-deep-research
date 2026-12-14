@@ -88,7 +88,7 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
     assert.equal(holidayRes.modeExecuted, 'SKIPPED_NON_TRADING_DAY');
   });
 
-  it('runs complete 2-stage morning lock (Stage 1 08:50 -> Stage 2 09:13 -> Fallback+Cleanup 09:16) with NO-DEFAULT guards', async () => {
+  it('runs complete v3.3 morning lock (Stage 1 08:50 -> Wait 09:11-09:19 -> Stage 2 09:20-09:23 5m SL-Limit -> Cleanup 09:23) with NO-DEFAULT guards', async () => {
     const monDate = '2026-04-20';
     const sun2100 = parseIstDateTimeToUtcMs('2026-04-19', 21, 0);
 
@@ -99,26 +99,28 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
         title: 'BEL bags Rs 4,500 crore defence order win from Indian Air Force',
         source: 'NSE India Filing',
         newsTimeIso: new Date(sun2100).toISOString(),
-        sectorTailwindScore: 2,
+        sectorTailwindScore: 1.2,
       },
       {
         symbol: 'HAL',
         title: 'HAL secures Rs 6,000 crore helicopter manufacturing contract',
         source: 'BSE India Filing',
         newsTimeIso: new Date(sun2100).toISOString(),
-        sectorTailwindScore: 2,
+        sectorTailwindScore: 1.2,
       },
       {
         symbol: 'TCS',
         title: 'TCS Q4 results beat estimates, net profit jumps 22% YoY',
         source: 'NSE India Filing',
         newsTimeIso: new Date(sun2100).toISOString(),
+        sectorTailwindScore: 1.0,
       },
       {
         symbol: 'SBIN',
         title: 'SBI Q4 net profit rises 25% YoY with record NII beat',
         source: 'NSE India Filing',
         newsTimeIso: new Date(sun2100).toISOString(),
+        sectorTailwindScore: 1.0,
       },
     ];
 
@@ -138,24 +140,29 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
     assert.equal(desk0850.dayRisk.stopForToday, false); // 0 decided trades -> banner hidden!
     assert.equal(desk0850.dayRisk.stopReason, undefined);
 
-    // 09:11 IST MUST NOT lock (NSE pre-open matching ends at 09:12)
-    const t0911 = parseIstDateTimeToUtcMs(monDate, 9, 11);
-    const s0911 = await runNewsTickV3({ mode: 'PRE_OPEN', nowUtcMs: t0911 });
-    assert.equal(s0911.stage, 'WAIT_STAGE2_0912');
-    assert.equal(s0911.summary.locked, 0);
+    // 09:15 IST MUST NOT lock (v3.3 waits for completed 09:15-09:20 5m candle)
+    const t0915 = parseIstDateTimeToUtcMs(monDate, 9, 15);
+    const s0915 = await runNewsTickV3({ mode: 'PRE_OPEN', nowUtcMs: t0915 });
+    assert.equal(s0915.stage, 'WAIT_STAGE2_0920');
+    assert.equal(s0915.summary.locked, 0);
     assert.equal(getCallByIdV3(`${monDate}_BEL`)?.status, 'DRAFT');
 
-    // Stage 2 (09:13 IST):
-    // - BEL: full clean data -> locks PENDING rank 1
-    // - HAL: missing preOpenPrice at 09:13 -> stays DRAFT until 09:16 fallback
+    // Stage 2 at 09:20:05 IST:
+    // - BEL: completed 09:15-09:20 5m candle -> locks PENDING rank 1
+    // - HAL: 5m candle still settling at 09:20 -> stays DRAFT until 09:23 retry
     // - TCS: PRICED_IN (+4% gap on 2% ATR) -> moved to news_rejects
     // - SBIN: missing ATR14 -> NO-DEFAULT skip -> moved to news_rejects
-    const t0913 = parseIstDateTimeToUtcMs(monDate, 9, 13);
-    const quotes0913: Record<string, InjectedQuoteSnapshot> = {
+    const t0920 = parseIstDateTimeToUtcMs(monDate, 9, 20, 5);
+    const quotes0920: Record<string, InjectedQuoteSnapshot> = {
       BEL: {
         symbol: 'BEL',
         prevClose: 300,
-        preOpenPrice: 301.5, // +0.5% gap
+        preOpenPrice: 301.5,
+        first5mOpen: 301.5,
+        first5mHigh: 303.0,
+        first5mLow: 300.5,
+        first5mClose: 302.5,
+        first5mVolume: 400_000,
         atr14: 6, // ATR% = 2.0%
         dailyTurnoverCr: 420,
         prevDayHigh: 320,
@@ -166,8 +173,11 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
       HAL: {
         symbol: 'HAL',
         prevClose: 4000,
-        preOpenPrice: null, // delayed pre-open feed -> defers to 09:16
-        open0915Price: 4020,
+        preOpenPrice: 4020,
+        first5mOpen: null,
+        first5mHigh: null, // delayed 5m candle -> stays DRAFT at 09:20, retries up to 09:23
+        first5mLow: null,
+        first5mClose: null,
         atr14: 80,
         dailyTurnoverCr: 650,
         prevDayHigh: 4200,
@@ -178,7 +188,11 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
       TCS: {
         symbol: 'TCS',
         prevClose: 4000,
-        preOpenPrice: 4160, // +4.0% gap >= 1.2 * 2% = 2.4% => PRICED_IN
+        preOpenPrice: 4160,
+        first5mOpen: 4160,
+        first5mHigh: 4180,
+        first5mLow: 4140,
+        first5mClose: 4170,
         atr14: 80,
         dailyTurnoverCr: 1200,
         prevDayHigh: 4250,
@@ -189,6 +203,10 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
         symbol: 'SBIN',
         prevClose: 800,
         preOpenPrice: 804,
+        first5mOpen: 804,
+        first5mHigh: 808,
+        first5mLow: 801,
+        first5mClose: 806,
         atr14: null, // MISSING REQUIRED DATA -> MUST SKIP!
         dailyTurnoverCr: 1500,
         prevDayHigh: 830,
@@ -199,35 +217,45 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
 
     const s2 = await runNewsTickV3({
       mode: 'PRE_OPEN',
-      nowUtcMs: t0913,
+      nowUtcMs: t0920,
       injectedMarketRegime: { niftyGapPct: 0.2, indiaVix: 14.5 },
-      injectedQuotes: quotes0913,
+      injectedQuotes: quotes0920,
     });
-    assert.equal(s2.stage, 'STAGE2_LOCK_0912');
+    assert.equal(s2.stage, 'STAGE2_LOCK_0920');
     assert.equal(s2.summary.locked, 1); // BEL locked
     assert.equal(getCallByIdV3(`${monDate}_BEL`)?.status, 'PENDING');
     assert.equal(getCallByIdV3(`${monDate}_BEL`)?.rank, 1);
-    assert.equal(getCallByIdV3(`${monDate}_HAL`)?.status, 'DRAFT'); // deferred
+    assert.equal(getCallByIdV3(`${monDate}_HAL`)?.status, 'DRAFT'); // deferred until 09:23
     assert.equal(getCallByIdV3(`${monDate}_TCS`), null); // moved to rejects
     assert.equal(getCallByIdV3(`${monDate}_SBIN`), null); // moved to rejects
 
-    // 09:15 IST Fallback & Cleanup (immediate at market open — no 09:16/09:20 wait!): HAL locks using 09:15 confirmed open price!
-    const t0915 = parseIstDateTimeToUtcMs(monDate, 9, 15);
-    const sFallback = await runNewsTickV3({
+    // 09:23 IST final grace minute: HAL's completed 5m candle arrives & locks as rank 2; zero unlocked remain!
+    const t0923 = parseIstDateTimeToUtcMs(monDate, 9, 23);
+    const quotes0923: Record<string, InjectedQuoteSnapshot> = {
+      ...quotes0920,
+      HAL: {
+        ...quotes0920.HAL,
+        first5mOpen: 4020,
+        first5mHigh: 4040,
+        first5mLow: 4010,
+        first5mClose: 4035,
+      },
+    };
+    const sFinal = await runNewsTickV3({
       mode: 'PRE_OPEN',
-      nowUtcMs: t0915,
+      nowUtcMs: t0923,
       injectedMarketRegime: { niftyGapPct: 0.2, indiaVix: 14.5 },
-      injectedQuotes: quotes0913,
+      injectedQuotes: quotes0923,
     });
-    assert.equal(sFallback.stage, 'FALLBACK_AND_CLEANUP_0916');
-    assert.equal(sFallback.summary.fallbackLocked, 1);
+    assert.equal(sFinal.stage, 'STAGE2_LOCK_0920');
+    assert.equal(sFinal.summary.locked, 1);
 
     const halLocked = getCallByIdV3(`${monDate}_HAL`);
     assert.ok(halLocked);
     assert.equal(halLocked.status, 'PENDING');
     assert.equal(halLocked.rank, 2);
 
-    // Zero WATCHLIST or DRAFT remain after 09:16 cleanup!
+    // Zero WATCHLIST or DRAFT remain after 09:23 cleanup!
     const remainingUnlocked = listAllCallsV3().filter(
       (c) => c.status === 'WATCHLIST' || c.status === 'DRAFT'
     );
@@ -235,7 +263,7 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
     assert.ok(listRejectsV3(monDate).length >= 2);
   });
 
-  it('enforces v3.2 09:20:00 single-shot fill & re-anchor, same-bar SL priority (0.15R cost), Live disabled, and 16:05 Audit', async () => {
+  it('enforces v3.3 09:20-11:30 SL-Limit trigger, no look-ahead, same-bar SL priority (0.12R cost), Live disabled, and 16:05 Audit', async () => {
     const monDate = '2026-04-20';
     const sun2200 = parseIstDateTimeToUtcMs('2026-04-19', 22, 0);
 
@@ -248,28 +276,32 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
           title: 'BEL bags Rs 4,500 crore defence order from Ministry of Defence',
           source: 'NSE India Filing',
           newsTimeIso: new Date(sun2200).toISOString(),
-          sectorTailwindScore: 2,
+          sectorTailwindScore: 1.2,
         },
         {
           symbol: 'HAL',
           title: 'HAL secures Rs 6,000 crore defence aerospace contract',
           source: 'BSE India Filing',
           newsTimeIso: new Date(sun2200).toISOString(),
-          sectorTailwindScore: 2,
+          sectorTailwindScore: 1.2,
         },
       ],
     });
     await runNewsTickV3({ mode: 'PRE_OPEN', nowUtcMs: parseIstDateTimeToUtcMs(monDate, 8, 50) });
     await runNewsTickV3({
       mode: 'PRE_OPEN',
-      nowUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 13),
+      nowUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 20, 5),
       injectedMarketRegime: { niftyGapPct: 0.1, indiaVix: 14.0 },
       injectedQuotes: {
         BEL: {
           symbol: 'BEL',
           prevClose: 1000,
-          preOpenPrice: 1000,
-          atr14: 20, // Entry = 1002.00, Risk = 8.00, SL = 994.00, Target = 1014.80
+          preOpenPrice: 1001,
+          first5mOpen: 1001,
+          first5mHigh: 1005, // Trigger 1005.1, Limit 1006.7, SL 995.0 (risk 10.1), Target 1021.2
+          first5mLow: 999,
+          first5mClose: 1004,
+          atr14: 20,
           dailyTurnoverCr: 500,
           prevDayHigh: 1050,
           prevDayLow: 960,
@@ -279,7 +311,11 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
         HAL: {
           symbol: 'HAL',
           prevClose: 4000,
-          preOpenPrice: 4000,
+          preOpenPrice: 4005,
+          first5mOpen: 4005,
+          first5mHigh: 4020,
+          first5mLow: 3995,
+          first5mClose: 4015,
           atr14: 80,
           dailyTurnoverCr: 650,
           prevDayHigh: 4200,
@@ -292,30 +328,37 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
 
     const belLocked = getCallByIdV3(`${monDate}_BEL`);
     assert.ok(belLocked);
-    assert.equal(belLocked.entry, 1002);
-    assert.equal(belLocked.sl, 994);
-    assert.equal(belLocked.target, 1014.8);
+    assert.equal(belLocked.entry, 1005.1);
+    assert.equal(belLocked.entryMin, 1005.1);
+    assert.equal(belLocked.entryMax, 1006.7);
+    assert.equal(belLocked.sl, 995);
+    assert.equal(belLocked.target, 1021.2);
 
-    // Step 1 immediately at 09:15:02 IST (no 09:20 wait!): BEL triggers at 1002.5 inside Static Entry Range [1000, 1004]; HAL stays PENDING while quote missing
-    const t091502 = parseIstDateTimeToUtcMs(monDate, 9, 15, 2);
+    // Step 1 at 09:25 IST: 09:20-09:25 bar crosses Trigger 1005.1 (open 1004) -> fills at 1005.1; HAL stays PENDING while quote missing
+    const t0925 = parseIstDateTimeToUtcMs(monDate, 9, 25);
     await runNewsTickV3({
       mode: 'MARKET',
-      nowUtcMs: t091502,
+      nowUtcMs: t0925,
       injectedQuotes: {
-        BEL: { symbol: 'BEL', ltp: 1002.5 },
+        BEL: { symbol: 'BEL', ltp: 1008 },
       },
-      injected5mBars: {},
+      injected5mBars: {
+        BEL: [
+          { startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 15), open: 1001, high: 1005, low: 999, close: 1004 },
+          { startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 20), open: 1004, high: 1010, low: 1003, close: 1008 },
+        ],
+      },
     });
     const belTriggered = getCallByIdV3(`${monDate}_BEL`);
     assert.equal(belTriggered?.status, 'TRIGGERED');
-    assert.equal(belTriggered?.triggerPrice, 1002.5);
-    assert.equal(belTriggered?.entry, 1002);
-    assert.equal(belTriggered?.sl, 994);
-    assert.equal(belTriggered?.target, 1014.8);
+    assert.equal(belTriggered?.triggerPrice, 1005.1);
+    assert.equal(belTriggered?.entry, 1005.1);
+    assert.equal(belTriggered?.sl, 995);
+    assert.equal(belTriggered?.target, 1021.2);
     assert.equal(getCallByIdV3(`${monDate}_HAL`)?.status, 'PENDING');
 
     // Step 2 at 09:35 IST:
-    // 1. 09:30 bar breaches BOTH SL (994) and Target (1014.8) -> MUST resolve conservatively as SL_HIT (-1.21R from real fill 1002.5)!
+    // 1. 09:30 bar breaches BOTH SL (995) and Target (1021.2) -> MUST resolve conservatively as SL_HIT (-1.12R with 0.12R liquid cost)!
     // 2. Live Breaking News is disabled (LIVE_NEWS_ENABLED=false) -> liveCreated === 0!
     const t0935 = parseIstDateTimeToUtcMs(monDate, 9, 35);
     const mkt = await runNewsTickV3({
@@ -327,8 +370,8 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
           symbol: 'LT',
           title: 'L&T wins Rs 7,500 crore EPC metro infrastructure contract',
           source: 'BSE India Filing',
-          newsTimeIso: new Date(t091502).toISOString(),
-          sectorTailwindScore: 2,
+          newsTimeIso: new Date(t0925).toISOString(),
+          sectorTailwindScore: 1.2,
         },
       ],
       injectedQuotes: {
@@ -347,11 +390,11 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
       },
       injected5mBars: {
         BEL: [
-          { startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 15), high: 1004, low: 999, close: 1002.5 },
-          { startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 30), high: 1016, low: 993, close: 1010 },
+          { startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 20), open: 1004, high: 1010, low: 1003, close: 1008 },
+          { startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 30), open: 1008, high: 1025, low: 993, close: 1010 },
         ],
         LT: [
-          { startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 25), high: 3515, low: 3495, close: 3512 },
+          { startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 25), open: 3505, high: 3515, low: 3495, close: 3512 },
         ],
       },
     });
@@ -359,30 +402,30 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
     const belAfter = getCallByIdV3(`${monDate}_BEL`);
     assert.ok(belAfter);
     assert.equal(belAfter.status, 'SL_HIT');
-    // Real fill 1002.5 -> static SL 994 = -8.5 / 8 = -1.0625R - 0.15R cost = -1.21R
-    assert.equal(belAfter.netR, -1.21);
-    // 09:14 static levels remain immutable after TRIGGERED & SL_HIT!
-    assert.equal(belAfter.triggerPrice, 1002.5);
-    assert.equal(belAfter.entry, 1002);
-    assert.equal(belAfter.sl, 994);
-    assert.equal(belAfter.target, 1014.8);
+    // Actual fill 1005.1 -> static SL 995 = -1.00R - 0.12R liquid cost = -1.12R
+    assert.equal(belAfter.netR, -1.12);
+    // 09:20 static levels remain immutable after TRIGGERED & SL_HIT!
+    assert.equal(belAfter.triggerPrice, 1005.1);
+    assert.equal(belAfter.entry, 1005.1);
+    assert.equal(belAfter.sl, 995);
+    assert.equal(belAfter.target, 1021.2);
 
-    // Live Breaking News disabled in v3.2
+    // Live Breaking News disabled in v3.3
     assert.equal(mkt.summary.liveCreated, 0);
     assert.equal(getCallByIdV3(`${monDate}_LT_LIVE`), null);
 
-    // At 15:15 hard exit, HAL with no quote/bar data all day resolves to DATA_MISSING_AT_ENTRY
-    const t1515 = parseIstDateTimeToUtcMs(monDate, 15, 15);
+    // At 11:30 entry window cutoff, HAL with no quote/bar data resolves to DATA_MISSING_AT_ENTRY!
+    const t1130 = parseIstDateTimeToUtcMs(monDate, 11, 30);
     await runNewsTickV3({
       mode: 'MARKET',
-      nowUtcMs: t1515,
+      nowUtcMs: t1130,
       injectedQuotes: {},
       injected5mBars: {},
     });
     assert.equal(getCallByIdV3(`${monDate}_HAL`)?.status, 'DATA_MISSING_AT_ENTRY');
 
     // Ledger honesty check: <20 decided => "Insufficient data"
-    const desk = getNewsDeskResponseV3({ nowUtcMs: t1515 });
+    const desk = getNewsDeskResponseV3({ nowUtcMs: t1130 });
     assert.equal(desk.accuracyLabel, 'Insufficient data');
     assert.equal(desk.winRate, null);
     assert.equal(desk.metrics.skipCounts?.dataMissingAtEntry, 1);
@@ -399,6 +442,156 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
       nowUtcMs: parseIstDateTimeToUtcMs(monDate, 16, 5),
     });
     assert.equal(audit.summary.auditClosed, 0);
+  });
+
+  it('enforces v3.3 P0 Fail-Closed Gemini AI Gate (AI_UNVERIFIED at 09:23) and Server-Enforced STOP FOR TODAY Kill Switch (SKIPPED_KILL_SWITCH)', async () => {
+    const monDate = '2026-04-20';
+    const sun2200 = parseIstDateTimeToUtcMs('2026-04-19', 22, 0);
+
+    // 1) Fail-Closed AI Gate: unverified draft is held at 09:20 and rejected as AI_UNVERIFIED at 09:23 (NEVER locked!)
+    await runNewsTickV3({
+      mode: 'NIGHT_INGEST',
+      nowUtcMs: sun2200,
+      injectedNews: [
+        {
+          symbol: 'BEL',
+          title: 'BEL bags Rs 4,500 crore defence radar order from Indian Air Force',
+          source: 'NSE India Filing',
+          newsTimeIso: new Date(sun2200).toISOString(),
+          sectorTailwindScore: 1.2,
+        },
+      ],
+    });
+    await runNewsTickV3({ mode: 'PRE_OPEN', nowUtcMs: parseIstDateTimeToUtcMs(monDate, 8, 50) });
+
+    const quoteBel: Record<string, InjectedQuoteSnapshot> = {
+      BEL: {
+        symbol: 'BEL',
+        prevClose: 300,
+        preOpenPrice: 301.5,
+        first5mOpen: 301.5,
+        first5mHigh: 303,
+        first5mLow: 300.5,
+        first5mClose: 302.5,
+        atr14: 6,
+        dailyTurnoverCr: 420,
+        prevDayHigh: 320,
+        prevDayLow: 292,
+        tenDayAgoClose: 298,
+      },
+    };
+
+    // At 09:20 with AI unavailable -> fail-closed hold (0 locked, stays DRAFT)
+    const hold0920 = await runNewsTickV3({
+      mode: 'PRE_OPEN',
+      nowUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 20),
+      injectedMarketRegime: { niftyGapPct: 0.1, indiaVix: 14 },
+      injectedQuotes: quoteBel,
+      enforceFailClosedAiGate: true,
+    });
+    assert.equal(hold0920.summary.locked, 0);
+    assert.equal(getCallByIdV3(`${monDate}_BEL`)?.status, 'DRAFT');
+
+    // At 09:23 final lock minute -> rejected as AI_UNVERIFIED into news_rejects
+    const rej0923 = await runNewsTickV3({
+      mode: 'PRE_OPEN',
+      nowUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 23),
+      injectedMarketRegime: { niftyGapPct: 0.1, indiaVix: 14 },
+      injectedQuotes: quoteBel,
+      enforceFailClosedAiGate: true,
+    });
+    assert.equal(rej0923.summary.locked, 0);
+    assert.equal(getCallByIdV3(`${monDate}_BEL`), null);
+    assert.ok(listRejectsV3(monDate).some((r) => /AI_UNVERIFIED/i.test(r.reason)));
+
+    // 2) Server-Enforced STOP FOR TODAY Kill Switch: 2 SL hits (-2.24R <= -2.0R) cancels remaining PENDING as SKIPPED_KILL_SWITCH
+    clearNewsStoreV3ForTest();
+    await runNewsTickV3({
+      mode: 'NIGHT_INGEST',
+      nowUtcMs: sun2200,
+      injectedNews: [
+        {
+          symbol: 'BEL',
+          title: 'BEL bags Rs 4,500 crore defence radar order win',
+          source: 'NSE India Filing',
+          newsTimeIso: new Date(sun2200).toISOString(),
+          sectorTailwindScore: 1.2,
+        },
+        {
+          symbol: 'LT',
+          title: 'L&T bags Rs 7,200 crore railway electrification contract',
+          source: 'NSE India Filing',
+          newsTimeIso: new Date(sun2200).toISOString(),
+          sectorTailwindScore: 1.2,
+        },
+        {
+          symbol: 'TCS',
+          title: 'TCS Q4 results beat estimates, net profit jumps 24% YoY',
+          source: 'NSE India Filing',
+          newsTimeIso: new Date(sun2200).toISOString(),
+          sectorTailwindScore: 1.2,
+        },
+      ],
+    });
+    await runNewsTickV3({ mode: 'PRE_OPEN', nowUtcMs: parseIstDateTimeToUtcMs(monDate, 8, 50) });
+    await runNewsTickV3({
+      mode: 'PRE_OPEN',
+      nowUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 20),
+      injectedMarketRegime: { niftyGapPct: 0.1, indiaVix: 14 },
+      injectedQuotes: {
+        BEL: { symbol: 'BEL', prevClose: 300, preOpenPrice: 301, first5mOpen: 301, first5mHigh: 303, first5mLow: 300, first5mClose: 302, atr14: 6, dailyTurnoverCr: 400, prevDayHigh: 320, prevDayLow: 290, tenDayAgoClose: 298 },
+        LT: { symbol: 'LT', prevClose: 3500, preOpenPrice: 3510, first5mOpen: 3510, first5mHigh: 3530, first5mLow: 3500, first5mClose: 3525, atr14: 70, dailyTurnoverCr: 900, prevDayHigh: 3700, prevDayLow: 3400, tenDayAgoClose: 3480 },
+        TCS: { symbol: 'TCS', prevClose: 4000, preOpenPrice: 4010, first5mOpen: 4010, first5mHigh: 4030, first5mLow: 4000, first5mClose: 4020, atr14: 80, dailyTurnoverCr: 1200, prevDayHigh: 4200, prevDayLow: 3900, tenDayAgoClose: 3980 },
+      },
+    });
+
+    // Trigger BEL & LT at 09:25 (both fill), TCS stays below trigger
+    await runNewsTickV3({
+      mode: 'MARKET',
+      nowUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 25),
+      injectedQuotes: {
+        BEL: { symbol: 'BEL', ltp: 304 },
+        LT: { symbol: 'LT', ltp: 3540 },
+        TCS: { symbol: 'TCS', ltp: 4015 },
+      },
+      injected5mBars: {
+        BEL: [{ startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 20), open: 302, high: 304.5, low: 301.5, close: 304 }],
+        LT: [{ startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 20), open: 3525, high: 3545, low: 3520, close: 3540 }],
+        TCS: [{ startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 20), open: 4018, high: 4025, low: 4010, close: 4015 }],
+      },
+    });
+
+    // Both BEL & LT hit SL on 09:30 bar -> Net R = -2.24R <= -2.0R!
+    await runNewsTickV3({
+      mode: 'MARKET',
+      nowUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 35),
+      injectedQuotes: {
+        BEL: { symbol: 'BEL', ltp: 295 },
+        LT: { symbol: 'LT', ltp: 3470 },
+        TCS: { symbol: 'TCS', ltp: 4015 },
+      },
+      injected5mBars: {
+        BEL: [{ startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 30), open: 303, high: 303.5, low: 295, close: 296 }],
+        LT: [{ startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 30), open: 3535, high: 3538, low: 3470, close: 3475 }],
+        TCS: [{ startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 30), open: 4015, high: 4025, low: 4010, close: 4015 }],
+      },
+    });
+
+    // Next MARKET tick at 09:40: even though TCS crosses its trigger, Server Kill Switch marks it SKIPPED_KILL_SWITCH!
+    await runNewsTickV3({
+      mode: 'MARKET',
+      nowUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 40),
+      injectedQuotes: {
+        TCS: { symbol: 'TCS', ltp: 4040 },
+      },
+      injected5mBars: {
+        TCS: [{ startUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 35), open: 4020, high: 4045, low: 4018, close: 4040 }],
+      },
+    });
+    assert.equal(getCallByIdV3(`${monDate}_TCS`)?.status, 'SKIPPED_KILL_SWITCH');
+    const deskAfterKs = getNewsDeskResponseV3({ nowUtcMs: parseIstDateTimeToUtcMs(monDate, 9, 40) });
+    assert.equal(deskAfterKs.dayRisk.stopForToday, true);
+    assert.equal(deskAfterKs.metrics.skipCounts?.skippedKillSwitch, 1);
   });
 
   it('enforces x-cron-secret on POST /api/tick and Password-2 owner-only on POST /api/owner/news/force-tick', async () => {
