@@ -182,11 +182,63 @@ export function parseBonusRatioValue(label: string): number {
   return round2(bonusShares / heldShares);
 }
 
+export interface BuybackVerdictParams {
+  entryPrice: number;
+  offerPrice: number;
+  retailCapRs: number; // e.g., 200000
+  estimatedAcceptanceRatio: number; // 0 to 1, e.g., 0.45 for 45%
+  expectedPostDropPct?: number; // default -0.08 (-8% post-buyback dip assumption)
+}
+
+/**
+ * Dual-Exit Verdict using estimated Acceptance Ratio (AR) + post-buyback dip risk (-8% default)
+ * minus statutory cost (0.35% STT + brokerage + tender charges).
+ */
+export function getBuybackVerdict(params: BuybackVerdictParams): {
+  action: 'HOLD_FOR_FULL_TENDER_BUYBACK' | 'BOOK_PROFIT_AT_T_MINUS_1';
+  netExpectedReturnPct: number;
+  reason: string;
+} {
+  const { entryPrice, offerPrice, retailCapRs } = params;
+  const ar = Math.max(0, Math.min(1, Number(params.estimatedAcceptanceRatio) || 0));
+  const postDrop = params.expectedPostDropPct ?? -0.08;
+
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(offerPrice) || offerPrice <= 0) {
+    return {
+      action: 'BOOK_PROFIT_AT_T_MINUS_1',
+      netExpectedReturnPct: 0,
+      reason: 'Entry or Offer price missing — exit T-1 in open market.',
+    };
+  }
+
+  const remainingPremium = (offerPrice - entryPrice) / entryPrice;
+  const expectedGrossReturn = ar * remainingPremium + (1 - ar) * postDrop;
+
+  const statutoryCostPct = 0.0035; // STT + brokerage + tender charges
+  const netExpectedReturnPct = (expectedGrossReturn - statutoryCostPct) * 100;
+
+  if (
+    retailCapRs <= 200000 &&
+    remainingPremium >= 0.18 &&
+    netExpectedReturnPct >= 6.0
+  ) {
+    return {
+      action: 'HOLD_FOR_FULL_TENDER_BUYBACK',
+      netExpectedReturnPct: Number(netExpectedReturnPct.toFixed(2)),
+      reason: `High Net EV (+${netExpectedReturnPct.toFixed(2)}%) based on ${(ar * 100).toFixed(0)}% AR and ₹2L retail quota.`,
+    };
+  }
+
+  return {
+    action: 'BOOK_PROFIT_AT_T_MINUS_1',
+    netExpectedReturnPct: Number(netExpectedReturnPct.toFixed(2)),
+    reason: `Risk-adjusted EV (${netExpectedReturnPct >= 0 ? '+' : ''}${netExpectedReturnPct.toFixed(2)}%) insufficient vs post-buyback drop risk. Exit T-1.`,
+  };
+}
+
 /**
  * Dual-Action Strategy Verdict Logic for Passed Buyback Stocks (evaluated up to T-1):
- * - Mode 2 ("HOLD FOR FULL TENDER BUYBACK"): ONLY IF Remaining Buyback Premium >= 15%
- *   AND Estimated Retail Acceptance Ratio >= 40% AND within SEBI <= ₹2L Retail Quota.
- * - Mode 1 ("BOOK PROFIT AT T-1 (3:15 PM IST)"): Otherwise exit 100% open market at T-1.
+ * - Delegates to getBuybackVerdict (Acceptance Ratio + -8% post-buyback dip assumption - 0.35% statutory cost).
  */
 export function computeBuybackDualExitVerdict(params: {
   buybackPrice: number;
@@ -215,36 +267,27 @@ export function computeBuybackDualExitVerdict(params: {
   );
   const quotaApplicable = params.sebiRetailQuotaApplicable !== false;
   const valueAtOffer = Number(params.sebiBuybackValueAtOfferPrice ?? 0);
-  const withinRetailCap = valueAtOffer <= 0 || valueAtOffer <= SEBI_RETAIL_BUYBACK_LIMIT;
+  const retailCapRs = !quotaApplicable
+    ? SEBI_RETAIL_BUYBACK_LIMIT + 1
+    : valueAtOffer > 0
+      ? valueAtOffer
+      : SEBI_RETAIL_BUYBACK_LIMIT;
 
-  if (
-    remainingPremiumPct >= BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT &&
-    estAcceptanceRatio >= BUYBACK_DUAL_EXIT_MIN_ACCEPTANCE_PCT &&
-    quotaApplicable &&
-    withinRetailCap
-  ) {
+  const verdict = getBuybackVerdict({
+    entryPrice: cmp,
+    offerPrice: offer,
+    retailCapRs,
+    estimatedAcceptanceRatio: estAcceptanceRatio / 100,
+  });
+
+  if (verdict.action === 'HOLD_FOR_FULL_TENDER_BUYBACK') {
     return {
       mode: 'HOLD_FOR_FULL_TENDER',
       badge: 'HOLD FOR FULL TENDER BUYBACK',
       remainingPremiumPct,
       estAcceptanceRatio,
-      advice: `Remaining Premium ${remainingPremiumPct.toFixed(1)}% (>= ${BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT}%) & Est. Retail Acceptance ${estAcceptanceRatio.toFixed(0)}% (>= ${BUYBACK_DUAL_EXIT_MIN_ACCEPTANCE_PCT}%) within SEBI ₹2L Quota — hold through Record Date to tender.`,
+      advice: verdict.reason,
     };
-  }
-
-  const reasons: string[] = [];
-  if (remainingPremiumPct < BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT) {
-    reasons.push(
-      `Remaining Premium ${remainingPremiumPct.toFixed(1)}% < ${BUYBACK_DUAL_EXIT_PREMIUM_THRESHOLD_PCT}%`
-    );
-  }
-  if (estAcceptanceRatio < BUYBACK_DUAL_EXIT_MIN_ACCEPTANCE_PCT) {
-    reasons.push(
-      `Est. Acceptance ${estAcceptanceRatio.toFixed(0)}% < ${BUYBACK_DUAL_EXIT_MIN_ACCEPTANCE_PCT}%`
-    );
-  }
-  if (!quotaApplicable || !withinRetailCap) {
-    reasons.push('SEBI <= ₹2L Retail Quota not met');
   }
 
   return {
@@ -252,7 +295,7 @@ export function computeBuybackDualExitVerdict(params: {
     badge: 'BOOK PROFIT AT T-1 (3:15 PM IST)',
     remainingPremiumPct,
     estAcceptanceRatio,
-    advice: `${reasons.join(' · ')} — book 100% profit in open market at T-1 (3:15 PM IST).`,
+    advice: verdict.reason,
   };
 }
 

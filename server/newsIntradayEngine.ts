@@ -1165,12 +1165,53 @@ export interface ExecutionStepResultV3 {
   outcome?: 'WIN' | 'LOSS' | 'NEUTRAL' | null;
 }
 
+export type FillCheckResult =
+  | { status: 'FILLED'; fillPrice: number }
+  | { status: 'MISSED_GAP_PAST_LIMIT'; fillPrice: null }
+  | { status: 'NOT_TRIGGERED'; fillPrice: null };
+
+export function evaluateSlLimitEntry(params: {
+  side: 'BUY' | 'SELL';
+  candleOpen: number;
+  candleHigh: number;
+  candleLow: number;
+  triggerPrice: number;
+  limitPrice: number;
+  slippageTicksPct?: number; // default 0.001 (0.10%)
+}): FillCheckResult {
+  const { side, candleOpen, candleHigh, candleLow, triggerPrice, limitPrice } = params;
+  const slip = params.slippageTicksPct ?? 0.001;
+
+  if (side === 'BUY') {
+    if (candleOpen > limitPrice) {
+      return { status: 'MISSED_GAP_PAST_LIMIT', fillPrice: null };
+    }
+    if (candleHigh < triggerPrice) {
+      return { status: 'NOT_TRIGGERED', fillPrice: null };
+    }
+    const rawFill = Math.max(candleOpen, triggerPrice) * (1 + slip);
+    const fillPrice = Math.min(limitPrice, rawFill);
+    return { status: 'FILLED', fillPrice: Number(fillPrice.toFixed(2)) };
+  } else {
+    if (candleOpen < limitPrice) {
+      return { status: 'MISSED_GAP_PAST_LIMIT', fillPrice: null };
+    }
+    if (candleLow > triggerPrice) {
+      return { status: 'NOT_TRIGGERED', fillPrice: null };
+    }
+    const rawFill = Math.min(candleOpen, triggerPrice) * (1 - slip);
+    const fillPrice = Math.max(limitPrice, rawFill);
+    return { status: 'FILLED', fillPrice: Number(fillPrice.toFixed(2)) };
+  }
+}
+
 export const TERMINAL_NEWS_STATUSES_V32: ReadonlySet<NewsIntradayStatus> = new Set([
   'TARGET_HIT',
   'SL_HIT',
   'CLOSED_1515',
   'NOT_TRIGGERED',
   'MISSED_MOVE',
+  'MISSED_GAP_PAST_LIMIT',
   'OUT_OF_RANGE',
   'SL_TOUCHED_PRE_ENTRY',
   'TARGET_TOUCHED_PRE_ENTRY',
@@ -1183,6 +1224,7 @@ export const TERMINAL_NEWS_STATUSES_V32: ReadonlySet<NewsIntradayStatus> = new S
 
 export const SKIP_NEWS_STATUSES_V32: ReadonlySet<NewsIntradayStatus> = new Set([
   'OUT_OF_RANGE',
+  'MISSED_GAP_PAST_LIMIT',
   'SL_TOUCHED_PRE_ENTRY',
   'TARGET_TOUCHED_PRE_ENTRY',
   'CIRCUIT_AT_ENTRY',
@@ -1364,22 +1406,56 @@ export function evaluateSingleShotEntry0920V32(params: {
     };
   };
 
-  // Scan 09:20–11:30 5-min bars chronologically for SL-Limit execution
+  // Scan 09:20–11:30 5-min bars chronologically for SL-Limit execution with gap & slippage guard
   for (const bar of sessionBars) {
+    const barIso = new Date(bar.startUtcMs).toISOString();
+
+    if (isPositiveFinite(bar.open)) {
+      const fillCheck = evaluateSlLimitEntry({
+        side: call.side,
+        candleOpen: bar.open,
+        candleHigh: bar.high,
+        candleLow: bar.low,
+        triggerPrice: trigger,
+        limitPrice,
+      });
+      if (fillCheck.status === 'MISSED_GAP_PAST_LIMIT') {
+        return {
+          status: 'MISSED_GAP_PAST_LIMIT',
+          statusReason: `MISSED_GAP_PAST_LIMIT: Candle open ₹${r2(bar.open)} Limit ₹${limitPrice} ke paar gap hui, fake fill skip kiya gaya.`,
+          exitTime: barIso,
+          exitPrice: r2(bar.open),
+        };
+      }
+      if (fillCheck.status === 'FILLED') {
+        return buildTriggerResult(fillCheck.fillPrice, barIso);
+      }
+    }
+
     if (call.side === 'BUY') {
-      // BUY SL-Limit triggers when bar trades >= trigger AND low <= limitPrice
-      const triggeredAndFilled = bar.high >= trigger - 1e-9 && bar.low <= limitPrice + 1e-9;
-      if (triggeredAndFilled) {
-        const gappedPastTrigger =
-          (isPositiveFinite(bar.open) && bar.open > trigger + 1e-9) || bar.low > trigger + 1e-9;
-        const fillPx = gappedPastTrigger ? limitPrice : trigger;
-        return buildTriggerResult(fillPx, new Date(bar.startUtcMs).toISOString());
+      if (!isPositiveFinite(bar.open)) {
+        // Synthetic bar fallback when bar.open is omitted: preserve pre-entry SL/Target check first when gapping
+        const triggeredAndFilled = bar.high >= trigger - 1e-9 && bar.low <= limitPrice + 1e-9;
+        if (triggeredAndFilled) {
+          const synthOpen = bar.low > trigger + 1e-9 ? limitPrice : trigger;
+          const fillCheck = evaluateSlLimitEntry({
+            side: 'BUY',
+            candleOpen: synthOpen,
+            candleHigh: bar.high,
+            candleLow: bar.low,
+            triggerPrice: trigger,
+            limitPrice,
+          });
+          if (fillCheck.status === 'FILLED') {
+            return buildTriggerResult(fillCheck.fillPrice, barIso);
+          }
+        }
       }
       if (bar.low <= sl) {
         return {
           status: 'SL_TOUCHED_PRE_ENTRY',
           statusReason: `SL_TOUCHED_PRE_ENTRY: ${rangeLabel} trigger hue bina SL ₹${sl} touch ho gaya.`,
-          exitTime: new Date(bar.startUtcMs).toISOString(),
+          exitTime: barIso,
           exitPrice: r2(refPrice),
         };
       }
@@ -1387,24 +1463,33 @@ export function evaluateSingleShotEntry0920V32(params: {
         return {
           status: 'TARGET_TOUCHED_PRE_ENTRY',
           statusReason: `TARGET_TOUCHED_PRE_ENTRY: ${rangeLabel} fill hue bina Target ₹${target} touch ho gaya.`,
-          exitTime: new Date(bar.startUtcMs).toISOString(),
+          exitTime: barIso,
           exitPrice: r2(refPrice),
         };
       }
     } else {
-      // SELL SL-Limit triggers when bar trades <= trigger AND high >= limitPrice
-      const triggeredAndFilled = bar.low <= trigger + 1e-9 && bar.high >= limitPrice - 1e-9;
-      if (triggeredAndFilled) {
-        const gappedPastTrigger =
-          (isPositiveFinite(bar.open) && bar.open < trigger - 1e-9) || bar.high < trigger - 1e-9;
-        const fillPx = gappedPastTrigger ? limitPrice : trigger;
-        return buildTriggerResult(fillPx, new Date(bar.startUtcMs).toISOString());
+      if (!isPositiveFinite(bar.open)) {
+        const triggeredAndFilled = bar.low <= trigger + 1e-9 && bar.high >= limitPrice - 1e-9;
+        if (triggeredAndFilled) {
+          const synthOpen = bar.high < trigger - 1e-9 ? limitPrice : trigger;
+          const fillCheck = evaluateSlLimitEntry({
+            side: 'SELL',
+            candleOpen: synthOpen,
+            candleHigh: bar.high,
+            candleLow: bar.low,
+            triggerPrice: trigger,
+            limitPrice,
+          });
+          if (fillCheck.status === 'FILLED') {
+            return buildTriggerResult(fillCheck.fillPrice, barIso);
+          }
+        }
       }
       if (bar.high >= sl) {
         return {
           status: 'SL_TOUCHED_PRE_ENTRY',
           statusReason: `SL_TOUCHED_PRE_ENTRY: ${rangeLabel} trigger hue bina SL ₹${sl} touch ho gaya.`,
-          exitTime: new Date(bar.startUtcMs).toISOString(),
+          exitTime: barIso,
           exitPrice: r2(refPrice),
         };
       }
@@ -1412,7 +1497,7 @@ export function evaluateSingleShotEntry0920V32(params: {
         return {
           status: 'TARGET_TOUCHED_PRE_ENTRY',
           statusReason: `TARGET_TOUCHED_PRE_ENTRY: ${rangeLabel} fill hue bina Target ₹${target} touch ho gaya.`,
-          exitTime: new Date(bar.startUtcMs).toISOString(),
+          exitTime: barIso,
           exitPrice: r2(refPrice),
         };
       }
@@ -1793,6 +1878,7 @@ export function evaluateIntradayExecutionStepV3(params: {
 
 export function computeSkipCountsV32(calls: ReadonlyArray<NewsIntradayCall>) {
   const outOfRange = calls.filter((c) => c.status === 'OUT_OF_RANGE').length;
+  const missedGapPastLimit = calls.filter((c) => c.status === 'MISSED_GAP_PAST_LIMIT').length;
   const skippedCap = calls.filter((c) => c.status === 'SKIPPED_CAP').length;
   const skippedKillSwitch = calls.filter((c) => c.status === 'SKIPPED_KILL_SWITCH').length;
   const slTouchedPreEntry = calls.filter((c) => c.status === 'SL_TOUCHED_PRE_ENTRY').length;
@@ -1802,6 +1888,7 @@ export function computeSkipCountsV32(calls: ReadonlyArray<NewsIntradayCall>) {
   const dataMissingAtEntry = calls.filter((c) => c.status === 'DATA_MISSING_AT_ENTRY').length;
   const totalSkipped =
     outOfRange +
+    missedGapPastLimit +
     skippedCap +
     skippedKillSwitch +
     slTouchedPreEntry +
@@ -1812,6 +1899,7 @@ export function computeSkipCountsV32(calls: ReadonlyArray<NewsIntradayCall>) {
   return {
     totalSkipped,
     outOfRange,
+    missedGapPastLimit,
     skippedCap,
     skippedKillSwitch,
     slTouchedPreEntry,

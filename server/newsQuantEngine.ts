@@ -21,6 +21,8 @@ import {
   NEWS_DESK_CONFIG,
   type NewsDeskQuantConfig,
 } from './newsDeskConfig.ts';
+import { trackedFetch } from './sourceHealthTracker.ts';
+import { fetchNseJson } from './nseSession.ts';
 import {
   extractYahooSplitEvents,
   reconcilePrevCloseAndDayChange,
@@ -1789,64 +1791,8 @@ let nsePreOpenCache: {
   map: Map<string, { iep: number; changePct: number | null; prevClose: number | null }>;
 } | null = null;
 
-let nseSessionCookieCache: { cookie: string; expiresAtMs: number } | null = null;
-
-async function getNseSessionCookie(timeoutMs = 3000): Promise<string> {
-  if (nseSessionCookieCache && nseSessionCookieCache.expiresAtMs > Date.now()) {
-    return nseSessionCookieCache.cookie;
-  }
-  try {
-    const home = await fetch('https://www.nseindia.com', {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-IN,en;q=0.9',
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (home.ok) {
-      const rawCookies =
-        typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : [];
-      const cookie = rawCookies
-        .map((c) => c.split(';')[0])
-        .filter(Boolean)
-        .join('; ');
-      if (cookie) {
-        nseSessionCookieCache = { cookie, expiresAtMs: Date.now() + 4 * 60_000 };
-        return cookie;
-      }
-    }
-  } catch {
-    // Non-fatal NSE cookie warm-up failure
-  }
-  return '';
-}
-
 async function fetchNseJsonWithHeaders<T>(url: string, timeoutMs = 4500): Promise<T | null> {
-  try {
-    const cookie = await getNseSessionCookie(Math.min(3000, timeoutMs));
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        Accept: 'application/json,text/plain,*/*',
-        'Accept-Language': 'en-IN,en;q=0.9',
-        Referer: 'https://www.nseindia.com/',
-        ...(cookie ? { Cookie: cookie } : {}),
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) {
-      if (res.status === 401 || res.status === 403) {
-        nseSessionCookieCache = null;
-      }
-      return null;
-    }
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  }
+  return fetchNseJson<T>(url, { timeoutMs });
 }
 
 export async function fetchNsePreOpenIndicativePrice(
@@ -1944,11 +1890,15 @@ export async function fetchIntraday1mBars(
 
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?interval=1m&range=${range}&includePrePost=false`;
   try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return [];
+    const res = await trackedFetch(
+      'yahoo',
+      url,
+      {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+      },
+      { timeoutMs: 5000 }
+    );
+    if (!res || !res.ok) return [];
     const json = (await res.json()) as {
       chart?: {
         result?: Array<{
@@ -2601,11 +2551,15 @@ async function fetchYahooQuoteSimple(yahooSymbol: string): Promise<{
 } | null> {
   try {
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=5d&events=split`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!res.ok) return null;
+    const res = await trackedFetch(
+      'yahoo',
+      url,
+      {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+      },
+      { timeoutMs: 4500 }
+    );
+    if (!res || !res.ok) return null;
     const json = (await res.json()) as {
       chart?: {
         result?: Array<{

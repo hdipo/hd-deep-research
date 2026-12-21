@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Briefcase,
   CalendarDays,
@@ -7,7 +7,6 @@ import {
   Loader2,
   Menu,
   Moon,
-  Newspaper,
   Search,
   ShieldCheck,
   Sun,
@@ -16,28 +15,42 @@ import {
 import {
   GitHubSyncStatus,
   NavTab,
-  NewsCatalystSetup,
   PortfolioHolding,
   StockDeepReport,
   UserAppSettings,
 } from './types';
-import { DeepResearchStockView } from './components/DeepResearchStockView';
-import { LockedDeskView } from './components/LockedDeskView';
-import { PortfolioPrefill, PortfolioView } from './components/PortfolioView';
-import { NewsDeskView } from './components/NewsDeskView';
-import { EventsView } from './components/EventsView';
-import { MultibaggerView } from './components/MultibaggerView';
+import type { PortfolioPrefill } from './components/PortfolioView';
 import { SectionIsolationBoundary } from './components/SectionIsolationBoundary';
-import { AppMenuDrawer } from './components/AppMenuDrawer';
 import { PasswordGateScreen, SessionRole } from './components/PasswordGateScreen';
-import { OwnerControlModal } from './components/OwnerControlModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { DEFAULT_GITHUB_REPO_URL, RemoteAppConfig } from './config/appConfig';
+import { lazyWithRetry } from './utils/lazyWithRetry';
+
+const DeepResearchStockView = lazyWithRetry(() =>
+  import('./components/DeepResearchStockView').then((m) => ({ default: m.DeepResearchStockView }))
+);
+const LockedDeskView = lazyWithRetry(() =>
+  import('./components/LockedDeskView').then((m) => ({ default: m.LockedDeskView }))
+);
+const PortfolioView = lazyWithRetry(() =>
+  import('./components/PortfolioView').then((m) => ({ default: m.PortfolioView }))
+);
+const EventsView = lazyWithRetry(() =>
+  import('./components/EventsView').then((m) => ({ default: m.EventsView }))
+);
+const MultibaggerView = lazyWithRetry(() =>
+  import('./components/MultibaggerView').then((m) => ({ default: m.MultibaggerView }))
+);
+const AppMenuDrawer = lazyWithRetry(() =>
+  import('./components/AppMenuDrawer').then((m) => ({ default: m.AppMenuDrawer }))
+);
+const OwnerControlModal = lazyWithRetry(() =>
+  import('./components/OwnerControlModal').then((m) => ({ default: m.OwnerControlModal }))
+);
 import { fetchAppUpdateSync, isBundledNativeApk, resolveBackendApiBase } from './utils/runtimeApi';
 import { authFetch, clearAuthToken, setAuthToken, subscribeUnauthorized } from './utils/authSession';
-import { getIstDateIso, normalizeExchangeSymbol } from './utils/safeHelpers';
-import { isUiV2Enabled } from './utils/newsUiV2Config';
+import { normalizeExchangeSymbol } from './utils/safeHelpers';
 
 const STORAGE_DEEP_REPORTS = 'hd_stock_deep_reports_v1';
 const STORAGE_PORTFOLIO = 'hd_personal_portfolio_v1';
@@ -57,12 +70,11 @@ const NAV_ITEMS: Array<{
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'deep_research', label: 'HD Check', shortLabel: 'Check', icon: Search },
+  { id: 'deep_research', label: 'HD Research', shortLabel: 'Research', icon: Search },
   { id: 'swing', label: 'Swing', shortLabel: 'Swing', icon: TrendingUp },
   { id: 'long_term', label: 'Long Term', shortLabel: 'Long', icon: Landmark },
   { id: 'multibagger', label: 'Multibagger', shortLabel: 'Multi', icon: Gem },
   { id: 'portfolio', label: 'Portfolio', shortLabel: 'Portfolio', icon: Briefcase },
-  { id: 'news_desk', label: 'News', shortLabel: 'News', icon: Newspaper },
   { id: 'events', label: 'Event', shortLabel: 'Event', icon: CalendarDays },
 ];
 
@@ -359,9 +371,6 @@ export default function App() {
     const heartbeatTimer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         pingServer(90_000);
-      } else {
-        // Gentle background ping every ~4 minutes while browser/APK tab stays alive
-        pingServer(4 * 60_000 - 10_000);
       }
     }, 2 * 60_000);
 
@@ -448,17 +457,6 @@ export default function App() {
   const handleQuickAddPortfolio = (prefill: PortfolioPrefill) => {
     setPendingPortfolioPrefill(prefill);
     setActiveTab('portfolio');
-  };
-
-  const handleAddNewsToPortfolio = (item: NewsCatalystSetup) => {
-    handleQuickAddPortfolio({
-      symbol: item.symbol,
-      companyName: item.companyName,
-      market: item.exchange === 'BSE' ? 'BSE' : 'NSE',
-      entryPrice: item.currentPrice,
-      purpose: 'swing',
-      buyDate: getIstDateIso(),
-    });
   };
 
   const handleSaveHolding = (holding: PortfolioHolding) => {
@@ -611,8 +609,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* Mobile Native Android Top App Bar */}
-      <header className="lg:hidden sticky top-0 z-30 pt-safe bg-white/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+      {/* Mobile Native Android Top App Bar (solid surface avoids GPU blur jank on scroll) */}
+      <header className="lg:hidden sticky top-0 z-30 pt-safe bg-white dark:bg-[#0B0F17] border-b border-slate-200 dark:border-slate-800">
         <div className="h-[52px] px-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
@@ -657,73 +655,72 @@ export default function App() {
           remoteConfig={remoteConfig}
           isCheckingUpdate={isCheckingUpdate}
           onRecheckUpdate={() => checkForUpdates(true)}
-          compactStrip={activeTab === 'news_desk' && isUiV2Enabled()}
         />
 
-        {activeTab === 'deep_research' ? (
-          <SectionIsolationBoundary key="sec_deep" sectionName="HD Check">
-            <DeepResearchStockView
-              reports={deepReports}
-              pendingSymbol={pendingDeepSymbol}
-              remoteConfig={remoteConfig}
-              userSettings={userSettings}
-              onConsumePendingSymbol={() => setPendingDeepSymbol(null)}
-              onSaveReport={handleSaveDeepReport}
-              onDeleteReport={handleDeleteDeepReport}
-              onAddToPortfolio={handleQuickAddPortfolio}
-            />
-          </SectionIsolationBoundary>
-        ) : activeTab === 'swing' || activeTab === 'long_term' ? (
-          <SectionIsolationBoundary key={`sec_${activeTab}`} sectionName={activeTab === 'swing' ? 'Swing' : 'Long Term'}>
-            <LockedDeskView
-              key={activeTab}
-              section={activeTab}
-              remoteConfig={remoteConfig}
-              userSettings={userSettings}
-              portfolioSymbols={portfolioHoldings.map((h) => h.symbol)}
-              portfolioHoldings={portfolioHoldings}
-              onOpenDeepResearch={handleOpenDeepResearch}
-              onQuickAddPortfolio={handleQuickAddPortfolio}
-            />
-          </SectionIsolationBoundary>
-        ) : activeTab === 'multibagger' ? (
-          <SectionIsolationBoundary key="sec_multibagger" sectionName="Multibagger">
-            <MultibaggerView
-              remoteConfig={remoteConfig}
-              onOpenDeepResearch={handleOpenDeepResearch}
-            />
-          </SectionIsolationBoundary>
-        ) : activeTab === 'portfolio' ? (
-          <SectionIsolationBoundary key="sec_portfolio" sectionName="Portfolio">
-            <PortfolioView
-              holdings={portfolioHoldings}
-              pendingPrefill={pendingPortfolioPrefill}
-              remoteConfig={remoteConfig}
-              userSettings={userSettings}
-              onConsumePrefill={() => setPendingPortfolioPrefill(null)}
-              onSaveHolding={handleSaveHolding}
-              onDeleteHolding={handleDeleteHolding}
-              onImportHoldings={handleImportHoldings}
-              onOpenDeepResearch={handleOpenDeepResearch}
-            />
-          </SectionIsolationBoundary>
-        ) : activeTab === 'events' ? (
-          <SectionIsolationBoundary key="sec_events" sectionName="Event">
-            <EventsView
-              remoteConfig={remoteConfig}
-              onOpenDeepResearch={handleOpenDeepResearch}
-            />
-          </SectionIsolationBoundary>
-        ) : (
-          <SectionIsolationBoundary key="sec_news" sectionName="News">
-            <NewsDeskView
-              remoteConfig={remoteConfig}
-              userSettings={userSettings}
-              onOpenDeepResearch={handleOpenDeepResearch}
-              onAddToPortfolio={handleAddNewsToPortfolio}
-            />
-          </SectionIsolationBoundary>
-        )}
+        <Suspense
+          fallback={
+            <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />
+              <span>Loading...</span>
+            </div>
+          }
+        >
+          {activeTab === 'deep_research' ? (
+            <SectionIsolationBoundary key="sec_deep" sectionName="HD Research">
+              <DeepResearchStockView
+                reports={deepReports}
+                pendingSymbol={pendingDeepSymbol}
+                remoteConfig={remoteConfig}
+                userSettings={userSettings}
+                onConsumePendingSymbol={() => setPendingDeepSymbol(null)}
+                onSaveReport={handleSaveDeepReport}
+                onDeleteReport={handleDeleteDeepReport}
+                onAddToPortfolio={handleQuickAddPortfolio}
+              />
+            </SectionIsolationBoundary>
+          ) : activeTab === 'swing' || activeTab === 'long_term' ? (
+            <SectionIsolationBoundary key={`sec_${activeTab}`} sectionName={activeTab === 'swing' ? 'Swing' : 'Long Term'}>
+              <LockedDeskView
+                key={activeTab}
+                section={activeTab}
+                remoteConfig={remoteConfig}
+                userSettings={userSettings}
+                portfolioSymbols={portfolioHoldings.map((h) => h.symbol)}
+                portfolioHoldings={portfolioHoldings}
+                onOpenDeepResearch={handleOpenDeepResearch}
+                onQuickAddPortfolio={handleQuickAddPortfolio}
+              />
+            </SectionIsolationBoundary>
+          ) : activeTab === 'multibagger' ? (
+            <SectionIsolationBoundary key="sec_multibagger" sectionName="Multibagger">
+              <MultibaggerView
+                remoteConfig={remoteConfig}
+                onOpenDeepResearch={handleOpenDeepResearch}
+              />
+            </SectionIsolationBoundary>
+          ) : activeTab === 'portfolio' ? (
+            <SectionIsolationBoundary key="sec_portfolio" sectionName="Portfolio">
+              <PortfolioView
+                holdings={portfolioHoldings}
+                pendingPrefill={pendingPortfolioPrefill}
+                remoteConfig={remoteConfig}
+                userSettings={userSettings}
+                onConsumePrefill={() => setPendingPortfolioPrefill(null)}
+                onSaveHolding={handleSaveHolding}
+                onDeleteHolding={handleDeleteHolding}
+                onImportHoldings={handleImportHoldings}
+                onOpenDeepResearch={handleOpenDeepResearch}
+              />
+            </SectionIsolationBoundary>
+          ) : (
+            <SectionIsolationBoundary key="sec_events" sectionName="Event">
+              <EventsView
+                remoteConfig={remoteConfig}
+                onOpenDeepResearch={handleOpenDeepResearch}
+              />
+            </SectionIsolationBoundary>
+          )}
+        </Suspense>
       </main>
 
       {/* Quiet Desktop Footer */}
@@ -731,7 +728,7 @@ export default function App() {
         <div className="flex items-center gap-2.5">
           <span>HD Deep Research</span>
           <span aria-hidden="true">·</span>
-          <span>HD Check · Swing · Long Term · Multibagger · Portfolio · News · Event</span>
+          <span>HD Research · Swing · Long Term · Multibagger · Portfolio · Event</span>
         </div>
         <button
           type="button"
@@ -743,12 +740,12 @@ export default function App() {
         </button>
       </footer>
 
-      {/* Mobile Native Android Bottom Navigation Bar (7 clean tabs) */}
+      {/* Mobile Native Android Bottom Navigation Bar (solid surface avoids GPU blur jank on scroll) */}
       <nav
         aria-label="Trading navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#131A26]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-[#131A26] border-t border-slate-200 dark:border-slate-800 pb-safe"
       >
-        <div className="grid grid-cols-7 h-[62px]">
+        <div className="grid grid-cols-6 h-[62px]">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -780,32 +777,40 @@ export default function App() {
         </div>
       </nav>
 
-      <AppMenuDrawer
-        open={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        darkMode={darkMode}
-        onToggleDarkMode={() => setDarkMode((v) => !v)}
-        settings={userSettings}
-        onUpdateSettings={setUserSettings}
-        syncStatus={syncStatus}
-        remoteConfig={remoteConfig}
-        isCheckingUpdate={isCheckingUpdate}
-        onRecheckUpdate={() => checkForUpdates(true)}
-        authRole={authRole}
-        keyLabel={keyLabel}
-        lockEnabled={lockEnabled}
-        onLockApp={handleLockApp}
-        onOpenOwnerPanel={() => setOwnerModalOpen(true)}
-        onRequestOwnerLogin={() => setOwnerLoginPrompt(true)}
-      />
+      {menuOpen && (
+        <Suspense fallback={null}>
+          <AppMenuDrawer
+            open={menuOpen}
+            onClose={() => setMenuOpen(false)}
+            darkMode={darkMode}
+            onToggleDarkMode={() => setDarkMode((v) => !v)}
+            settings={userSettings}
+            onUpdateSettings={setUserSettings}
+            syncStatus={syncStatus}
+            remoteConfig={remoteConfig}
+            isCheckingUpdate={isCheckingUpdate}
+            onRecheckUpdate={() => checkForUpdates(true)}
+            authRole={authRole}
+            keyLabel={keyLabel}
+            lockEnabled={lockEnabled}
+            onLockApp={handleLockApp}
+            onOpenOwnerPanel={() => setOwnerModalOpen(true)}
+            onRequestOwnerLogin={() => setOwnerLoginPrompt(true)}
+          />
+        </Suspense>
+      )}
 
-      <OwnerControlModal
-        open={ownerModalOpen}
-        onClose={() => setOwnerModalOpen(false)}
-        remoteConfig={remoteConfig}
-        onLockStateChanged={handleOwnerLockStateChanged}
-        onOwnerTokenRotated={(newToken) => setAuthToken(newToken)}
-      />
+      {ownerModalOpen && (
+        <Suspense fallback={null}>
+          <OwnerControlModal
+            open={ownerModalOpen}
+            onClose={() => setOwnerModalOpen(false)}
+            remoteConfig={remoteConfig}
+            onLockStateChanged={handleOwnerLockStateChanged}
+            onOwnerTokenRotated={(newToken) => setAuthToken(newToken)}
+          />
+        </Suspense>
+      )}
 
       <OfflineIndicator />
     </div>

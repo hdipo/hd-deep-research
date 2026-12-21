@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+import { isChunkLoadError, triggerGuardedChunkReload } from './utils/lazyWithRetry';
 
 declare global {
   interface Window {
@@ -11,36 +12,9 @@ declare global {
   }
 }
 
-const AUTO_HEAL_RELOAD_KEY = 'hd_auto_heal_reload_ts_v1';
-
-function triggerGuardedChunkAutoReload(): boolean {
-  try {
-    const now = Date.now();
-    const last = Number(sessionStorage.getItem(AUTO_HEAL_RELOAD_KEY) || '0');
-    if (Number.isFinite(last) && now - last < 30_000) {
-      return false;
-    }
-    sessionStorage.setItem(AUTO_HEAL_RELOAD_KEY, String(now));
-    window.location.reload();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function isChunkLoadErrorMessage(msg: string): boolean {
-  const lower = (msg || '').toLowerCase();
-  return (
-    lower.includes('chunkloaderror') ||
-    lower.includes('loading chunk') ||
-    lower.includes('failed to fetch dynamically imported module') ||
-    lower.includes('importing a module script failed')
-  );
-}
-
 if (typeof window !== 'undefined') {
   window.addEventListener('vite:preloadError', (event) => {
-    if (triggerGuardedChunkAutoReload()) {
+    if (triggerGuardedChunkReload()) {
       event.preventDefault();
     }
   });
@@ -65,9 +39,8 @@ class RootErrorBoundary extends React.Component<
   }
 
   override componentDidCatch(error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error || '');
-    if (isChunkLoadErrorMessage(msg)) {
-      if (triggerGuardedChunkAutoReload()) {
+    if (isChunkLoadError(error)) {
+      if (triggerGuardedChunkReload()) {
         return;
       }
     }

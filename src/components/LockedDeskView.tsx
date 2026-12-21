@@ -959,11 +959,11 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
               <button
                 type="button"
                 onClick={handleEnableCloudLock}
-                title="Google Cloud Lock chalu karein taaki calls har device aur restart par safe rahein"
+                title="Google Cloud Sync chalu karein taaki calls har device aur restart par safe rahein"
                 className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 hover:underline"
               >
                 <Cloud className="w-3 h-3 shrink-0" />
-                <span>Cloud Lock</span>
+                <span>Cloud Sync</span>
               </button>
             )}
           </div>
@@ -1595,7 +1595,7 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                       className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-blue-700 dark:text-blue-400 hover:underline min-h-[32px] px-1"
                     >
                       <Search className="w-3 h-3" />
-                      <span>HD Check</span>
+                      <span>HD Research</span>
                     </button>
                   )}
                 </div>
@@ -1637,7 +1637,7 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
             type="button"
             aria-label="Close report"
             onClick={() => setSelectedCall(null)}
-            className="fixed inset-0 bg-slate-900/50 dark:bg-black/70 backdrop-blur-[2px] touch-none"
+            className="fixed inset-0 bg-slate-900/60 dark:bg-black/75 md:backdrop-blur-[2px] touch-none"
           />
 
           {/* Modal File Container */}
@@ -1692,7 +1692,7 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                 <>
                   <div className="flex-1 overflow-y-auto overscroll-contain">
                     {/* Sticky Modal Header — Clear Bold Stock + Large Readable Call Time */}
-                    <div className="sticky top-0 z-10 bg-white/95 dark:bg-[#131A26]/95 backdrop-blur-sm px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+                    <div className="sticky top-0 z-10 bg-white dark:bg-[#131A26] md:bg-white/95 md:dark:bg-[#131A26]/95 md:backdrop-blur-sm px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           {!selectedCall.isClosed && typeof selectedCall.rank === 'number' && (
@@ -2240,7 +2240,7 @@ export const LockedDeskView: React.FC<LockedDeskViewProps> = ({
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
                 >
                   <Search className="w-3.5 h-3.5" />
-                  <span>Full HD Check</span>
+                  <span>HD Research</span>
                 </button>
               </div>
 

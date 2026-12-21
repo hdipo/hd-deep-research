@@ -451,7 +451,7 @@ test('Section 8 & 14 (v3.3): 09:20-11:30 SL-Limit window, conservative fill, NO 
   });
   assert.equal(before0920.status, 'PENDING');
 
-  // 09:20-09:25 bar opens at 1500 and crosses trigger 1502 -> conservative fill = triggerPrice (1502)
+  // 09:20-09:25 bar opens at 1500 and crosses trigger 1502 -> conservative slippage fill = min(1503.6, 1502 * 1.001) = 1503.5
   const bar0920Cross = {
     startUtcMs: parseIstDateTimeToUtcMs('2026-12-07', 9, 20),
     open: 1500,
@@ -466,7 +466,7 @@ test('Section 8 & 14 (v3.3): 09:20-11:30 SL-Limit window, conservative fill, NO 
     ltp: 1520,
   });
   assert.equal(triggerAt0925.status, 'TRIGGERED');
-  assert.equal(triggerAt0925.triggerPrice, 1502);
+  assert.equal(triggerAt0925.triggerPrice, 1503.5);
 
   // P0 NO INTRA-BAR LOOK-AHEAD BIAS: On the triggering 09:20 bar itself, high >= target MUST NOT produce TARGET_HIT!
   const triggeredOn0920 = makeLockedCall({

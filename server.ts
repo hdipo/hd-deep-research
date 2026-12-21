@@ -28,25 +28,17 @@ import {
 import { isHealthLabelEnabled } from './server/healthLabelV2.ts';
 import {
   flushNewsStoreToDisk,
-  getNewsDeskResponseV3,
-  listCallsForTradeDateV3,
-  rehydrateLockedNewsCallsV3,
 } from './server/newsCallsStore.ts';
 import {
-  resolveAutoTickMode,
   runNewsTickV3,
-  verifyCronSecretHeader,
   type InjectedMarketRegime,
   type InjectedNewsItem,
   type InjectedQuoteSnapshot,
   type NewsTickMode,
 } from './server/newsScheduler.ts';
-import {
-  startNewsDeskAutoScheduler,
-  triggerWakeUpNewsRefreshIfStale,
-} from './server/newsAutoScheduler.ts';
 import type { Intraday5mIntervalBar } from './server/newsIntradayEngine.ts';
 import { fetchMarketEventsCalendar } from './server/eventsEngine.ts';
+import { fetchNoticeToMeetingFeed } from './server/noticeToMeetingEngine.ts';
 import {
   fetchBseFullStockV2Data,
   fetchEventMilestoneTimeline,
@@ -56,7 +48,17 @@ import {
   resolveYahooEquitySymbol,
   runEventV2AiAudit,
 } from './server/eventsV2AuditEngine.ts';
-import { mountAuthGate } from './server/authGate.ts';
+import {
+  deleteEventRadarLedgerEntry,
+  readEventRadarLedger,
+  syncEventRadarLedgerEntries,
+  upsertEventRadarLedgerEntry,
+} from './server/eventRadarLedger.ts';
+import {
+  isAllowedOwnerOrigin,
+  mountAuthGate,
+  verifyOwnerCronSecretRequest,
+} from './server/authGate.ts';
 import {
   buildLiveBackupPayload,
   createBackupSnapshot,
@@ -77,6 +79,11 @@ import {
   runSqglpBacktestLive,
   runSqglpFutureScanLive,
 } from './server/sqglpBacktestEngine.ts';
+import { runIpoMultibaggerScanLive } from './server/ipoMultibaggerEngine.ts';
+import {
+  evaluateLongTermGateBatch,
+  type LongTermGateRequestItem,
+} from './server/longTermGate.ts';
 import type { NewsIntradayCall, PortfolioHolding } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -207,12 +214,19 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use((req, res, next) => {
     const origin = req.headers.origin;
-    if (
-      origin === 'https://localhost' ||
-      origin === 'http://localhost' ||
-      origin === 'capacitor://localhost'
-    ) {
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    const isOwnerRoute =
+      req.path.startsWith('/api/owner/') || req.path === '/api/auth/change-password';
+    const originAllowed = origin ? isAllowedOwnerOrigin(origin, hostHeader) : true;
+
+    if (isOwnerRoute && origin && !originAllowed) {
+      res.status(403).json({ error: 'CORS origin not allowed for owner endpoint.' });
+      return;
+    }
+
+    if (origin && originAllowed) {
       res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
@@ -271,32 +285,12 @@ async function startServer() {
       return;
     }
     try {
-      const snapshot = getNewsDeskResponseV3({});
-      const modeNow = resolveAutoTickMode(Date.now());
-      const todayMorningAll = listCallsForTradeDateV3(snapshot.tradeDate, 'MORNING');
-      const hasUnlockedInMarket =
-        modeNow.mode === 'MARKET' &&
-        todayMorningAll.some((c) => c.status === 'WATCHLIST' || c.status === 'DRAFT');
-      const activeCallCount = hasUnlockedInMarket
-        ? 0
-        : snapshot.today.length + snapshot.live.length;
-      const tickTriggered = await triggerWakeUpNewsRefreshIfStale({
-        activeCallCount,
-        maxWaitMs: 24_000,
-      });
-      if (tickTriggered) {
-        try {
-          flushNewsStoreToDisk(false);
-        } catch {
-          // non-fatal disk flush
-        }
-      }
       const lockedDeskTriggered = triggerWakeUpLockedDeskRefreshIfDue();
       res.json({
         ok: true,
         awake: true,
         warmingUp: false,
-        tickTriggered,
+        tickTriggered: false,
         lockedDeskTriggered,
         uptimeSec: Math.round(process.uptime()),
         at: new Date().toISOString(),
@@ -592,7 +586,7 @@ async function startServer() {
 
   // Cloud Scheduler protected tick endpoint (x-cron-secret timing-safe auth, fail-closed)
   app.post('/api/tick', async (req, res) => {
-    const cronCheck = verifyCronSecretHeader(req.headers['x-cron-secret'], process.env.CRON_SECRET);
+    const cronCheck = verifyOwnerCronSecretRequest(req.headers['x-cron-secret']);
     if (!cronCheck.ok) {
       res.status(cronCheck.status).json({ error: cronCheck.error });
       return;
@@ -1297,6 +1291,50 @@ async function startServer() {
     }
   });
 
+  // IPO Multibagger Scanner — Mainboard IPOs (<365d) with 90-Day Stabilization & SQGLP Gate
+  app.post('/api/research/ipo-multibagger-scan', async (req, res) => {
+    try {
+      const body =
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+          ? (req.body as Record<string, unknown>)
+          : {};
+      const forceRefresh = body.forceRefresh === true;
+      const result = await runIpoMultibaggerScanLive({ forceRefresh });
+      res.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to scan live IPO Multibagger candidates.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  // Optional Long-Term Rule Gate (Option A: BUY + WAIT pass, AVOID filtered) for SQGLP & IPO Multibagger
+  app.post('/api/research/long-term-gate', async (req, res) => {
+    try {
+      const body =
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+          ? (req.body as Record<string, unknown>)
+          : {};
+      const rawItems = Array.isArray(body.items) ? body.items : [];
+      const items: LongTermGateRequestItem[] = rawItems
+        .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+        .map((it): LongTermGateRequestItem => ({
+          symbol: String(it.symbol || '').trim(),
+          exchange: it.exchange === 'BSE' ? 'BSE' : 'NSE',
+          companyName: typeof it.companyName === 'string' ? it.companyName : undefined,
+          sector: typeof it.sector === 'string' ? it.sector : undefined,
+        }))
+        .filter((it) => it.symbol.length > 0);
+      const forceRefresh = body.forceRefresh === true;
+      const result = await evaluateLongTermGateBatch(items, { forceRefresh });
+      res.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to run Long-Term rule check.';
+      res.status(500).json({ error: message });
+    }
+  });
+
   // Helper to clamp scores cleanly between 1 and 10 (1 decimal)
   const clampRating = (val: unknown, fallback = 7.5): number => {
     const n = Number(val);
@@ -1871,6 +1909,15 @@ ${groundedNotes}`,
       query?: string;
       market?: 'NSE' | 'BSE';
       language?: 'auto' | 'en' | 'hi' | 'hinglish';
+      mode?: 'FRESH_RESEARCH' | 'EXISTING_HOLDING';
+      purpose?: 'short_term' | 'long_term';
+      plannedCapital?: number;
+      holding?: {
+        buyPrice?: number;
+        quantity?: number;
+        buyDate?: string;
+        wantToAverage?: boolean;
+      };
     };
 
     const query = (body.query || '').trim();
@@ -1881,6 +1928,44 @@ ${groundedNotes}`,
 
     const market: 'NSE' | 'BSE' = body.market === 'BSE' ? 'BSE' : 'NSE';
     const language = body.language || 'hinglish';
+    const mode: 'FRESH_RESEARCH' | 'EXISTING_HOLDING' =
+      body.mode === 'EXISTING_HOLDING' ? 'EXISTING_HOLDING' : 'FRESH_RESEARCH';
+    const purpose: 'short_term' | 'long_term' | undefined =
+      body.purpose === 'long_term'
+        ? 'long_term'
+        : body.purpose === 'short_term'
+          ? 'short_term'
+          : undefined;
+    const plannedCapital =
+      typeof body.plannedCapital === 'number' && Number.isFinite(body.plannedCapital) && body.plannedCapital > 0
+        ? body.plannedCapital
+        : undefined;
+
+    let holding:
+      | { buyPrice: number; quantity: number; buyDate: string; wantToAverage: boolean }
+      | undefined;
+
+    if (mode === 'EXISTING_HOLDING') {
+      const buyPrice = Number(body.holding?.buyPrice);
+      const quantity = Number(body.holding?.quantity);
+      if (!Number.isFinite(buyPrice) || buyPrice <= 0 || !Number.isFinite(quantity) || quantity <= 0) {
+        res.status(400).json({
+          error: 'My Holding mode me valid Buy Price (₹) aur Quantity (> 0) dalna zaroori hai.',
+        });
+        return;
+      }
+      const rawDate = typeof body.holding?.buyDate === 'string' ? body.holding.buyDate.trim() : '';
+      const buyDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+        ? rawDate
+        : new Date().toISOString().slice(0, 10);
+      holding = {
+        buyPrice,
+        quantity: Math.max(1, Math.round(quantity)),
+        buyDate,
+        wantToAverage: Boolean(body.holding?.wantToAverage),
+      };
+    }
+
     const currency: '₹' = '₹';
     const todayIsoDate = new Date().toISOString().slice(0, 10);
 
@@ -1891,9 +1976,14 @@ ${groundedNotes}`,
           ? 'Write ALL explanations, simpleSummary, strengths, weaknesses, trapAlert, entryRule, exitRule, and every angle summary/highlights in super clear, easy-to-understand Hinglish (Hindi in Latin script) — bilkul aasan bhasha me samjhao taaki beginner bhi samajh sake.'
           : 'Write ALL explanations in crystal-clear, simple English.';
 
-    // Live Quantitative Engine FIRST (fast ~1.5s, zero 429, 100% live exchange OHLCV + Fundamentals + Multi-Model Fair Value + Live News)
+    // Live Quantitative Engine FIRST (fast ~1.5s, zero 429, 100% live exchange OHLCV + Fundamentals + Multi-Model Fair Value + Fast Parallel News)
     try {
-      const liveReport = await buildDeepResearchLive(query, market, language);
+      const liveReport = await buildDeepResearchLive(query, market, language, {
+        mode,
+        purpose,
+        plannedCapital,
+        holding,
+      });
       res.json(liveReport);
       return;
     } catch {
@@ -1914,8 +2004,8 @@ Use Google Search to gather real, latest verified data across EVERY SINGLE ANGLE
 3. PRICE ACTION: Major support zones, major resistance zones, chart structure (uptrend/downtrend/consolidation/breakout/retest).
 4. FUNDAMENTAL ANALYSIS: Market cap, P/E vs industry, latest quarterly revenue & net profit YoY/QoQ growth, ROE & ROCE, Debt-to-Equity, promoter/FII/DII holding trend, business moat.
 5. LATEST NEWS & CATALYSTS: Recent news headlines, order wins, earnings dates, management guidance, regulatory/SEBI/litigation risks.
-6. TRAP & SAFETY CHECK: Is the stock overbought/extended, operator-driven, high promoter pledge, circuit-prone, or safe & liquid for MTF (Margin Trading Facility)?
-7. ACTIONABLE PLAN: Best strategy fit (swing / short_term / long_term / mtf / avoid), realistic Entry Zone, strict Stop Loss (Exit), Target 1, Target 2, exact entry trigger, and exact exit rule.`,
+6. TRAP & SAFETY CHECK: Is the stock overbought/extended, operator-driven, high promoter pledge, circuit-prone, or illiquid?
+7. ACTIONABLE PLAN: Best horizon fit (short_term / long_term / avoid), realistic Entry Zone, strict Stop Loss (Exit), Target 1, Target 2, exact entry trigger, and exact exit rule.`,
         config: {
           tools: [{ googleSearch: {} }],
           thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
@@ -1949,7 +2039,7 @@ Rules:
 - bullCase (3 points), bearCase (3 points).
 - swot: strengths (2-3), weaknesses (2-3), opportunities (2-3), threats (2-3).
 - recentNews: 2 to 4 recent news items (last 60 days) with title, date, concise summary, importance (1-10), and sentiment ("Positive", "Neutral", or "Negative").
-- parameters: 10 daily audit checks (EMA Trend, RSI 14, MACD/Volume, Support/Resistance, Quarterly Growth, ROE/ROCE, Debt & P/E, Promoter/FII Holding, Latest News, Trap & MTF Safety) with pass/caution/fail.
+- parameters: 10 daily audit checks (EMA Trend, RSI 14, MACD/Volume, Support/Resistance, Quarterly Growth, ROE/ROCE, Debt & P/E, Promoter/FII Holding, Latest News, Trap & Liquidity Safety) with pass/caution/fail.
 - Ensure numeric prices are clean positive numbers without currency signs (stopLoss < entryMin <= entryMax < target1 < target2 for long bias).
 - Set currency strictly to "₹" (Indian NSE/BSE stocks only).
 
@@ -1976,9 +2066,8 @@ ${researchNotes}`,
               verdict: { type: Type.STRING },
               bestFitSection: {
                 type: Type.STRING,
-                description: 'swing, short_term, long_term, mtf, or avoid',
+                description: 'short_term, long_term, or avoid',
               },
-              mtfEligible: { type: Type.BOOLEAN },
               simpleSummary: { type: Type.STRING },
               keyIndicators: {
                 type: Type.ARRAY,
@@ -2079,7 +2168,6 @@ ${researchNotes}`,
               'fairValueUpsidePct',
               'verdict',
               'bestFitSection',
-              'mtfEligible',
               'simpleSummary',
               'keyIndicators',
               'techSummaryOverall',
@@ -2128,15 +2216,11 @@ ${researchNotes}`,
       const detectedCurr: '₹' | '$' = '₹';
       const detectedMarket: 'NSE' | 'BSE' =
         String(d.exchange || '').toUpperCase().includes('BSE') ? 'BSE' : market;
-      const rawFit = String(d.bestFitSection || 'swing');
-      const bestFitSection: 'swing' | 'short_term' | 'long_term' | 'mtf' | 'avoid' =
-        rawFit === 'swing' ||
-        rawFit === 'short_term' ||
-        rawFit === 'long_term' ||
-        rawFit === 'mtf' ||
-        rawFit === 'avoid'
+      const rawFit = String(d.bestFitSection || 'short_term');
+      const bestFitSection: 'short_term' | 'long_term' | 'avoid' =
+        rawFit === 'short_term' || rawFit === 'long_term' || rawFit === 'avoid'
           ? rawFit
-          : 'swing';
+          : 'short_term';
 
       const techScore = clampRating(d.technicalScore, 6.5);
       const paScore = clampRating(d.priceActionScore, 6.5);
@@ -2167,7 +2251,6 @@ ${researchNotes}`,
           : undefined,
         verdict: String(d.verdict || 'Watchlist'),
         bestFitSection,
-        mtfEligible: Boolean(d.mtfEligible),
         simpleSummary: String(d.simpleSummary || ''),
         keyIndicators: Array.isArray(d.keyIndicators)
           ? (d.keyIndicators as Array<{ label: string; value: string }>).slice(0, 12)
@@ -2487,86 +2570,20 @@ ${notes}`,
     }
   });
 
-  // Intraday News Desk v3.1.1 Ledger (Morning Intraday · Live News · Closed 90-Day Ledger)
-  app.get('/api/news/calls', async (req, res) => {
-    const rawCapital = Number(req.query.capital);
-    const rawRiskPct = Number(req.query.riskPct);
-    const capital = Number.isFinite(rawCapital) && rawCapital > 0 ? rawCapital : undefined;
-    const riskPct = Number.isFinite(rawRiskPct) && rawRiskPct > 0 ? rawRiskPct : undefined;
-
-    try {
-      const initial = getNewsDeskResponseV3({ capital, riskPct });
-      const lockedTodayCount = initial.today.filter(
-        (c) => c.status !== 'WATCHLIST' && c.status !== 'DRAFT'
-      ).length;
-      const lockedActiveCount = lockedTodayCount + initial.live.length;
-      const tickModeNow = resolveAutoTickMode(Date.now()).mode;
-      const hasUnlockedInMarket =
-        tickModeNow === 'MARKET' &&
-        listCallsForTradeDateV3(initial.tradeDate, 'MORNING').some(
-          (c) => c.status === 'WATCHLIST' || c.status === 'DRAFT'
-        );
-
-      // Never skip wake-up recovery during live market hours if stale overnight WATCHLIST calls are still unlocked!
-      const inBootGraceWithData =
-        process.uptime() < 45 && lockedActiveCount > 0 && !hasUnlockedInMarket;
-      const effectiveActiveCount = hasUnlockedInMarket ? 0 : lockedActiveCount;
-      const triggered = inBootGraceWithData
-        ? false
-        : await triggerWakeUpNewsRefreshIfStale({
-            activeCallCount: effectiveActiveCount,
-            maxWaitMs: effectiveActiveCount === 0 ? 22_000 : 10_000,
-          });
-      const result = triggered
-        ? getNewsDeskResponseV3({ capital, riskPct })
-        : initial;
-      res.json(result);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'News calls ledger load failed.';
-      res.status(502).json({ error: msg });
-    }
+  app.get('/api/news/calls', (_req, res) => {
+    res.status(410).json({ error: 'News tab has been removed.' });
   });
 
-  // Monotonic re-hydration for stateless container restarts: restores already-locked News calls
-  // without ever altering Entry Range, SL, or Target or overwriting terminal calls.
-  app.post('/api/news/rehydrate', (req, res) => {
-    try {
-      const body = (req.body || {}) as {
-        calls?: unknown[];
-        capital?: number;
-        riskPct?: number;
-      };
-      const calls = Array.isArray(body.calls)
-        ? (body.calls.slice(0, 120) as NewsIntradayCall[])
-        : [];
-      const restored = rehydrateLockedNewsCallsV3(calls);
-      const capital =
-        typeof body.capital === 'number' && Number.isFinite(body.capital) && body.capital > 0
-          ? body.capital
-          : undefined;
-      const riskPct =
-        typeof body.riskPct === 'number' && Number.isFinite(body.riskPct) && body.riskPct > 0
-          ? body.riskPct
-          : undefined;
-      const desk = getNewsDeskResponseV3({ capital, riskPct });
-      res.json({ ok: true, restored, desk });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'News calls rehydration failed.';
-      res.status(502).json({ error: msg });
-    }
+  app.post('/api/news/rehydrate', (_req, res) => {
+    res.status(410).json({ error: 'News tab has been removed.' });
   });
 
-  // Manual scan & recheck disabled per Master Spec v3.3 (automated via Cloud Scheduler /api/tick)
   app.post('/api/news/scan', (_req, res) => {
-    res.status(410).json({
-      error: 'Manual News Scan is disabled in v3.3. Calls lock automatically at 09:20:05 IST via Cloud Scheduler.',
-    });
+    res.status(410).json({ error: 'News tab has been removed.' });
   });
 
   app.post('/api/news/recheck', (_req, res) => {
-    res.status(410).json({
-      error: 'Manual News Recheck is disabled in v3.3. Execution updates run automatically every 5 minutes via Cloud Scheduler.',
-    });
+    res.status(410).json({ error: 'News tab has been removed.' });
   });
 
   // Isolated Corporate & Market Events Calendar (Event tab only — decoupled from News/Swing/Long Term)
@@ -2578,6 +2595,19 @@ ${notes}`,
       res.json(data);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Market events load failed.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  // Isolated Notice-to-Meeting Backtest-Verified Swing Sub-Tab (NSE + BSE Board Meetings: Bonus/Buyback/Split)
+  app.get('/api/events/notice-to-meeting', async (req, res) => {
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    try {
+      const data = await fetchNoticeToMeetingFeed({ forceRefresh });
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json(data);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Notice-to-Meeting feed load failed.';
       res.status(502).json({ error: msg });
     }
   });
@@ -2970,6 +3000,59 @@ ${notes}`,
     }
   });
 
+  // Persistent Event Radar Closed & Saved History Ledger (data/event-radar-ledger.json)
+  app.get('/api/events/radar-ledger', (_req, res) => {
+    try {
+      const ledger = readEventRadarLedger();
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json(ledger);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Event Radar ledger read failed.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/events/radar-ledger/upsert', async (req, res) => {
+    try {
+      const body = (req.body || {}) as { entry?: unknown };
+      const ledger = await upsertEventRadarLedgerEntry(body.entry ?? req.body);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json({ ok: true, ...ledger });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Event Radar ledger save failed.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/events/radar-ledger/sync', async (req, res) => {
+    try {
+      const body = (req.body || {}) as { entries?: unknown[] };
+      const incoming = Array.isArray(body.entries) ? body.entries : [];
+      const ledger = await syncEventRadarLedgerEntries(incoming);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json({ ok: true, ...ledger });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Event Radar ledger sync failed.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/events/radar-ledger/:id', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!id) {
+        res.status(400).json({ error: 'Missing Event Radar ledger entry ID.' });
+        return;
+      }
+      const ledger = await deleteEventRadarLedgerEntry(id);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json({ ok: true, ...ledger });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Event Radar ledger delete failed.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
   // Deterministic Locked System Calls (Swing 1W–2M & Long Term 1Y+) with Live/Closed 3M Ledger
   app.get('/api/locked-calls', async (req, res) => {
     const rawSection = String(req.query.section || 'swing');
@@ -3293,17 +3376,6 @@ self.addEventListener('activate', (event) => {
     }, 10_000);
     startupLockedDeskTimer.unref();
 
-    try {
-      startNewsDeskAutoScheduler({
-        warmupDelayMs: 45_000,
-        onDailyBackup: () => {
-          ensureAutoDailyBackup();
-        },
-      });
-    } catch (err) {
-      console.error('News desk auto-scheduler startup error:', err);
-    }
-
     const startupBackupTimer = setTimeout(() => {
       try {
         ensureAutoDailyBackup();
@@ -3313,8 +3385,7 @@ self.addEventListener('activate', (event) => {
     }, 60_000);
     startupBackupTimer.unref();
 
-    // 5-minute server self-healing watchdog: keeps backups, disk persistence, Swing/Long sync,
-    // and active-market News scheduler ticks healthy even if any upstream hiccup or timer drift occurs.
+    // 5-minute server self-healing watchdog: keeps backups and Swing/Long sync healthy.
     const selfHealWatchdog = setInterval(() => {
       try {
         ensureAutoDailyBackup();
@@ -3322,31 +3393,9 @@ self.addEventListener('activate', (event) => {
         // non-fatal daily backup guard
       }
       try {
-        flushNewsStoreToDisk(false);
-      } catch {
-        // non-fatal store flush
-      }
-      try {
         triggerWakeUpLockedDeskRefreshIfDue();
       } catch {
         // non-fatal locked desk sync
-      }
-      try {
-        const modeNow = resolveAutoTickMode(Date.now());
-        if (modeNow.mode === 'PRE_OPEN' || modeNow.mode === 'MARKET' || modeNow.mode === 'AUDIT') {
-          const snap = getNewsDeskResponseV3({});
-          const todayMorningAll = listCallsForTradeDateV3(snap.tradeDate, 'MORNING');
-          const hasUnlockedInMarket =
-            modeNow.mode === 'MARKET' &&
-            todayMorningAll.some((c) => c.status === 'WATCHLIST' || c.status === 'DRAFT');
-          const activeCount = hasUnlockedInMarket ? 0 : snap.today.length + snap.live.length;
-          void triggerWakeUpNewsRefreshIfStale({
-            activeCallCount: activeCount,
-            maxWaitMs: 0,
-          });
-        }
-      } catch {
-        // non-fatal market-hours news watchdog
       }
     }, 5 * 60_000);
     selfHealWatchdog.unref();

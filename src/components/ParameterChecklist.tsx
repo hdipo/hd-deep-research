@@ -19,7 +19,7 @@ export interface BlueprintRule {
   target: string;
 }
 
-export type ChecklistSection = 'swing' | 'long_term' | 'deep_research' | 'news_desk';
+export type ChecklistSection = 'swing' | 'long_term' | 'deep_research';
 
 export const SECTION_DAILY_PARAMETERS: Record<ChecklistSection, BlueprintRule[]> = {
   swing: [
@@ -51,16 +51,6 @@ export const SECTION_DAILY_PARAMETERS: Record<ChecklistSection, BlueprintRule[]>
     { category: 'Fundamental', name: 'ROE Efficiency & Margins', target: 'Capital return & margin quality' },
     { category: 'Fundamental', name: 'Debt-to-Equity & Fair Value', target: 'Balance sheet & conservative P/E / P/B valuation' },
     { category: 'Safety', name: 'Liquidity & Slippage Safety', target: 'Daily turnover aur clean entry/exit safety' },
-  ],
-  news_desk: [
-    { category: 'News', name: 'After-Close Batch & 09:00 AM Freeze', target: '03:30 PM close se subah 09:00 AM tak verified corporate news Intraday calls lock hote hain (Entry 09:15 AM → Exit 03:30 PM); live market (09:00–03:30) me naye call band' },
-    { category: 'News', name: 'Accuracy Ranking & 90-Day Record', target: 'Highest accuracy call #1 Top Pick sabse upar · 03:30 PM Close, T2 ya SL par auto CLOSED record' },
-    { category: 'Technical', name: '20 & 50 EMA Uptrend Structure', target: 'Price 20 & 50 EMA ke upar strong uptrend me hona chahiye' },
-    { category: 'Safety', name: 'Multi-Year Trend Guard (3Y)', target: '3-year weak laggards par 1-day news bounce reject' },
-    { category: 'Technical', name: 'RSI (14) & Volume Surge', target: 'Healthy 45–65 RSI (>68 par pullback wait) + strong buying volume confirmation' },
-    { category: 'Technical', name: 'MACD & Relative Strength', target: 'Bullish MACD impulse & market outperformance' },
-    { category: 'Fundamental', name: 'Fundamental Quality (ROE · PAT)', target: 'Healthy ROE/PAT growth & low debt — Banking me PAT/ROE/P/B priority' },
-    { category: 'Safety', name: 'Liquidity & Strict Risk:Reward', target: 'Strong daily turnover + ATR/Swing support SL + 30% T1 profit & 50% SL trail' },
   ],
 };
 

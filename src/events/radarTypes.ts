@@ -48,7 +48,44 @@ export interface FutureRadarItem {
   isSample?: boolean;
   /** Exact ISO date (YYYY-MM-DD) when the stock first passed the filter into BUY / Upcoming list */
   passedDate?: string;
+  /** Locked by user clicking "Save to History" on an actionable BUY card */
+  savedToHistory?: boolean;
+  savedAt?: string;
+  savedDate?: string;
+  savedEntryPrice?: number;
+  savedTargetPrice?: number;
+  savedStopLossPrice?: number;
+  savedQuantity?: number;
+  /** Optional explicit exit reason displayed in Closed / Saved ledger */
+  exitReason?: string;
   createdAt: string;
+}
+
+export interface ClosedSavedEventLedgerEntry {
+  id: string;
+  symbol: string;
+  stockName: string;
+  exchange: 'NSE' | 'BSE';
+  eventType: CorporateEventRecord['eventType'];
+  recordOrExDate: string;
+  tMinus1ExitDate: string;
+  status: 'SAVED_ACTIVE' | 'EXITED';
+  entryPrice: number;
+  entryDate: string;
+  quantity: number;
+  targetPrice: number;
+  stopLossPrice: number;
+  exitPrice: number | null;
+  exitDate: string | null;
+  exitReason: string;
+  netPnlInr: number;
+  netPnlPct: number;
+  latestCmp?: number;
+  latestCmpUpdatedAt?: string;
+  savedAt: string;
+  updatedAt: string;
+  /** Embedded radar item snapshot so Details/Rules modal stays permanently inspectable */
+  itemSnapshot: FutureRadarItem;
 }
 
 export interface EvaluatedRadarItem {

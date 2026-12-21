@@ -334,7 +334,7 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
     assert.equal(belLocked.sl, 995);
     assert.equal(belLocked.target, 1021.2);
 
-    // Step 1 at 09:25 IST: 09:20-09:25 bar crosses Trigger 1005.1 (open 1004) -> fills at 1005.1; HAL stays PENDING while quote missing
+    // Step 1 at 09:25 IST: 09:20-09:25 bar crosses Trigger 1005.1 (open 1004) -> fills at 1005.1 * 1.001 = 1006.11; HAL stays PENDING while quote missing
     const t0925 = parseIstDateTimeToUtcMs(monDate, 9, 25);
     await runNewsTickV3({
       mode: 'MARKET',
@@ -351,7 +351,7 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
     });
     const belTriggered = getCallByIdV3(`${monDate}_BEL`);
     assert.equal(belTriggered?.status, 'TRIGGERED');
-    assert.equal(belTriggered?.triggerPrice, 1005.1);
+    assert.equal(belTriggered?.triggerPrice, 1006.11);
     assert.equal(belTriggered?.entry, 1005.1);
     assert.equal(belTriggered?.sl, 995);
     assert.equal(belTriggered?.target, 1021.2);
@@ -402,10 +402,10 @@ describe('Master Spec v3.1.1 — Scheduler, Force-Tick, Security & Section 14 E2
     const belAfter = getCallByIdV3(`${monDate}_BEL`);
     assert.ok(belAfter);
     assert.equal(belAfter.status, 'SL_HIT');
-    // Actual fill 1005.1 -> static SL 995 = -1.00R - 0.12R liquid cost = -1.12R
+    // Actual fill 1006.11 -> static SL 995 = -1.00R - 0.12R liquid cost = -1.12R
     assert.equal(belAfter.netR, -1.12);
     // 09:20 static levels remain immutable after TRIGGERED & SL_HIT!
-    assert.equal(belAfter.triggerPrice, 1005.1);
+    assert.equal(belAfter.triggerPrice, 1006.11);
     assert.equal(belAfter.entry, 1005.1);
     assert.equal(belAfter.sl, 995);
     assert.equal(belAfter.target, 1021.2);

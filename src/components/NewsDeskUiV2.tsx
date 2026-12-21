@@ -414,6 +414,7 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
         'SL_HIT',
         'NOT_TRIGGERED',
         'MISSED_MOVE',
+        'MISSED_GAP_PAST_LIMIT',
         'CLOSED_1515',
         'OUT_OF_RANGE',
         'SL_TOUCHED_PRE_ENTRY',
@@ -549,11 +550,11 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
             {firebaseUser ? (
               <div className="inline-flex items-center gap-1.5 min-h-[44px] pl-3 pr-1.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-[14px] font-semibold text-emerald-900 dark:text-emerald-200">
                 <Cloud className="w-4 h-4 shrink-0" />
-                <span>{syncState === 'syncing' ? 'Syncing...' : syncMessage || '90d Sync'}</span>
+                <span>{syncState === 'syncing' ? 'Syncing...' : syncMessage || 'Cloud Sync'}</span>
                 <button
                   type="button"
                   onClick={onFirebaseSignOut}
-                  aria-label="Disconnect 90d Sync"
+                  aria-label="Disconnect Cloud Sync"
                   className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
                 >
                   <LogOut className="w-4 h-4" />
@@ -566,7 +567,7 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
                 className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-[14px] font-semibold text-slate-800 dark:text-slate-100"
               >
                 <CloudOff className="w-4 h-4 shrink-0" />
-                <span>Sync 90d</span>
+                <span>Cloud Sync</span>
               </button>
             )}
           </div>
@@ -667,7 +668,7 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
             type="button"
             aria-label="Close details bottom sheet"
             onClick={() => onSelectCall(null)}
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px] touch-none"
+            className="fixed inset-0 bg-slate-950/65 md:backdrop-blur-[2px] touch-none"
           />
 
           <div className="relative z-10 w-full sm:max-w-lg max-h-[88vh] bg-white dark:bg-[#131A26] border-t sm:border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden overscroll-contain">
@@ -882,7 +883,7 @@ export const NewsDeskUiV2: React.FC<NewsDeskUiV2Props> = ({
                 className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A26] text-slate-900 dark:text-white text-[14px] font-bold"
               >
                 <Search className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span>Full HD Check</span>
+                <span>HD Research</span>
               </button>
 
               {toSafeHttpUrl(selectedCall.newsUrl) && (

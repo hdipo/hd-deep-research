@@ -119,7 +119,7 @@ export function classifyRejectReasonToWaitInfo(
   else if (/5m Exhaustion|path-clear|R:R|intraday levels|Live levels|Limit fill R:R/i.test(r)) code = 'LEVELS_OR_RR_FAILED';
   else if (/DATA_MISSING|Missing required|Missing completed/i.test(r)) code = 'DATA_MISSING';
   else if (/09:16 cleanup|09:23 cleanup|not locked in|lock window miss/i.test(r)) code = 'FALLBACK_NOT_LOCKED';
-  else if (/Trigger chase guard|spike already covered|MISSED_MOVE/i.test(r)) code = 'MISSED_MOVE';
+  else if (/Trigger chase guard|spike already covered|MISSED_MOVE|MISSED_GAP_PAST_LIMIT/i.test(r)) code = 'MISSED_MOVE';
   else if (/was not triggered|never triggered|NOT_TRIGGERED|OUT_OF_RANGE|SKIPPED_KILL_SWITCH|SKIPPED_CAP/i.test(r)) code = 'NOT_TRIGGERED';
   else if (/AI_UNVERIFIED|AI_FILTER|verified category|rumor|board meeting|filler|unverified|no clear/i.test(r)) {
     code = 'UNVERIFIED_OR_NOISE';

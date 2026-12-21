@@ -1,5 +1,7 @@
 import fs from 'fs';
 import path from 'path';
+import { readJsonSafe, writeJsonAtomicSync } from './safeJsonStore.ts';
+import { trackedFetch } from './sourceHealthTracker.ts';
 import type {
   LockedCallSection,
   LockedDeskResponse,
@@ -260,36 +262,16 @@ export function dedupeLockedCalls(calls: LockedSystemCall[]): LockedSystemCall[]
   return [...Array.from(activeByKey.values()), ...Array.from(closedBySemanticKey.values())];
 }
 
+const SAFE_READ_FAILED = Symbol('SAFE_READ_FAILED');
+
 function tryParseLockedStoreFile(filePath: string): LockedCallsStore | null {
   if (!fs.existsSync(filePath)) return null;
-  const raw = fs.readFileSync(filePath, 'utf-8');
-  if (!raw.trim()) return null;
-  const parsed = JSON.parse(raw) as LockedCallsStore;
-  if (!parsed || !Array.isArray(parsed.calls)) return null;
+  const parsed = readJsonSafe<LockedCallsStore | typeof SAFE_READ_FAILED>(filePath, SAFE_READ_FAILED);
+  if (parsed === SAFE_READ_FAILED || !parsed || !Array.isArray(parsed.calls)) return null;
   return {
     ...parsed,
     calls: dedupeLockedCalls(parsed.calls),
   };
-}
-
-function atomicWriteJson(targetPath: string, payload: string): void {
-  const dir = path.dirname(targetPath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 10)}`;
-  const tmpPath = `${targetPath}.${uniqueSuffix}.tmp`;
-  try {
-    fs.writeFileSync(tmpPath, payload, 'utf-8');
-    fs.renameSync(tmpPath, targetPath);
-  } catch (err) {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup failure
-    }
-    throw err;
-  }
 }
 
 export function readLockedStoreFromPath(filePath = LOCKED_CALLS_FILE): LockedCallsStore {
@@ -298,30 +280,22 @@ export function readLockedStoreFromPath(filePath = LOCKED_CALLS_FILE): LockedCal
   let primaryReadError: unknown = null;
 
   if (primaryExists) {
-    try {
-      const parsed = tryParseLockedStoreFile(filePath);
-      if (parsed) return parsed;
-      primaryReadError = new Error('Malformed or empty locked-calls store');
-    } catch (err) {
-      primaryReadError = err;
-    }
+    const parsed = tryParseLockedStoreFile(filePath);
+    if (parsed) return parsed;
+    primaryReadError = new Error('Malformed or empty locked-calls store');
   }
 
   // Fallback to backup if primary is missing or corrupted
   if (fs.existsSync(backupPath)) {
-    try {
-      const recovered = tryParseLockedStoreFile(backupPath);
-      if (recovered) {
-        console.warn(`[LockedCallsStore] Recovered store from backup: ${backupPath}`);
-        try {
-          atomicWriteJson(filePath, JSON.stringify(recovered, null, 2));
-        } catch {
-          // non-fatal recovery write failure
-        }
-        return recovered;
+    const recovered = tryParseLockedStoreFile(backupPath);
+    if (recovered) {
+      console.warn(`[LockedCallsStore] Recovered store from backup: ${backupPath}`);
+      try {
+        writeJsonAtomicSync(filePath, recovered);
+      } catch {
+        // non-fatal recovery write failure
       }
-    } catch {
-      // fall through
+      return recovered;
     }
   }
 
@@ -355,26 +329,25 @@ export function writeLockedStoreToPath(
     updatedAt: store.updatedAt || new Date().toISOString(),
     calls: dedupeLockedCalls(store.calls),
   };
-  const serialized = JSON.stringify(normalizedStore, null, 2);
 
   // Refresh backup from previous valid primary before replacing primary
   try {
     if (fs.existsSync(filePath)) {
       const prev = tryParseLockedStoreFile(filePath);
       if (prev && prev.calls.length > 0) {
-        atomicWriteJson(backupPath, JSON.stringify(prev, null, 2));
+        writeJsonAtomicSync(backupPath, prev);
       }
     }
   } catch {
     // ignore backup errors when primary wasn't valid
   }
 
-  atomicWriteJson(filePath, serialized);
+  writeJsonAtomicSync(filePath, normalizedStore);
 
   // Keep backup synced with latest valid non-empty store
   if (normalizedStore.calls.length > 0) {
     try {
-      atomicWriteJson(backupPath, serialized);
+      writeJsonAtomicSync(backupPath, normalizedStore);
     } catch {
       // non-fatal
     }
@@ -521,8 +494,11 @@ export function healLockedCallsStoreOnDisk(filePath = LOCKED_CALLS_FILE): {
   if (!fs.existsSync(filePath)) {
     return { beforeCount: 0, afterCount: 0, removedCount: 0 };
   }
-  const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as LockedCallsStore;
-  const beforeCalls = Array.isArray(raw?.calls) ? raw.calls : [];
+  const raw = readJsonSafe<LockedCallsStore | null>(filePath, null);
+  if (!raw) {
+    return { beforeCount: 0, afterCount: 0, removedCount: 0 };
+  }
+  const beforeCalls = Array.isArray(raw.calls) ? raw.calls : [];
   const afterCalls = dedupeLockedCalls(beforeCalls);
   if (afterCalls.length !== beforeCalls.length) {
     writeLockedStoreToPath(
@@ -782,11 +758,15 @@ async function fetchYahooDailyChartRaw(
     yahooSymbol
   )}?range=${range}&interval=1d&events=split`;
   try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/1.0)' },
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!res.ok) return null;
+    const res = await trackedFetch(
+      'yahoo',
+      url,
+      {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/1.0)' },
+      },
+      { timeoutMs: 7000 }
+    );
+    if (!res || !res.ok) return null;
     const json = (await res.json()) as {
       chart?: { result?: YahooDailyChartPayload[] };
     };
@@ -4336,11 +4316,15 @@ async function fetchCorporateActionsHistory(
       sym
     )}?range=10y&interval=1d&events=div,split`;
     try {
-      const res = await fetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/1.0)' },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) return null;
+      const res = await trackedFetch(
+        'yahoo',
+        url,
+        {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/1.0)' },
+        },
+        { timeoutMs: 8000 }
+      );
+      if (!res || !res.ok) return null;
       const json = (await res.json()) as { chart?: { result?: CorpChartResult[] } };
       return json.chart?.result?.[0] || null;
     } catch {

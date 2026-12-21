@@ -8,7 +8,7 @@ import type {
 } from './types';
 import { deriveFutureEventDates, getTodayIso } from './radarEngine';
 import { parseBonusRatioValue, parseSplitRatioFactor } from './engine';
-import type { FutureRadarItem } from './radarTypes';
+import type { ClosedSavedEventLedgerEntry, FutureRadarItem } from './radarTypes';
 
 export interface EventMarketRegimeSnapshot {
   bearish: boolean;
@@ -949,4 +949,57 @@ export async function runEventV2AiAuditRequest(params: {
     auditedAt: data.auditedAt || new Date().toISOString(),
     decision: data.decision,
   };
+}
+
+export async function fetchEventRadarLedger(
+  remoteApiBaseUrl?: string
+): Promise<ClosedSavedEventLedgerEntry[]> {
+  const base = resolveBackendApiBase(remoteApiBaseUrl);
+  const res = await authFetch(`${base}/api/events/radar-ledger`);
+  if (!res.ok) return [];
+  const data = (await res.json()) as { entries?: ClosedSavedEventLedgerEntry[] };
+  return Array.isArray(data.entries) ? data.entries : [];
+}
+
+export async function upsertEventRadarLedger(
+  entry: ClosedSavedEventLedgerEntry,
+  remoteApiBaseUrl?: string
+): Promise<ClosedSavedEventLedgerEntry[] | null> {
+  const base = resolveBackendApiBase(remoteApiBaseUrl);
+  const res = await authFetch(`${base}/api/events/radar-ledger/upsert`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ entry }),
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { entries?: ClosedSavedEventLedgerEntry[] };
+  return Array.isArray(data.entries) ? data.entries : null;
+}
+
+export async function syncEventRadarLedger(
+  entries: ClosedSavedEventLedgerEntry[],
+  remoteApiBaseUrl?: string
+): Promise<ClosedSavedEventLedgerEntry[] | null> {
+  const base = resolveBackendApiBase(remoteApiBaseUrl);
+  const res = await authFetch(`${base}/api/events/radar-ledger/sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ entries }),
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { entries?: ClosedSavedEventLedgerEntry[] };
+  return Array.isArray(data.entries) ? data.entries : null;
+}
+
+export async function deleteEventRadarLedger(
+  id: string,
+  remoteApiBaseUrl?: string
+): Promise<ClosedSavedEventLedgerEntry[] | null> {
+  const base = resolveBackendApiBase(remoteApiBaseUrl);
+  const res = await authFetch(`${base}/api/events/radar-ledger/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { entries?: ClosedSavedEventLedgerEntry[] };
+  return Array.isArray(data.entries) ? data.entries : null;
 }

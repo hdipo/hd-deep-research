@@ -243,6 +243,58 @@ export const StrategyRulebook: React.FC<StrategyRulebookProps> = ({
         </div>
       </div>
 
+      {/* Notice -> Meeting Rules (Unified under Events i button) */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-4 sm:p-5 space-y-3">
+        <div className="flex items-center gap-2">
+          <BookOpen className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+            {hi ? 'Notice → Meeting Swing Rules' : 'Notice → Meeting Swing Rules'}
+          </h3>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3.5">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+              1 · Qualifying Events
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+              {hi
+                ? 'Sirf NSE/BSE Bonus, Buyback aur Split Board Meeting notices jisme meeting date me ≥ 2 trading din bache hon.'
+                : 'Only NSE/BSE Board Meeting intimations for Bonus, Buyback, or Stock Split with ≥ 2 trading days to Meeting Date.'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3.5">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+              2 · Universal Safety Block
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+              {hi
+                ? 'ASM/GSM surveillance, Trade-to-Trade (BE/BZ/Z/T/XT/MT/ST) aur <10% circuit-band stocks auto-blocked.'
+                : 'Auto-excludes ASM/GSM surveillance, Trade-to-Trade (BE/BZ/Z/T/XT/MT/ST), and <10% circuit-band stocks.'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3.5">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+              3 · Max +8% Entry Gate
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+              {hi
+                ? 'Agli subah 09:15 AM Open agar Day Closing se +8.0% se zyada upar khule toh no entry (Watch Only).'
+                : 'Next-day 09:15 AM max entry ceiling is Closing + 8.0%. If Open exceeds +8.0%, moves to Watch Only (no entry).'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3.5">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+              4 · SL -5% &amp; 03:15 PM Exit
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+              {hi
+                ? 'Strict -5.0% SL actual 09:15 AM Open se lock hota hai. SL safe rahe toh Meeting Day 03:15 PM IST par compulsory exit (90D log saved).'
+                : 'Strict -5.0% Hard SL locks from the actual 09:15 AM Open. If SL holds, compulsory exit on Board Meeting day at 03:15 PM IST (90D log saved).'}
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Universal Safety Gate & Event Gates Overview */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-4 sm:p-5 space-y-3">
         <div className="flex items-center gap-2">

@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import { getIstClock } from './newsDeskConfig.ts';
+import { trackedFetch } from './sourceHealthTracker.ts';
+import { fetchNseJson } from './nseSession.ts';
 import { getOfficialNifty500Stocks, matchNifty500StocksInHeadline } from './nifty500Universe.ts';
 import type {
   MarketEventCategory,
@@ -223,11 +225,8 @@ async function fetchUpcomingBseCorpActions(
   const url = `https://api.bseindia.com/BseIndiaAPI/api/DefaultData/w?Fdate=${fromYmd}&Purposecode=&TDate=${toYmd}&ddlcategorys=E&ddlindustrys=&scripcode=&segment=0&strSearch=S`;
 
   try {
-    const res = await fetch(url, {
-      headers: BSE_HEADERS,
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) return [];
+    const res = await trackedFetch('bse', url, { headers: BSE_HEADERS }, { timeoutMs: 8000 });
+    if (!res || !res.ok) return [];
     const text = await res.text();
     if (!text.trim().startsWith('[')) return [];
     const rows = JSON.parse(text) as BseCorpActionRow[];
@@ -302,11 +301,8 @@ async function fetchBseV2Filings(params: {
     pages.map(async (pageNo) => {
       try {
         const url = `https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w?pageno=${pageNo}&strCat=${encodeURIComponent(params.strCat)}&strPrevDate=${fromYmd}&strScrip=&strSearch=P&strToDate=${toYmd}&strType=C&subcategory=-1`;
-        const res = await fetch(url, {
-          headers: BSE_HEADERS,
-          signal: AbortSignal.timeout(7000),
-        });
-        if (!res.ok) return [] as BseAnnouncementRow[];
+        const res = await trackedFetch('bse', url, { headers: BSE_HEADERS }, { timeoutMs: 7000 });
+        if (!res || !res.ok) return [] as BseAnnouncementRow[];
         const text = await res.text();
         if (!text.trim().startsWith('{')) return [] as BseAnnouncementRow[];
         const parsed = JSON.parse(text) as { Table?: BseAnnouncementRow[] };
@@ -459,29 +455,10 @@ async function fetchUpcomingNseCorpActions(
   niftySet: Set<string>
 ): Promise<MarketEventItem[]> {
   try {
-    const home = await fetch('https://www.nseindia.com/', {
-      headers: { 'User-Agent': BSE_HEADERS['User-Agent'], Accept: 'text/html' },
-      signal: AbortSignal.timeout(3000),
-    });
-    const setCookies =
-      typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : [];
-    const cookie = setCookies.map((c) => c.split(';')[0]).filter(Boolean).join('; ');
-    if (!cookie) return [];
-
-    const res = await fetch(
+    const rows = await fetchNseJson<NseCorpActionRow[]>(
       'https://www.nseindia.com/api/corporates-corporateActions?index=equities',
-      {
-        headers: {
-          'User-Agent': BSE_HEADERS['User-Agent'],
-          Accept: 'application/json',
-          Referer: 'https://www.nseindia.com/',
-          Cookie: cookie,
-        },
-        signal: AbortSignal.timeout(3500),
-      }
+      { timeoutMs: 3500, userAgent: BSE_HEADERS['User-Agent'] }
     );
-    if (!res.ok) return [];
-    const rows = (await res.json()) as NseCorpActionRow[];
     if (!Array.isArray(rows)) return [];
 
     const items: MarketEventItem[] = [];

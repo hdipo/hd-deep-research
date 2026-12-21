@@ -1,6 +1,11 @@
 import type {
+  DeepResearchPurpose,
+  ExistingHoldingInput,
   HorizonAnalysis,
   ParameterStatus,
+  PositionActionCode,
+  PositionAuditSummary,
+  PositionAveragePlan,
   RsiEntryStatus,
   SectionRiskSnapshot,
   SectorFundamentalItem,
@@ -253,12 +258,18 @@ export function computeProRiskLevels(
     rsiEntryStatus = 'NO_FRESH_BUY_LOW_RSI';
     actionLabel = 'No Fresh BUY (RSI < 45)';
     buySignalAllowed = false;
-  } else if (distFromEma20Pct <= 3.0) {
+  } else if (signedDist20Pct >= -0.8 && signedDist20Pct <= 3.0) {
     entryMin = r2(p * 0.995);
     entryMax = r2(p * 1.005);
     rsiEntryStatus = 'CMP_ENTRY_ALLOWED';
     actionLabel = 'CMP Entry Allowed';
     buySignalAllowed = true;
+  } else if (signedDist20Pct < -0.8) {
+    entryMin = r2(m.ema20 * 0.995);
+    entryMax = r2(m.ema20 * 1.015);
+    rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
+    actionLabel = 'Below 20 EMA — Wait for Reclaim';
+    buySignalAllowed = false;
   } else {
     entryMin = r2(m.ema20 * 0.995);
     entryMax = r2(m.ema20 * 1.015);
@@ -276,11 +287,15 @@ export function computeProRiskLevels(
       : rawEntryHigh;
   const entryMid = r2((entryLow + entryHigh) / 2);
 
-  // STEP 3: Exact ATR Stoploss Formula (NEVER artificially tighten SL)
-  const atrRs = r2(p * (m.atrPct / 100));
+  // STEP 3: Exact ATR Stoploss Formula (anchor ATR & cushion to EntryMid when waiting for pullback)
+  const isPullbackAnchored =
+    rsiEntryStatus === 'WAIT_PULLBACK_EMA20' || rsiEntryStatus === 'WAIT_RSI_65_68';
+  const atrRefPrice = isPullbackAnchored && entryMid > 0 ? entryMid : p;
+  const atrRs = r2(atrRefPrice * (m.atrPct / 100));
   const swingPivot = m.pivotLows.length > 0 ? m.pivotLows[0] : m.low10;
   const preliminarySl = r2(Math.min(swingPivot, m.ema20) - 0.5 * atrRs);
-  const swingLowSl = r2(m.low10 * 0.985);
+  const swingLowRef = isPullbackAnchored ? Math.min(m.low10, entryMid) : m.low10;
+  const swingLowSl = r2(swingLowRef * 0.985);
   const baseStopLoss = r2(Math.min(preliminarySl, swingLowSl));
 
   // Long Term (6M–5Y) compounders must NOT receive ultra-tight 3–5% short-term swing SLs;
@@ -1003,6 +1018,728 @@ export function buildIndependentHorizonAnalyses(params: {
       levelsValid: Boolean(ltRisk.levelsValid),
     },
     suitabilityTag,
+  };
+}
+
+// ============================================================================
+// HD RUN CHECK — DEDICATED 2-HORIZON ENGINES (SHORT-TERM 15D–3M & LONG-TERM 6M–5Y)
+// ============================================================================
+export interface HdRiskMetricsInput extends CoreRiskMetricsInput {
+  high20?: number;
+  high60?: number;
+  low50?: number;
+}
+
+export function computeHdShortTermRiskPlan(m: HdRiskMetricsInput): SectionRiskSnapshot {
+  const p = m.currentPrice;
+  const signedDist20Pct = m.ema20 > 0 ? ((p - m.ema20) / m.ema20) * 100 : 100;
+  const above50 = m.ema50 > 0 ? p > m.ema50 : true;
+  const volOk = m.volumeRatio >= 1.0;
+
+  let entryMin: number;
+  let entryMax: number;
+  let rsiEntryStatus: RsiEntryStatus;
+  let actionLabel: string;
+  let buySignalAllowed: boolean;
+
+  if (m.rsi14 < 45) {
+    entryMin = r2(m.ema20 * 0.995);
+    entryMax = r2(m.ema20 * 1.015);
+    rsiEntryStatus = 'NO_FRESH_BUY_LOW_RSI';
+    actionLabel = 'AVOID — Weak Momentum (RSI < 45)';
+    buySignalAllowed = false;
+  } else if (m.rsi14 > 66) {
+    entryMin = r2(m.ema20 * 0.995);
+    entryMax = r2(m.ema20 * 1.015);
+    rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
+    actionLabel = 'WAIT — Pullback to 20 EMA (RSI > 66)';
+    buySignalAllowed = false;
+  } else if (!above50) {
+    entryMin = r2(m.ema20 * 0.995);
+    entryMax = r2(m.ema20 * 1.015);
+    rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
+    actionLabel = 'AVOID — Below 50 EMA';
+    buySignalAllowed = false;
+  } else if (
+    m.rsi14 >= 48 &&
+    m.rsi14 <= 66 &&
+    signedDist20Pct >= -0.8 &&
+    signedDist20Pct <= 3.0 &&
+    volOk
+  ) {
+    entryMin = r2(p * 0.995);
+    entryMax = r2(p * 1.005);
+    rsiEntryStatus = 'CMP_ENTRY_ALLOWED';
+    actionLabel = 'CMP Entry Allowed (20 EMA Momentum Zone)';
+    buySignalAllowed = true;
+  } else if (signedDist20Pct < -0.8) {
+    entryMin = r2(m.ema20 * 0.995);
+    entryMax = r2(m.ema20 * 1.015);
+    rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
+    actionLabel = 'WAIT — Reclaim 20 EMA';
+    buySignalAllowed = false;
+  } else if (!volOk) {
+    entryMin = r2(m.ema20 * 0.995);
+    entryMax = r2(m.ema20 * 1.015);
+    rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
+    actionLabel = 'WAIT — Volume < 1.0x (Wait Confirmation)';
+    buySignalAllowed = false;
+  } else if (m.rsi14 < 48) {
+    entryMin = r2(m.ema20 * 0.995);
+    entryMax = r2(m.ema20 * 1.015);
+    rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
+    actionLabel = 'WAIT — RSI < 48 (Need Momentum Pickup)';
+    buySignalAllowed = false;
+  } else {
+    entryMin = r2(m.ema20 * 0.995);
+    entryMax = r2(m.ema20 * 1.015);
+    rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
+    actionLabel = 'WAIT — Pullback to 20 EMA';
+    buySignalAllowed = false;
+  }
+
+  const entryLow = roundDownToNseTick(Math.min(entryMin, entryMax));
+  const entryHigh = Math.max(entryLow, roundUpToNseTick(Math.max(entryMin, entryMax)));
+  const entryMid = r2((entryLow + entryHigh) / 2);
+
+  // Strict SL: min(nearestPivotLow, 20 EMA) - 0.5 * ATR (anchored to EntryMid on pullback)
+  const isPullback = rsiEntryStatus !== 'CMP_ENTRY_ALLOWED';
+  const atrRef = isPullback && entryMid > 0 ? entryMid : p;
+  const atrRs = r2(atrRef * (m.atrPct / 100));
+  const nearestPivotLow = m.pivotLows.length > 0 ? m.pivotLows[0] : m.low10;
+  const rawSl = r2(Math.min(nearestPivotLow, m.ema20) - 0.5 * atrRs);
+  const stopLoss = roundDownToNseTick(rawSl);
+
+  const slDistPct = entryMid > 0 ? ((entryMid - stopLoss) / entryMid) * 100 : 100;
+  const slTooWide = slDistPct > 8.5;
+
+  const risk = r2(entryMid - stopLoss);
+  const rawTarget1 = risk > 0 ? r2(entryMid + 1.5 * risk) : r2(entryMid);
+  const refBreakoutHigh = Math.max(m.high20 ?? 0, m.high60 ?? 0);
+  const rawTarget2 = risk > 0 ? r2(Math.max(refBreakoutHigh, entryMid + 3.0 * risk)) : r2(entryMid);
+  const target1 = risk > 0 ? roundDownToNseTick(rawTarget1) : rawTarget1;
+  const target2 = risk > 0 ? Math.max(roundDownToNseTick(rawTarget2), roundUpToNseTick(target1 + Math.max(0.5, risk * 0.5))) : rawTarget2;
+  const trailedSlAfterT1 = risk > 0 ? computeSwingTrailingSlAfterT1(entryMid, stopLoss) : stopLoss;
+
+  const levelsValid =
+    Number.isFinite(stopLoss) &&
+    Number.isFinite(entryLow) &&
+    Number.isFinite(entryHigh) &&
+    Number.isFinite(entryMid) &&
+    Number.isFinite(target1) &&
+    Number.isFinite(target2) &&
+    stopLoss > 0 &&
+    entryLow > 0 &&
+    risk > 0 &&
+    !slTooWide &&
+    stopLoss < entryLow &&
+    entryLow <= entryHigh &&
+    entryMid < target1 &&
+    target1 < target2;
+
+  if (!levelsValid) {
+    buySignalAllowed = false;
+    rsiEntryStatus = 'INVALID_LEVELS';
+    actionLabel = slTooWide
+      ? `Invalid Levels — Short-Term SL (${slDistPct.toFixed(1)}%) > 8.5% Max Cap`
+      : 'Invalid Levels — No BUY';
+  }
+
+  // 50% T1 + 50% T2 blended R:R
+  const blendedTarget = 0.5 * target1 + 0.5 * target2;
+  const rrValue = levelsValid && risk > 0 ? r2((blendedTarget - entryMid) / risk) : 0;
+  const riskReward = levelsValid && rrValue > 0 ? `1 : ${rrValue.toFixed(1)}` : 'INVALID';
+
+  // Exact Holding Window from ATR velocity
+  let holdingWindow: string;
+  let expiryDays: number;
+  if (m.atrPct >= 3.0) {
+    holdingWindow = '15–25 Days';
+    expiryDays = 25;
+  } else if (m.atrPct >= 1.8) {
+    holdingWindow = '25–45 Days';
+    expiryDays = 45;
+  } else {
+    holdingWindow = '45–75 Days';
+    expiryDays = 75;
+  }
+
+  const slLogic = `min(Pivot ${fmtCurr(nearestPivotLow, m.currency)}, 20 EMA ${fmtCurr(m.ema20, m.currency)}) − 0.5×ATR (${fmtCurr(atrRs, m.currency)}) · ${slDistPct.toFixed(1)}% risk (≤8.5% cap)`;
+  const targetLogic = `T1 (50%): Entry + 1.5R (${fmtCurr(target1, m.currency)}) · T2 (50%): max(20D/60D High, Entry + 3.0R) (${fmtCurr(target2, m.currency)})`;
+  const expiryLogic = `ATR ${m.atrPct.toFixed(1)}%/d velocity → ${holdingWindow}`;
+
+  return {
+    entryMin: entryLow,
+    entryMax: entryHigh,
+    entryMid,
+    stopLoss,
+    target1,
+    target2,
+    riskReward,
+    holdingWindow,
+    expiryDays,
+    slLogic,
+    targetLogic,
+    expiryLogic,
+    actionLabel,
+    rsiEntryStatus,
+    buySignalAllowed,
+    levelsValid,
+    atrRs,
+    trailedSlAfterT1,
+  };
+}
+
+export function computeHdLongTermRiskPlan(
+  m: HdRiskMetricsInput,
+  fairValue?: number | null
+): SectionRiskSnapshot {
+  const p = m.currentPrice;
+  const inAccumZone = m.ema50 > 0 && p >= m.ema50 * 0.98 && p <= m.ema50 * 1.08;
+
+  let entryMin: number;
+  let entryMax: number;
+  let rsiEntryStatus: RsiEntryStatus;
+  let actionLabel: string;
+  let buySignalAllowed: boolean;
+
+  if (m.rsi14 < 40) {
+    entryMin = r2(m.ema50 > 0 ? m.ema50 * 0.985 : p * 0.985);
+    entryMax = r2(m.ema50 > 0 ? m.ema50 * 1.03 : p * 1.015);
+    rsiEntryStatus = 'NO_FRESH_BUY_LOW_RSI';
+    actionLabel = 'WAIT — Weak RSI (< 40 · Accumulate near 50 EMA)';
+    buySignalAllowed = false;
+  } else if (m.rsi14 > 65) {
+    entryMin = r2(m.ema50 > 0 ? m.ema50 * 0.985 : m.ema20 * 0.99);
+    entryMax = r2(m.ema50 > 0 ? m.ema50 * 1.04 : m.ema20 * 1.02);
+    rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
+    actionLabel = 'WAIT — Accumulate near 50 EMA (RSI > 65)';
+    buySignalAllowed = false;
+  } else if (inAccumZone) {
+    entryMin = r2(p * 0.995);
+    entryMax = r2(p * 1.005);
+    rsiEntryStatus = 'CMP_ENTRY_ALLOWED';
+    actionLabel = 'Accumulate at CMP (50–20 EMA Zone)';
+    buySignalAllowed = true;
+  } else {
+    entryMin = r2(m.ema50 > 0 ? m.ema50 * 0.985 : m.ema20 * 0.99);
+    entryMax = r2(m.ema50 > 0 ? m.ema50 * 1.04 : m.ema20 * 1.02);
+    rsiEntryStatus = 'WAIT_PULLBACK_EMA20';
+    actionLabel = 'WAIT — Accumulate near 50 EMA';
+    buySignalAllowed = false;
+  }
+
+  const entryLow = r2(Math.min(entryMin, entryMax));
+  const entryHigh = r2(Math.max(entryMin, entryMax));
+  const entryMid = r2((entryLow + entryHigh) / 2);
+
+  // Positional SL: min(50 EMA * 0.97, nearestMajorPivotLow) - 0.5 * ATR (capped at max 14% cushion)
+  const isPullback = rsiEntryStatus !== 'CMP_ENTRY_ALLOWED';
+  const atrRef = isPullback && entryMid > 0 ? entryMid : p;
+  const atrRs = r2(atrRef * (m.atrPct / 100));
+  const nearestMajorPivotLow =
+    m.pivotLows.length > 0 ? m.pivotLows[0] : (m.low50 && m.low50 > 0 ? m.low50 : m.low10);
+  const ema50Support = m.ema50 > 0 ? m.ema50 * 0.97 : nearestMajorPivotLow;
+  const rawPositionalSl = r2(Math.min(ema50Support, nearestMajorPivotLow) - 0.5 * atrRs);
+  const maxCushionFloor = r2(entryMid * 0.86); // Max 14% cushion cap
+  const cappedSl = r2(Math.max(rawPositionalSl, maxCushionFloor));
+  const stopLoss =
+    cappedSl < entryLow
+      ? cappedSl
+      : r2(Math.max(maxCushionFloor, entryLow * 0.94));
+
+  const risk = r2(entryMid - stopLoss);
+  const fvRef = typeof fairValue === 'number' && Number.isFinite(fairValue) && fairValue > 0 ? fairValue : 0;
+  const target1 = risk > 0 ? r2(Math.max(fvRef, entryMid + 2.0 * risk)) : r2(entryMid);
+  const rawTarget2 = risk > 0 ? r2(Math.max(m.fiftyTwoWeekHigh * 1.15, entryMid + 4.0 * risk)) : r2(entryMid);
+  const target2 = risk > 0 ? r2(Math.max(rawTarget2, target1 + risk)) : rawTarget2;
+  const trailedSlAfterT1 = risk > 0 ? computeLongTermTrailingSlAfterT1(entryMid, stopLoss) : stopLoss;
+
+  const levelsValid =
+    Number.isFinite(stopLoss) &&
+    Number.isFinite(entryLow) &&
+    Number.isFinite(entryHigh) &&
+    Number.isFinite(entryMid) &&
+    Number.isFinite(target1) &&
+    Number.isFinite(target2) &&
+    stopLoss > 0 &&
+    entryLow > 0 &&
+    risk > 0 &&
+    stopLoss < entryLow &&
+    entryLow <= entryHigh &&
+    entryMid < target1 &&
+    target1 < target2;
+
+  if (!levelsValid) {
+    buySignalAllowed = false;
+    rsiEntryStatus = 'INVALID_LEVELS';
+    actionLabel = 'Invalid Levels — No BUY';
+  }
+
+  // 30% T1 + 70% T2 blended R:R
+  const blendedTarget = 0.3 * target1 + 0.7 * target2;
+  const rrValue = levelsValid && risk > 0 ? r2((blendedTarget - entryMid) / risk) : 0;
+  const riskReward = levelsValid && rrValue > 0 ? `1 : ${rrValue.toFixed(1)}` : 'INVALID';
+
+  // Exact Holding Window from Target 2 move %
+  const targetMovePct = entryMid > 0 ? ((target2 - entryMid) / entryMid) * 100 : 30;
+  let holdingWindow: string;
+  let expiryDays: number;
+  if (targetMovePct <= 22) {
+    holdingWindow = '6–12 Months';
+    expiryDays = 365;
+  } else if (targetMovePct <= 45) {
+    holdingWindow = '1–2 Years';
+    expiryDays = 730;
+  } else {
+    holdingWindow = '2–5 Years';
+    expiryDays = 1460;
+  }
+
+  const slPct = entryMid > 0 ? ((entryMid - stopLoss) / entryMid) * 100 : 0;
+  const slLogic = `min(50 EMA×0.97, Major Pivot ${fmtCurr(nearestMajorPivotLow, m.currency)}) − 0.5×ATR (${fmtCurr(atrRs, m.currency)}), capped ≤14% (${slPct.toFixed(1)}%)`;
+  const targetLogic = `T1 (30%): max(Fair Value, Entry + 2.0R) (${fmtCurr(target1, m.currency)}) · T2 (70% Core): max(52W High×1.15, Entry + 4.0R) (${fmtCurr(target2, m.currency)})`;
+  const expiryLogic = `Target move +${targetMovePct.toFixed(0)}% → ${holdingWindow}`;
+
+  return {
+    entryMin: entryLow,
+    entryMax: entryHigh,
+    entryMid,
+    stopLoss,
+    target1,
+    target2,
+    riskReward,
+    holdingWindow,
+    expiryDays,
+    slLogic,
+    targetLogic,
+    expiryLogic,
+    actionLabel,
+    rsiEntryStatus,
+    buySignalAllowed,
+    levelsValid,
+    atrRs,
+    trailedSlAfterT1,
+  };
+}
+
+export function buildHdDualHorizonAnalyses(params: {
+  m: HdRiskMetricsInput & { isMultiYearWeak: boolean; avgTurnoverCr: number; isCircuitLocked?: boolean };
+  isFin: boolean;
+  fund: CoreFundamentalInput | null;
+  hasCoreFundamentals: boolean;
+  angleScores: { technical: number; priceAction: number; fundamentals: number; safety: number };
+  stRisk: SectionRiskSnapshot;
+  ltRisk: SectionRiskSnapshot;
+  valuationUpsidePct: number;
+}): {
+  shortTermAnalysis: HorizonAnalysis;
+  longTermAnalysis: HorizonAnalysis;
+  suitabilityTag: SuitabilityTag;
+  ltFundOk: boolean;
+} {
+  const { m, isFin, fund, hasCoreFundamentals, angleScores, stRisk, ltRisk, valuationUpsidePct } = params;
+  const above50 = m.currentPrice > m.ema50;
+  const isIlliquid = m.currency === '₹' ? m.avgTurnoverCr < 5 : m.avgTurnoverCr < 10;
+  const isCircuitLocked = Boolean(m.isCircuitLocked);
+  const signedDist20Pct = m.ema20 > 0 ? ((m.currentPrice - m.ema20) / m.ema20) * 100 : 100;
+
+  // 1) SHORT-TERM ENGINE (15D–3M): 40% Tech + 35% PA + 15% Safety + 10% Fund
+  // Do NOT reject for high P/E; only reject if isMultiYearWeak || isIlliquid || isCircuitLocked || !stRisk.levelsValid
+  const stRaw = r2(
+    Math.max(
+      2.5,
+      Math.min(
+        9.5,
+        angleScores.technical * 0.4 +
+          angleScores.priceAction * 0.35 +
+          angleScores.safety * 0.15 +
+          angleScores.fundamentals * 0.1
+      )
+    )
+  );
+  const stStructurallyWeak =
+    m.isMultiYearWeak || isIlliquid || isCircuitLocked || !stRisk.levelsValid || !above50;
+  const stRating = stStructurallyWeak ? r2(Math.min(stRaw, 5.4)) : stRaw;
+
+  const stBuyAllowed =
+    stRating >= 6.8 &&
+    m.rsi14 >= 48 &&
+    m.rsi14 <= 66 &&
+    signedDist20Pct >= -0.8 &&
+    signedDist20Pct <= 3.0 &&
+    above50 &&
+    m.volumeRatio >= 1.0 &&
+    !m.isMultiYearWeak &&
+    !isIlliquid &&
+    !isCircuitLocked &&
+    Boolean(stRisk.levelsValid);
+
+  let stRec: 'BUY' | 'WAIT' | 'AVOID';
+  if (
+    m.isMultiYearWeak ||
+    isIlliquid ||
+    isCircuitLocked ||
+    !stRisk.levelsValid ||
+    stRating < 5.5 ||
+    m.rsi14 < 45 ||
+    !above50
+  ) {
+    stRec = 'AVOID';
+  } else if (stBuyAllowed) {
+    stRec = 'BUY';
+  } else {
+    stRec = 'WAIT';
+  }
+
+  const stSummary =
+    stRec === 'BUY'
+      ? `Short-Term momentum strong (${stRating.toFixed(1)}/10): RSI ${m.rsi14}, Volume ${m.volumeRatio}x aur CMP 20 EMA zone me hai — ${stRisk.holdingWindow} hold ke liye valid BUY.`
+      : stRec === 'WAIT'
+        ? `Short-Term trend positive (${stRating.toFixed(1)}/10), par ${stRisk.actionLabel || 'pullback wait'} active hai — 20 EMA zone (${fmtCurr(stRisk.entryMin, m.currency)}–${fmtCurr(stRisk.entryMax, m.currency)}) par entry wait karein.`
+        : `Short-Term setup weak (${stRating.toFixed(1)}/10) — ${!stRisk.levelsValid ? 'SL > 8.5% / invalid levels' : isCircuitLocked ? 'circuit-lock risk' : isIlliquid ? 'low liquidity' : m.isMultiYearWeak ? 'multi-year weak trend' : !above50 ? '50 EMA ke neeche hai' : 'RSI < 45'}. Fresh Short-Term BUY avoid karein.`;
+
+  // 2) LONG-TERM ENGINE (6M–5Y): 48% Fund + 22% Safety + 16% PA + 14% Tech (or 30/30/25/15 if partial fundamentals)
+  const ltRaw = r2(
+    Math.max(
+      2.5,
+      Math.min(
+        9.5,
+        hasCoreFundamentals
+          ? angleScores.fundamentals * 0.48 +
+              angleScores.safety * 0.22 +
+              angleScores.priceAction * 0.16 +
+              angleScores.technical * 0.14
+          : angleScores.technical * 0.3 +
+              angleScores.priceAction * 0.3 +
+              angleScores.safety * 0.25 +
+              angleScores.fundamentals * 0.15
+      )
+    )
+  );
+  const debtBad =
+    !isFin &&
+    fund?.debtToEquityRatio !== null &&
+    fund?.debtToEquityRatio !== undefined &&
+    fund.debtToEquityRatio > 1.5;
+  const roePct = fund?.roePct ?? null;
+  const ltFundOk =
+    !debtBad &&
+    (roePct === null || roePct >= (isFin ? 12 : 13)) &&
+    valuationUpsidePct >= -12;
+
+  const ltStructurallyWeak =
+    m.isMultiYearWeak ||
+    isIlliquid ||
+    isCircuitLocked ||
+    !ltRisk.levelsValid ||
+    debtBad ||
+    (roePct !== null && roePct < 8);
+  const ltRating = ltStructurallyWeak ? r2(Math.min(ltRaw, 5.4)) : ltRaw;
+
+  const inLtAccumZone = m.ema50 > 0 && m.currentPrice >= m.ema50 * 0.98 && m.currentPrice <= m.ema50 * 1.08;
+  const ltBuyAllowed =
+    ltRating >= 6.8 &&
+    ltFundOk &&
+    !m.isMultiYearWeak &&
+    !isIlliquid &&
+    !isCircuitLocked &&
+    Boolean(ltRisk.levelsValid) &&
+    m.rsi14 >= 40 &&
+    m.rsi14 <= 65 &&
+    inLtAccumZone;
+
+  let ltRec: 'BUY' | 'WAIT' | 'AVOID';
+  if (
+    !ltRisk.levelsValid ||
+    m.isMultiYearWeak ||
+    isIlliquid ||
+    isCircuitLocked ||
+    !ltFundOk ||
+    ltRating < 5.5
+  ) {
+    ltRec = 'AVOID';
+  } else if (ltBuyAllowed) {
+    ltRec = 'BUY';
+  } else {
+    ltRec = 'WAIT';
+  }
+
+  const ltSummary =
+    ltRec === 'BUY'
+      ? `Long-Term compounder setup strong (${ltRating.toFixed(1)}/10): fundamentals pass, 50–20 EMA accumulation zone & RSI ${m.rsi14} healthy — ${ltRisk.holdingWindow} ke liye BUY.`
+      : ltRec === 'WAIT'
+        ? `Long-Term quality healthy (${ltRating.toFixed(1)}/10), par price 50 EMA accumulation zone se bahar hai — ${fmtCurr(ltRisk.entryMin, m.currency)}–${fmtCurr(ltRisk.entryMax, m.currency)} ke paas accumulate karein.`
+        : `Long-Term risk high (${ltRating.toFixed(1)}/10) — ${!ltRisk.levelsValid ? 'invalid levels' : isCircuitLocked ? 'circuit-lock risk' : m.isMultiYearWeak ? 'multi-year weak trend' : debtBad ? 'high debt (D/E > 1.5)' : 'fundamental/valuation gate fail (ROE/Fair Value)'}. Abhi avoid karein.`;
+
+  const stSuitable = stRec !== 'AVOID' && stRating >= 6.3 && above50 && Boolean(stRisk.levelsValid);
+  const ltSuitable = ltRec !== 'AVOID' && ltRating >= 6.3 && ltFundOk && Boolean(ltRisk.levelsValid);
+
+  let suitabilityTag: SuitabilityTag;
+  if (stSuitable && ltSuitable) {
+    suitabilityTag = 'Suitable for Both Short-Term & Long-Term';
+  } else if (stSuitable && !ltSuitable) {
+    suitabilityTag = 'Suitable for Short-Term Only';
+  } else if (!stSuitable && ltSuitable) {
+    suitabilityTag = 'Suitable for Long-Term Only';
+  } else {
+    suitabilityTag = 'Avoid Both (Weak / Risky)';
+  }
+
+  return {
+    shortTermAnalysis: {
+      horizon: 'short_term',
+      label: 'Short-Term',
+      timeframe: '15 Days – 3 Months',
+      holdingWindow: stRisk.holdingWindow,
+      rating: stRating,
+      recommendation: stRec,
+      actionLabel: stRec === 'BUY' ? 'CMP Entry Allowed' : stRec === 'WAIT' ? (stRisk.actionLabel || 'WAIT — Pullback to 20 EMA') : (stRisk.actionLabel || 'AVOID'),
+      summary: stSummary,
+      entryMin: stRisk.entryMin,
+      entryMax: stRisk.entryMax,
+      entryMid: stRisk.entryMid ?? r2((stRisk.entryMin + stRisk.entryMax) / 2),
+      stopLoss: stRisk.stopLoss,
+      trailedSlAfterT1: stRisk.trailedSlAfterT1,
+      target1: stRisk.target1,
+      target2: stRisk.target2,
+      riskReward: stRisk.riskReward,
+      levelsValid: Boolean(stRisk.levelsValid),
+    },
+    longTermAnalysis: {
+      horizon: 'long_term',
+      label: 'Long-Term',
+      timeframe: '6 Months – 5 Years',
+      holdingWindow: ltRisk.holdingWindow,
+      rating: ltRating,
+      recommendation: ltRec,
+      actionLabel: ltRec === 'BUY' ? 'Accumulate at CMP (50–20 EMA)' : ltRec === 'WAIT' ? (ltRisk.actionLabel || 'WAIT — Accumulate near 50 EMA') : (ltRisk.actionLabel || 'AVOID'),
+      summary: ltSummary,
+      entryMin: ltRisk.entryMin,
+      entryMax: ltRisk.entryMax,
+      entryMid: ltRisk.entryMid ?? r2((ltRisk.entryMin + ltRisk.entryMax) / 2),
+      stopLoss: ltRisk.stopLoss,
+      trailedSlAfterT1: ltRisk.trailedSlAfterT1,
+      target1: ltRisk.target1,
+      target2: ltRisk.target2,
+      riskReward: ltRisk.riskReward,
+      levelsValid: Boolean(ltRisk.levelsValid),
+    },
+    suitabilityTag,
+    ltFundOk,
+  };
+}
+
+// ============================================================================
+// POSITION & PURPOSE ACTION ENGINE (mode === 'EXISTING_HOLDING', 2-Horizon Only)
+// ============================================================================
+export function evaluateExistingHoldingPosition(params: {
+  holding: ExistingHoldingInput;
+  purpose: DeepResearchPurpose;
+  selectedPlan: SectionRiskSnapshot;
+  currentPrice: number;
+  ema20: number;
+  ema50: number;
+  nearestPivotLow: number;
+  rsi14: number;
+  isMultiYearWeak: boolean;
+  isIlliquid: boolean;
+  isCircuitLocked: boolean;
+  isFin: boolean;
+  fund: CoreFundamentalInput | null;
+  valuationUpsidePct: number;
+  asOfDate?: string;
+  currency?: '₹';
+}): PositionAuditSummary {
+  const {
+    holding,
+    purpose,
+    selectedPlan,
+    currentPrice,
+    ema20,
+    ema50,
+    nearestPivotLow,
+    rsi14,
+    isMultiYearWeak,
+    isIlliquid,
+    isCircuitLocked,
+    isFin,
+    fund,
+    valuationUpsidePct,
+    asOfDate,
+    currency = '₹',
+  } = params;
+
+  const buyPrice = r2(Math.max(0.01, holding.buyPrice));
+  const quantity = Math.max(1, Math.round(holding.quantity));
+  const wantToAverage = Boolean(holding.wantToAverage);
+  const buyDate = (holding.buyDate || '').trim() || new Date().toISOString().slice(0, 10);
+
+  const investedValue = r2(buyPrice * quantity);
+  const currentValue = r2(currentPrice * quantity);
+  const pnlRs = r2(currentValue - investedValue);
+  const pnlPct = investedValue > 0 ? r2((pnlRs / investedValue) * 100) : 0;
+
+  // Holding days & Indian Equity Tax Status (LTCG >= 365 days vs STCG < 365 days)
+  const parsedBuyMs = Date.parse(`${buyDate}T00:00:00Z`);
+  const refDateMs = asOfDate ? Date.parse(`${asOfDate.slice(0, 10)}T00:00:00Z`) : Date.now();
+  const safeRefMs = Number.isFinite(refDateMs) ? refDateMs : Date.now();
+  const holdingDays = Number.isFinite(parsedBuyMs)
+    ? Math.max(0, Math.floor((safeRefMs - parsedBuyMs) / (24 * 60 * 60 * 1000)))
+    : 0;
+  const isLtcg = holdingDays >= 365;
+  const taxStatus = isLtcg
+    ? 'LTCG Eligible (12.5% above ₹1.25L)'
+    : 'STCG Applicable (20%)';
+
+  // Long-Term fundamental health check (ROE >= 13% [Bank 12%], D/E <= 1.5, Fair Value Upside >= -12%)
+  const debtBad =
+    !isFin &&
+    fund?.debtToEquityRatio !== null &&
+    fund?.debtToEquityRatio !== undefined &&
+    fund.debtToEquityRatio > 1.5;
+  const roePct = fund?.roePct ?? null;
+  const roeOk = roePct === null || roePct >= (isFin ? 12 : 13);
+  const valOk = valuationUpsidePct >= -12;
+  const ltFundOk = !debtBad && roeOk && valOk;
+
+  // Support proximity check (near 20 EMA, 50 EMA, or nearestPivotLow within ±3.5%)
+  const supportCandidates = [
+    { label: '20 EMA', value: ema20 },
+    { label: '50 EMA', value: ema50 },
+    { label: 'Pivot Support', value: nearestPivotLow },
+  ].filter((s) => Number.isFinite(s.value) && s.value > 0);
+
+  let closestSupport = supportCandidates[0] || { label: '20 EMA', value: currentPrice };
+  let minSupportDistPct = Infinity;
+  for (const s of supportCandidates) {
+    const distPct = Math.abs((currentPrice - s.value) / s.value) * 100;
+    if (distPct < minSupportDistPct) {
+      minSupportDistPct = distPct;
+      closestSupport = s;
+    }
+  }
+  const nearSupport = minSupportDistPct <= 3.5;
+  const rsiInAverageZone = rsi14 >= 38 && rsi14 <= 56;
+  const drawdownInAverageZone = pnlPct <= -4.5 && pnlPct >= -18.0;
+
+  // Averaging Safety Gate (canAverage)
+  const averageBlockedReasons: string[] = [];
+  if (isMultiYearWeak) averageBlockedReasons.push('Multi-year downtrend / weak structure');
+  if (isIlliquid) averageBlockedReasons.push('Low liquidity / execution risk');
+  if (isCircuitLocked) averageBlockedReasons.push('Circuit-locked sessions detected');
+  if (purpose === 'long_term' && !ltFundOk) {
+    averageBlockedReasons.push('Long-Term fundamentals/valuation criteria fail (ROE/D-E/Fair Value)');
+  }
+  if (!drawdownInAverageZone) {
+    averageBlockedReasons.push(
+      pnlPct > -4.5
+        ? `Drawdown (${pnlPct.toFixed(1)}%) abhi -4.5% se kam hai (average ki zarurat nahi)`
+        : `Drawdown (${pnlPct.toFixed(1)}%) -18% se zyada deep hai (falling knife risk)`
+    );
+  }
+  if (!nearSupport) {
+    averageBlockedReasons.push(
+      `Price support (${closestSupport.label} ${fmtCurr(closestSupport.value, currency)}) se ${minSupportDistPct.toFixed(1)}% door hai`
+    );
+  }
+  if (!rsiInAverageZone) {
+    averageBlockedReasons.push(`RSI ${rsi14.toFixed(1)} healthy averaging zone (38–56) ke bahar hai`);
+  }
+
+  const canAverage = averageBlockedReasons.length === 0;
+
+  const activeStopLoss = selectedPlan.stopLoss;
+  const trailedStopLoss =
+    selectedPlan.trailedSlAfterT1 && selectedPlan.trailedSlAfterT1 > 0
+      ? selectedPlan.trailedSlAfterT1
+      : computeTrailingSlAfterT1(buyPrice, activeStopLoss);
+  const target1 = selectedPlan.target1;
+  const target2 = selectedPlan.target2;
+
+  // Priority Action Verdict (Strict Order 1 -> 5)
+  let actionCode: PositionActionCode;
+  let actionTitle: string;
+  let actionDetail: string;
+  let averagePlan: PositionAveragePlan | undefined;
+
+  if (currentPrice < activeStopLoss || isMultiYearWeak || (purpose === 'long_term' && !ltFundOk)) {
+    actionCode = 'EXIT_SL_OR_WEAK';
+    actionTitle = currentPrice < activeStopLoss ? 'EXIT — SL HIT' : 'EXIT — WEAK STRUCTURE';
+    const exitReasons: string[] = [];
+    if (currentPrice < activeStopLoss) {
+      exitReasons.push(`CMP ${fmtCurr(currentPrice, currency)} active SL ${fmtCurr(activeStopLoss, currency)} ke neeche toot gaya hai`);
+    }
+    if (isMultiYearWeak) {
+      exitReasons.push('multi-year structure weak hai');
+    }
+    if (purpose === 'long_term' && !ltFundOk) {
+      exitReasons.push('Long-Term fundamentals/valuation weak ho gaye hain');
+    }
+    actionDetail = `${exitReasons.join(' + ')}. Position exit karein — bilkul AVERAGE MAT karein (capital bachayein).`;
+  } else if (currentPrice >= target2 || (currentPrice >= target1 && rsi14 > 72)) {
+    actionCode = 'BOOK_PROFIT';
+    actionTitle = 'BOOK PROFIT';
+    const triggerNote =
+      currentPrice >= target2
+        ? `Target 2 (${fmtCurr(target2, currency)}) achieve ho chuka hai`
+        : `Target 1 (${fmtCurr(target1, currency)}) ke upar RSI ${rsi14.toFixed(1)} (>72) overbought hai`;
+    actionDetail = `${triggerNote}. 50%–70% profit book karein aur bachi quantity ka SL ${fmtCurr(trailedStopLoss, currency)} par trail kar dein.`;
+  } else if (pnlPct <= -4.5 && wantToAverage && canAverage) {
+    actionCode = 'AVERAGE_SUPPORT';
+    const supportAnchor = closestSupport.value > 0 ? closestSupport.value : currentPrice;
+    const avgMin = r2(Math.min(currentPrice, supportAnchor) * 0.992);
+    const avgMax = r2(Math.max(currentPrice, supportAnchor) * 1.008);
+    const avgMid = r2((avgMin + avgMax) / 2);
+    actionTitle = `AVERAGE AT ${fmtCurr(avgMid, currency)}`;
+    // Conservative 50% add sizing so position never over-leverages on a dip
+    const suggestedAddQty = Math.max(1, Math.round(quantity * 0.5));
+    const projectedNewAvgPrice = r2(
+      (buyPrice * quantity + avgMid * suggestedAddQty) / (quantity + suggestedAddQty)
+    );
+    averagePlan = {
+      averageBuyZoneMin: avgMin,
+      averageBuyZoneMax: avgMax,
+      suggestedAddQty,
+      projectedNewAvgPrice,
+      commonStopLoss: activeStopLoss,
+    };
+    actionDetail = `Stock ${closestSupport.label} (${fmtCurr(supportAnchor, currency)}) support ke paas hai aur RSI ${rsi14.toFixed(1)} healthy hai. ${fmtCurr(avgMin, currency)}–${fmtCurr(avgMax, currency)} zone me +${suggestedAddQty} qty add karne par naya Avg ${fmtCurr(projectedNewAvgPrice, currency)} hoga; common SL ${fmtCurr(activeStopLoss, currency)} strict rakhein.`;
+  } else if (pnlPct < 0 && wantToAverage && !canAverage) {
+    actionCode = 'HOLD_NO_AVERAGE';
+    actionTitle = 'DO NOT AVERAGE';
+    const resistRef = Math.max(ema20, target1 * 0.98);
+    actionDetail = `Abhi naya paisa mat lagayein (${averageBlockedReasons.slice(0, 2).join('; ')}). Existing qty SL ${fmtCurr(activeStopLoss, currency)} ke saath hold karein aur 20 EMA / Resistance (${fmtCurr(resistRef, currency)}) ke paas bounce par trim karein.`;
+  } else {
+    actionCode = 'HOLD_TREND';
+    actionTitle = 'HOLD & TRAIL SL';
+    actionDetail = `Trend intact hai aur CMP strict SL ${fmtCurr(activeStopLoss, currency)} ke upar hai. T1 ${fmtCurr(target1, currency)} par partial profit book karein aur SL ${fmtCurr(trailedStopLoss, currency)} par trail karke T2 ${fmtCurr(target2, currency)} tak hold karein.`;
+  }
+
+  return {
+    mode: 'EXISTING_HOLDING',
+    purpose,
+    buyPrice,
+    quantity,
+    buyDate,
+    wantToAverage,
+    investedValue,
+    currentValue,
+    pnlRs,
+    pnlPct,
+    holdingDays,
+    taxStatus,
+    isLtcg,
+    actionCode,
+    actionTitle,
+    actionDetail,
+    canAverage,
+    averageBlockedReasons,
+    averagePlan,
+    activeStopLoss,
+    trailedStopLoss,
+    target1,
+    target2,
   };
 }
 

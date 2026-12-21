@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, CalendarClock, Info, Radar } from 'lucide-react';
 import type {
   CorporateEventStage,
   EvaluatedEventTrade,
@@ -9,31 +9,40 @@ import type {
 import {
   applyLiveQuoteToRadarItem,
   archiveAndPruneClosedRadarItems,
+  buildClosedSavedLedgerEntry,
   computeRealizedExitOutcome,
   dedupeWatchlistRadarItems,
   evaluateRadarItem,
   getTodayIso,
+  loadPersistedClosedSavedLedger,
   loadPersistedFutureRadarState,
+  mergeClosedSavedLedgerEntries,
+  savePersistedClosedSavedLedger,
   savePersistedFutureRadarState,
 } from '../events/radarEngine';
 import {
+  deleteEventRadarLedger,
+  fetchEventRadarLedger,
   fetchLiveBseUpcomingCorpActions,
   fetchLiveQuotesWithRegime,
   runEventV2AiAuditRequest,
+  syncEventRadarLedger,
+  upsertEventRadarLedger,
   type EventMarketRegimeSnapshot,
 } from '../events/liveQuoteSync';
-import type { FutureRadarItem } from '../events/radarTypes';
+import type { ClosedSavedEventLedgerEntry, FutureRadarItem } from '../events/radarTypes';
 import { FutureTradeRadar } from '../events/FutureTradeRadar';
 import { TradeAuditDrawer } from '../events/TradeAuditDrawer';
 import type { PlannerLang } from '../events/ScreenerCalculator';
 import { StrategyRulebook } from '../events/StrategyRulebook';
+import { NoticeToMeetingTab } from '../events/NoticeToMeetingTab';
 
 interface EventsViewProps {
   remoteConfig?: unknown;
   onOpenDeepResearch?: (symbol: string) => void;
 }
 
-type EventSubView = 'radar' | 'rules';
+type EventSubView = 'radar' | 'notice_to_meeting' | 'rules';
 
 function mergeLiveBseItems(prev: FutureRadarItem[], liveItems: FutureRadarItem[]): {
   merged: FutureRadarItem[];
@@ -173,12 +182,18 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
       ? String((remoteConfig as { apiBaseUrl?: string }).apiBaseUrl || '')
       : undefined;
 
-  // Clean 2-Tab Event Desk: Live Radar + Rules & Tax
-  const [subView, setSubView] = useState<EventSubView>('radar');
+  // Clean Event Desk: Notice -> Meeting first, Event Radar second, Rules & Tax in right corner
+  const [subView, setSubView] = useState<EventSubView>('notice_to_meeting');
+  const [lastMainSubView, setLastMainSubView] = useState<'notice_to_meeting' | 'radar'>(
+    'notice_to_meeting'
+  );
   const [lang, setLang] = useState<PlannerLang>('hinglish');
 
   const [config, setConfig] = useState<StrategyConfig>(initialPersisted.config);
   const [radarItems, setRadarItems] = useState<FutureRadarItem[]>(initialPersisted.radarItems);
+  const [savedLedgerEntries, setSavedLedgerEntries] = useState<ClosedSavedEventLedgerEntry[]>(() =>
+    loadPersistedClosedSavedLedger()
+  );
   const [isSyncingPrices, setIsSyncingPrices] = useState(false);
   const [isLoadingBseEvents, setIsLoadingBseEvents] = useState(
     initialPersisted.radarItems.length === 0
@@ -188,15 +203,115 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
   const [aiAuditingIds, setAiAuditingIds] = useState<Record<string, boolean>>({});
   const [selectedAuditTrade, setSelectedAuditTrade] = useState<EvaluatedEventTrade | null>(null);
 
-  // Persist to isolated Event V3 localStorage key
+  // Persist to isolated Event V3 localStorage key (debounced with guaranteed synchronous flush on hide/unmount — zero data loss)
+  const latestPersistPayloadRef = useRef({ config, radarItems });
+  latestPersistPayloadRef.current = { config, radarItems };
+
   useEffect(() => {
-    savePersistedFutureRadarState({
-      config,
-      radarItems,
-      customBacktestRecords: [],
-      initializedDefaults: true,
-    });
+    const flushNow = () => {
+      const latest = latestPersistPayloadRef.current;
+      savePersistedFutureRadarState({
+        config: latest.config,
+        radarItems: latest.radarItems,
+        customBacktestRecords: [],
+        initializedDefaults: true,
+      });
+    };
+    const timer = window.setTimeout(flushNow, 300);
+    const handleFlushOnHide = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    document.addEventListener('visibilitychange', handleFlushOnHide);
+    window.addEventListener('pagehide', flushNow);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', handleFlushOnHide);
+      window.removeEventListener('pagehide', flushNow);
+      flushNow();
+    };
   }, [config, radarItems]);
+
+  // Persist Closed / Saved ledger locally whenever entries change
+  useEffect(() => {
+    savePersistedClosedSavedLedger(savedLedgerEntries);
+  }, [savedLedgerEntries]);
+
+  // Hydrate & merge Closed / Saved ledger from existing server ledger on mount
+  const serverLedgerHydratedRef = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    const hydrateFromServer = async () => {
+      try {
+        const remote = await fetchEventRadarLedger(remoteApiBaseUrl);
+        if (cancelled) return;
+        const localSeed: ClosedSavedEventLedgerEntry[] = [];
+        const todayIso = getTodayIso();
+        for (const it of radarItemsRef.current) {
+          if (it.lifecycle === 'EXITED' || it.savedToHistory) {
+            const ev = evaluateRadarItem(it, config, todayIso);
+            localSeed.push(buildClosedSavedLedgerEntry(ev, null));
+          }
+        }
+        const mergedLocal = mergeClosedSavedLedgerEntries(
+          [...savedLedgerEntries, ...localSeed],
+          remote
+        );
+        setSavedLedgerEntries(mergedLocal);
+        serverLedgerHydratedRef.current = true;
+        if (mergedLocal.length > 0 && mergedLocal.length !== remote.length) {
+          const synced = await syncEventRadarLedger(mergedLocal, remoteApiBaseUrl);
+          if (!cancelled && synced && synced.length > 0) {
+            setSavedLedgerEntries(synced);
+          }
+        }
+      } catch {
+        serverLedgerHydratedRef.current = true;
+      }
+    };
+    void hydrateFromServer();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteApiBaseUrl]);
+
+  // Keep Closed / Saved ledger synchronized whenever radarItems update (live prices, auto-exits, manual exits, saved calls)
+  useEffect(() => {
+    const todayIso = getTodayIso();
+    const prevById = new Map(savedLedgerEntries.map((e) => [e.id, e]));
+    const updatedFromRadar: ClosedSavedEventLedgerEntry[] = [];
+    let hasChanges = false;
+
+    for (const it of radarItems) {
+      const existing = prevById.get(it.id);
+      if (it.lifecycle === 'EXITED' || it.savedToHistory || existing) {
+        const ev = evaluateRadarItem(it, config, todayIso);
+        const nextEntry = buildClosedSavedLedgerEntry(ev, existing);
+        if (
+          !existing ||
+          existing.status !== nextEntry.status ||
+          existing.exitPrice !== nextEntry.exitPrice ||
+          existing.netPnlPct !== nextEntry.netPnlPct ||
+          existing.exitReason !== nextEntry.exitReason ||
+          existing.entryPrice !== nextEntry.entryPrice
+        ) {
+          hasChanges = true;
+          updatedFromRadar.push(nextEntry);
+        }
+      }
+    }
+
+    if (hasChanges && updatedFromRadar.length > 0) {
+      setSavedLedgerEntries((prev) => {
+        const merged = mergeClosedSavedLedgerEntries(updatedFromRadar, prev);
+        if (serverLedgerHydratedRef.current) {
+          void syncEventRadarLedger(merged, remoteApiBaseUrl).catch(() => {});
+        }
+        return merged;
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [radarItems, config]);
 
   // Stamp exact date when a stock first passes the filter into BUY / Upcoming list
   useEffect(() => {
@@ -289,23 +404,77 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
     }
   };
 
+  const handleFetchLivePriceForItem = useCallback(
+    async (item: FutureRadarItem): Promise<number | null> => {
+      try {
+        let corporateActionFactor: number | undefined;
+        if (item.record.eventType === 'SPLIT' && item.record.splitFactor && item.record.splitFactor > 1.05) {
+          corporateActionFactor = item.record.splitFactor;
+        } else if (
+          item.record.eventType === 'BONUS' &&
+          item.record.bonusRatioValue &&
+          item.record.bonusRatioValue > 0
+        ) {
+          corporateActionFactor = item.record.bonusRatioValue + 1;
+        }
+        const { quotes } = await fetchLiveQuotesWithRegime(
+          [
+            {
+              symbol: item.record.symbol,
+              stockName: item.record.stockName,
+              exchange: item.record.exchange,
+              scripCode: item.record.bseScripCode,
+              eventType: item.record.eventType,
+              corporateActionFactor,
+              boardMeetingDate: item.record.boardMeetingDate || undefined,
+              finalApprovalDate: item.record.finalApprovalDate || undefined,
+              fallbackPrice: item.record.entryPrice,
+            },
+          ],
+          remoteApiBaseUrl
+        );
+        const symUpper = item.record.symbol.toUpperCase();
+        const q = quotes.get(`${symUpper}::${item.record.eventType}`) || quotes.get(symUpper);
+        if (q && Number.isFinite(q.latestPrice) && q.latestPrice > 0) {
+          setRadarItems((prev) =>
+            prev.map((it) =>
+              it.id === item.id ? applyLiveQuoteToRadarItem(it, q.latestPrice, q.checkedAt, q) : it
+            )
+          );
+          return q.latestPrice;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    },
+    [remoteApiBaseUrl]
+  );
+
   const radarItemsRef = useRef<FutureRadarItem[]>(radarItems);
   useEffect(() => {
     radarItemsRef.current = radarItems;
   }, [radarItems]);
 
-  // Auto-load All-India 4,500+ NSE & BSE Buybacks, Splits & Bonuses + live technicals & market regime
-  // Runs on open, every 5 minutes while visible, and on tab resume / reconnect.
+  const subViewRef = useRef<EventSubView>(subView);
   useEffect(() => {
+    subViewRef.current = subView;
+  }, [subView]);
+
+  const lastAutoSyncMsRef = useRef<number>(0);
+
+  // Auto-load All-India 4,500+ NSE & BSE Buybacks, Splits & Bonuses + live technicals & market regime
+  // Runs only when Event Radar sub-tab is active, every 5 minutes while visible, and on tab resume / reconnect.
+  useEffect(() => {
+    if (subView !== 'radar') return;
     let cancelled = false;
-    let lastAutoSyncMs = 0;
 
     const runSilentFullEventSync = async (minGapMs = 0) => {
-      if (cancelled) return;
+      if (cancelled || subViewRef.current !== 'radar') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const now = Date.now();
-      if (minGapMs > 0 && now - lastAutoSyncMs < minGapMs) return;
-      lastAutoSyncMs = now;
+      if (minGapMs > 0 && now - lastAutoSyncMsRef.current < minGapMs) return;
+      lastAutoSyncMsRef.current = now;
 
       if (radarItemsRef.current.length > 0) {
         await syncLivePricesForItems(radarItemsRef.current, false);
@@ -343,16 +512,16 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
       }
     };
 
-    void runSilentFullEventSync(0);
+    void runSilentFullEventSync(lastAutoSyncMsRef.current === 0 ? 0 : 2 * 60_000);
 
     const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && subViewRef.current === 'radar') {
         void runSilentFullEventSync(4 * 60_000);
       }
     }, 5 * 60_000);
 
     const handleResumeSync = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && subViewRef.current === 'radar') {
         void runSilentFullEventSync(2 * 60_000);
       }
     };
@@ -366,7 +535,7 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
       window.removeEventListener('online', handleResumeSync);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [subView]);
 
   // === Radar Handlers ===
   const handleAddOrUpdateRadarItem = (item: FutureRadarItem) => {
@@ -434,36 +603,100 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
     );
   };
 
-  const handleDeleteRadarItem = (id: string) => {
-    setRadarItems((prev) => prev.filter((x) => x.id !== id));
+  const handleSaveToHistory = (id: string) => {
+    const target = radarItems.find((x) => x.id === id);
+    if (!target) return;
+
+    const todayIso = getTodayIso();
+    const nowIso = new Date().toISOString();
+    const evalRadar = evaluateRadarItem(target, config, todayIso);
+    const savedItem: FutureRadarItem = {
+      ...target,
+      savedToHistory: true,
+      savedAt: target.savedAt || nowIso,
+      savedDate: target.savedDate || todayIso,
+      savedEntryPrice: target.savedEntryPrice ?? evalRadar.effectiveEntryPrice,
+      savedTargetPrice: target.savedTargetPrice ?? evalRadar.evaluated.targetPrice,
+      savedStopLossPrice: target.savedStopLossPrice ?? evalRadar.evaluated.stopLossPrice,
+      savedQuantity: target.savedQuantity ?? evalRadar.effectiveQuantity,
+    };
+
+    const ledgerEntry = buildClosedSavedLedgerEntry(
+      evaluateRadarItem(savedItem, config, todayIso),
+      savedLedgerEntries.find((e) => e.id === id),
+      nowIso
+    );
+
+    setRadarItems((prev) => prev.map((it) => (it.id === id ? savedItem : it)));
+    setSavedLedgerEntries((prev) => mergeClosedSavedLedgerEntries([ledgerEntry], prev));
+    void upsertEventRadarLedger(ledgerEntry, remoteApiBaseUrl).catch(() => {});
+    setSyncStatusMessage(
+      lang === 'hinglish'
+        ? `${target.record.symbol} Closed / Saved history ledger me lock ho gaya.`
+        : `${target.record.symbol} saved & locked in Closed / Saved history ledger.`
+    );
   };
 
-  const handleLoadLiveBseEvents = async () => {
+  const handleDeleteRadarItem = (id: string) => {
+    setRadarItems((prev) => prev.filter((x) => x.id !== id));
+    setSavedLedgerEntries((prev) => prev.filter((x) => x.id !== id));
+    void deleteEventRadarLedger(id, remoteApiBaseUrl).catch(() => {});
+  };
+
+  const handleDeleteHistoryEntry = (id: string) => {
+    setSavedLedgerEntries((prev) => prev.filter((x) => x.id !== id));
+    setRadarItems((prev) =>
+      prev.flatMap((x) => {
+        if (x.id !== id) return [x];
+        if (x.lifecycle === 'EXITED') return [];
+        return [{ ...x, savedToHistory: false, savedAt: undefined }];
+      })
+    );
+    void deleteEventRadarLedger(id, remoteApiBaseUrl).catch(() => {});
+  };
+
+  const handleLoadLiveBseEvents = async (silent = false): Promise<FutureRadarItem[] | null> => {
     setIsLoadingBseEvents(true);
-    setSyncStatusMessage(null);
+    if (!silent) setSyncStatusMessage(null);
     try {
       const liveItems = await fetchLiveBseUpcomingCorpActions(remoteApiBaseUrl);
       if (liveItems.length === 0) {
-        setSyncStatusMessage(
-          'All-India 4,500+ NSE/BSE feed me abhi koi naya upcoming Buyback / Split / Bonus announcement nahi mila.'
-        );
-        return;
+        if (!silent) {
+          setSyncStatusMessage(
+            'All-India 4,500+ NSE/BSE feed me abhi koi naya upcoming Buyback / Split / Bonus announcement nahi mila.'
+          );
+        }
+        return null;
       }
       let addedCount = 0;
-      setRadarItems((prev) => {
-        const res = mergeLiveBseItems(prev, liveItems);
-        addedCount = res.addedCount;
-        return res.merged;
-      });
-      setSyncStatusMessage(
-        addedCount > 0
-          ? `All-India 4,500+ NSE & BSE scan complete: ${addedCount} naye corporate action${addedCount === 1 ? '' : 's'} add ho gaye (total ${liveItems.length} live events).`
-          : `All-India 4,500+ NSE & BSE scan refreshed: ${liveItems.length} live Buyback/Split/Bonus events updated with real CMP, MCap, Delivery %, 15D Return & ASM.`
-      );
+      const mergedResult = mergeLiveBseItems(radarItemsRef.current, liveItems);
+      addedCount = mergedResult.addedCount;
+      setRadarItems(mergedResult.merged);
+      if (!silent) {
+        setSyncStatusMessage(
+          addedCount > 0
+            ? `All-India 4,500+ NSE & BSE scan complete: ${addedCount} naye corporate action${addedCount === 1 ? '' : 's'} add ho gaye (total ${liveItems.length} live events).`
+            : `All-India 4,500+ NSE & BSE scan refreshed: ${liveItems.length} live Buyback/Split/Bonus events updated with real CMP, MCap, Delivery %, 15D Return & ASM.`
+        );
+      }
+      return mergedResult.merged;
     } catch {
-      setSyncStatusMessage('Live NSE/BSE feed fetch nahi ho paya — kripya dubara try karein.');
+      if (!silent) {
+        setSyncStatusMessage('Live NSE/BSE feed fetch nahi ho paya — kripya dubara try karein.');
+      }
+      return null;
     } finally {
       setIsLoadingBseEvents(false);
+    }
+  };
+
+  const handleRefreshAllRadar = async () => {
+    const mergedItems = await handleLoadLiveBseEvents(true);
+    const itemsToSync = mergedItems ?? radarItemsRef.current;
+    if (itemsToSync.length > 0) {
+      await syncLivePricesForItems(itemsToSync, true);
+    } else if (!mergedItems) {
+      setSyncStatusMessage('Abhi koi naya event nahi mila — please retry in a moment.');
     }
   };
 
@@ -553,23 +786,115 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-5 lg:px-8 py-2.5 sm:py-4 space-y-2.5">
-      {/* SUB-VIEW 1: Live All-India Event Trade Radar (Matches Long/Swing Desk Layout) */}
+    <div className="max-w-6xl mx-auto px-3 sm:px-5 lg:px-8 py-3 sm:py-5 space-y-3">
+      {/* Unified App Header & 2-Tab Switcher (Rules moved into clean 'i' button beside title) */}
+      <section className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 p-3 sm:p-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white font-display">
+                Events
+              </h1>
+              <button
+                type="button"
+                onClick={() =>
+                  setSubView((prev) => (prev === 'rules' ? lastMainSubView : 'rules'))
+                }
+                aria-label="Event Rules & Tax"
+                title="Rules & FY 2026-27 Tax"
+                className={`w-6 h-6 rounded-full border flex items-center justify-center transition-colors shrink-0 ${
+                  subView === 'rules'
+                    ? 'border-blue-700 bg-blue-700 text-white'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] hover:bg-blue-50 dark:hover:bg-blue-950/60 text-slate-500 dark:text-slate-400 hover:text-blue-700 dark:hover:text-blue-400'
+                }`}
+              >
+                <Info className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+              {subView === 'notice_to_meeting'
+                ? 'Notice → Meeting · NSE + BSE Board Meetings (Bonus · Buyback · Split)'
+                : subView === 'radar'
+                  ? 'Event Radar · Live All-India Corporate Actions & Trade Tracker'
+                  : 'Event Rules & FY 2026-27 Tax Formula'}
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Events section"
+            className="grid grid-cols-2 sm:inline-flex items-center rounded-lg bg-slate-100 dark:bg-[#0B0F17] p-1 border border-slate-200/80 dark:border-slate-800 w-full sm:w-auto shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subView === 'notice_to_meeting'}
+              onClick={() => {
+                setLastMainSubView('notice_to_meeting');
+                setSubView('notice_to_meeting');
+              }}
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap touch-manipulation ${
+                subView === 'notice_to_meeting'
+                  ? 'bg-blue-700 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+              <span>Notice → Meeting</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subView === 'radar'}
+              onClick={() => {
+                setLastMainSubView('radar');
+                setSubView('radar');
+              }}
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap touch-manipulation ${
+                subView === 'radar'
+                  ? 'bg-blue-700 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Radar className="w-3.5 h-3.5 shrink-0" />
+              <span>Event Radar</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* SUB-VIEW 1: Notice -> Meeting (Simple Backtest-Verified Swing) */}
+      {subView === 'notice_to_meeting' && (
+        <NoticeToMeetingTab
+          remoteApiBaseUrl={remoteApiBaseUrl}
+          onOpenDeepResearch={onOpenDeepResearch}
+        />
+      )}
+
+      {/* SUB-VIEW 2: Live All-India Event Trade Radar (Matches Long/Swing Desk Layout) */}
       {subView === 'radar' && (
         <FutureTradeRadar
           items={radarItems}
+          savedLedgerEntries={savedLedgerEntries}
           config={config}
           lang={lang}
           marketRegime={marketRegime}
           onChangeLang={setLang}
           onUpdateConfig={setConfig}
-          onOpenRules={() => setSubView('rules')}
+          onOpenRules={() => {
+            setLastMainSubView('radar');
+            setSubView('rules');
+          }}
           onAddOrUpdateItem={handleAddOrUpdateRadarItem}
           onMarkBought={handleMarkBought}
           onMarkExited={handleMarkExited}
+          onSaveToHistory={handleSaveToHistory}
           onDeleteItem={handleDeleteRadarItem}
-          onSyncLivePrices={() => void syncLivePricesForItems(radarItems, true)}
+          onDeleteHistoryEntry={handleDeleteHistoryEntry}
+          onSyncLivePrices={() => void handleRefreshAllRadar()}
           onLoadLiveBseEvents={() => void handleLoadLiveBseEvents()}
+          onFetchLivePrice={handleFetchLivePriceForItem}
           onRunAiAudit={handleRunAiAudit}
           aiAuditingIds={aiAuditingIds}
           isSyncingPrices={isSyncingPrices}
@@ -580,17 +905,25 @@ export const EventsView: React.FC<EventsViewProps> = ({ remoteConfig, onOpenDeep
         />
       )}
 
-      {/* SUB-VIEW 2: V2 All-India Rulebook & FY 2026-27 Tax Formula */}
+      {/* SUB-VIEW 3: V2 All-India Rulebook & FY 2026-27 Tax Formula */}
       {subView === 'rules' && (
         <div className="space-y-2.5">
           <div className="rounded-xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 px-3 py-2.5 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => setSubView('radar')}
+              onClick={() => setSubView(lastMainSubView)}
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{lang === 'hinglish' ? 'Wapas Event Radar' : 'Back to Event Radar'}</span>
+              <span>
+                {lastMainSubView === 'notice_to_meeting'
+                  ? lang === 'hinglish'
+                    ? 'Wapas Notice → Meeting'
+                    : 'Back to Notice → Meeting'
+                  : lang === 'hinglish'
+                    ? 'Wapas Event Radar'
+                    : 'Back to Event Radar'}
+              </span>
             </button>
             <span className="text-xs font-bold text-slate-900 dark:text-white">
               Rules &amp; FY 2026-27 Tax

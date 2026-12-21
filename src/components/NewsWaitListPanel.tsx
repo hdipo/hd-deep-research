@@ -154,7 +154,7 @@ export const NewsWaitListPanel: React.FC<NewsWaitListPanelProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold transition-colors"
               >
                 <Search className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                <span>Full HD Check</span>
+                <span>HD Research</span>
               </button>
 
               <a

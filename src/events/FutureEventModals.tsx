@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   HelpCircle,
   Loader2,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -1245,17 +1246,91 @@ interface MarkExitedModalProps {
   target: EvaluatedRadarItem | null;
   onClose: () => void;
   onConfirm: (id: string, exitPrice: number, exitDate: string) => void;
+  onFetchLivePrice?: (item: FutureRadarItem) => Promise<number | null>;
 }
 
 export const MarkExitedModal: React.FC<MarkExitedModalProps> = ({
   target,
   onClose,
   onConfirm,
+  onFetchLivePrice,
 }) => {
+  const initialBestPrice = target
+    ? target.item.liveCmp && target.item.liveCmp > 0
+      ? Math.round(target.item.liveCmp * 100) / 100
+      : target.item.record.entryPrice > 0
+        ? Math.round(target.item.record.entryPrice * 100) / 100
+        : target.evaluated.targetPrice
+    : 0;
+
   const [exitPrice, setExitPrice] = useState(
-    target ? String(target.evaluated.targetPrice) : ''
+    target ? String(initialBestPrice) : ''
   );
   const [exitDate, setExitDate] = useState(getTodayIso());
+  const [isFetchingLive, setIsFetchingLive] = useState(false);
+  const [liveFetchedPrice, setLiveFetchedPrice] = useState<number | null>(
+    target?.item.liveCmp && target.item.liveCmp > 0
+      ? Math.round(target.item.liveCmp * 100) / 100
+      : null
+  );
+  const [liveFetchError, setLiveFetchError] = useState(false);
+  const userEditedPriceRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const onFetchLivePriceRef = useRef(onFetchLivePrice);
+  onFetchLivePriceRef.current = onFetchLivePrice;
+  const targetItemRef = useRef(target?.item ?? null);
+  targetItemRef.current = target?.item ?? null;
+  const autoFetchedIdRef = useRef<string | null>(null);
+  const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const triggerLivePriceFetch = useCallback(async (forceApply: boolean) => {
+    const item = targetItemRef.current;
+    const fetchFn = onFetchLivePriceRef.current;
+    if (!item || !fetchFn || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setIsFetchingLive(true);
+    setLiveFetchError(false);
+    try {
+      const fetched = await fetchFn(item);
+      if (!isMountedRef.current) return;
+      if (fetched !== null && Number.isFinite(fetched) && fetched > 0) {
+        const rounded = Math.round(fetched * 100) / 100;
+        setLiveFetchedPrice(rounded);
+        if (forceApply || !userEditedPriceRef.current) {
+          setExitPrice(String(rounded));
+          if (forceApply) {
+            userEditedPriceRef.current = false;
+          }
+        }
+      } else {
+        setLiveFetchError(true);
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setLiveFetchError(true);
+      }
+    } finally {
+      inFlightRef.current = false;
+      if (isMountedRef.current) {
+        setIsFetchingLive(false);
+      }
+    }
+  }, []);
+
+  const targetId = target?.item.id ?? null;
+  useEffect(() => {
+    if (!targetId || !onFetchLivePriceRef.current) return;
+    if (autoFetchedIdRef.current === targetId) return;
+    autoFetchedIdRef.current = targetId;
+    void triggerLivePriceFetch(false);
+  }, [targetId, triggerLivePriceFetch]);
 
   const preview = useMemo(() => {
     if (!target) return null;
@@ -1305,17 +1380,67 @@ export const MarkExitedModal: React.FC<MarkExitedModalProps> = ({
         <div className="p-5 space-y-3 text-xs">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                Actual Sell Price (₹)
-              </label>
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  Actual Sell Price (₹)
+                </label>
+                {onFetchLivePrice && (
+                  <button
+                    type="button"
+                    disabled={isFetchingLive}
+                    onClick={() => void triggerLivePriceFetch(true)}
+                    className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-blue-700 dark:text-blue-400 hover:underline disabled:opacity-60"
+                    title="Fetch latest live NSE/BSE CMP"
+                  >
+                    {isFetchingLive ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3 h-3" />
+                    )}
+                    <span>{isFetchingLive ? 'Fetching...' : 'Live CMP'}</span>
+                  </button>
+                )}
+              </div>
               <input
                 type="number"
                 step="0.05"
                 required
                 value={exitPrice}
-                onChange={(e) => setExitPrice(e.target.value)}
+                onChange={(e) => {
+                  userEditedPriceRef.current = true;
+                  setExitPrice(e.target.value);
+                }}
                 className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0F17] font-mono tabular-nums text-slate-900 dark:text-white"
               />
+              <div className="mt-1 min-h-[16px] flex items-center justify-between gap-1.5 text-[10.5px] font-mono tabular-nums">
+                {isFetchingLive ? (
+                  <span className="text-blue-700 dark:text-blue-400">
+                    Live price fetch ho raha hai...
+                  </span>
+                ) : liveFetchedPrice !== null ? (
+                  <>
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      Live CMP: {formatPrice(liveFetchedPrice)}
+                    </span>
+                    {Number(exitPrice) !== liveFetchedPrice && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          userEditedPriceRef.current = false;
+                          setExitPrice(String(liveFetchedPrice));
+                        }}
+                        className="text-blue-700 dark:text-blue-400 font-semibold hover:underline"
+                      >
+                        Use Live
+                      </button>
+                    )}
+                  </>
+                ) : liveFetchError ? (
+                  <span className="text-amber-700 dark:text-amber-400">
+                    Live CMP unavailable — manual fill karein
+                  </span>
+                ) : null}
+              </div>
             </div>
             <div>
               <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">

@@ -12,6 +12,7 @@ const DEFAULT_DATA_DIR = path.resolve(__dirname, '..', 'data');
 export const BACKUP_ALLOWLIST_FILES = [
   'locked-calls.json',
   'news-v3-ledger.json',
+  'event-radar-ledger.json',
   'hd-research-data.json',
   'app-config.json',
 ] as const;

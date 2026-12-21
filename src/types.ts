@@ -8,7 +8,6 @@ export type NavTab =
   | 'long_term'
   | 'multibagger'
   | 'portfolio'
-  | 'news_desk'
   | 'events';
 
 export type ResearchLanguage = 'auto' | 'en' | 'hi' | 'hinglish';
@@ -171,10 +170,13 @@ export type SuitabilityTag =
   | 'Suitable for Both Short-Term & Long-Term'
   | 'Avoid Both (Weak / Risky)';
 
+export type DeepResearchPurpose = 'short_term' | 'long_term';
+
 export interface HorizonAnalysis {
-  horizon: 'short_term' | 'long_term';
+  horizon: DeepResearchPurpose;
   label: string;
   timeframe: string;
+  holdingWindow?: string;
   rating: number;
   recommendation: 'BUY' | 'WAIT' | 'AVOID';
   actionLabel: string;
@@ -183,6 +185,7 @@ export interface HorizonAnalysis {
   entryMax: number;
   entryMid: number;
   stopLoss: number;
+  trailedSlAfterT1?: number;
   target1: number;
   target2: number;
   riskReward: string;
@@ -234,6 +237,56 @@ export interface SectionRiskSnapshot {
   trailedSlAfterT1?: number;
 }
 
+export type DeepResearchMode = 'FRESH_RESEARCH' | 'EXISTING_HOLDING';
+
+export type PositionActionCode =
+  | 'EXIT_SL_OR_WEAK'
+  | 'BOOK_PROFIT'
+  | 'AVERAGE_SUPPORT'
+  | 'HOLD_NO_AVERAGE'
+  | 'HOLD_TREND';
+
+export interface ExistingHoldingInput {
+  buyPrice: number;
+  quantity: number;
+  buyDate: string; // YYYY-MM-DD
+  wantToAverage: boolean;
+}
+
+export interface PositionAveragePlan {
+  averageBuyZoneMin: number;
+  averageBuyZoneMax: number;
+  suggestedAddQty: number;
+  projectedNewAvgPrice: number;
+  commonStopLoss: number;
+}
+
+export interface PositionAuditSummary {
+  mode: 'EXISTING_HOLDING';
+  purpose: DeepResearchPurpose;
+  buyPrice: number;
+  quantity: number;
+  buyDate: string;
+  wantToAverage: boolean;
+  investedValue: number;
+  currentValue: number;
+  pnlRs: number;
+  pnlPct: number;
+  holdingDays: number;
+  taxStatus: string;
+  isLtcg: boolean;
+  actionCode: PositionActionCode;
+  actionTitle: string;
+  actionDetail: string;
+  canAverage: boolean;
+  averageBlockedReasons: string[];
+  averagePlan?: PositionAveragePlan;
+  activeStopLoss: number;
+  trailedStopLoss: number;
+  target1: number;
+  target2: number;
+}
+
 export interface StockDeepReport {
   id: string;
   query: string;
@@ -263,8 +316,13 @@ export interface StockDeepReport {
     items: SectorFundamentalItem[];
   };
   dataIntegrity?: ExchangeDataIntegrity;
-  bestFitSection: TradingSection | 'avoid';
-  mtfEligible: boolean;
+  bestFitSection: DeepResearchPurpose | 'avoid';
+  selectedPurpose?: DeepResearchPurpose;
+  mode?: DeepResearchMode;
+  plannedCapital?: number;
+  isCircuitLocked?: boolean;
+  circuitLockCount15d?: number;
+  positionAudit?: PositionAuditSummary;
   simpleSummary: string;
   keyIndicators?: KeyIndicatorItem[];
   technicalSummary?: {
@@ -298,8 +356,7 @@ export interface StockDeepReport {
   slLogic?: string;
   targetLogic?: string;
   expiryLogic?: string;
-  mtfLeverage?: string;
-  sectionPlans?: Record<TradingSection, SectionRiskSnapshot>;
+  sectionPlans?: Record<DeepResearchPurpose, SectionRiskSnapshot>;
   entryRule: string;
   exitRule: string;
   angles: {
@@ -916,6 +973,7 @@ export type NewsIntradayStatus =
   | 'SL_HIT'
   | 'NOT_TRIGGERED'
   | 'MISSED_MOVE'
+  | 'MISSED_GAP_PAST_LIMIT'
   | 'OUT_OF_RANGE'
   | 'SL_TOUCHED_PRE_ENTRY'
   | 'TARGET_TOUCHED_PRE_ENTRY'
@@ -1040,6 +1098,7 @@ export interface NewsRejectRecord {
 export interface NewsLedgerSkipCounts {
   totalSkipped: number;
   outOfRange: number;
+  missedGapPastLimit?: number;
   skippedCap: number;
   skippedKillSwitch?: number;
   slTouchedPreEntry: number;
@@ -1279,7 +1338,15 @@ export interface SqglpFutureCheckItem {
   passed: boolean;
 }
 
-export type SqglpFutureTier = 'Strong Future Pick (11/11)' | 'Watchlist (9-10/11)';
+export type SqglpFutureGuardTag =
+  | 'WAIT / LATE ENTRY (Already Run 3x+)'
+  | 'CASH FLOW RISK'
+  | 'HIGH P/E (Wait for Dip)';
+
+export type SqglpFutureTier =
+  | 'Strong Future Pick (11/11)'
+  | 'Watchlist (9-10/11)'
+  | 'Watchlist (Guard)';
 
 export type SqglpFuturePassDateSource = 'historical' | 'live' | 'previous' | 'not_passed';
 
@@ -1293,6 +1360,7 @@ export interface SqglpFutureCandidateRow {
   passedDate: string | null; // YYYY-MM-DD when the stock first satisfied all SQGLP filters
   passedDateSource: SqglpFuturePassDateSource;
   passedEntryPrice: number | null; // Split/bonus-adjusted price on passedDate (if available)
+  moveSinceFirstPassPct: number | null; // Price move (%) from passedEntryPrice to currentPrice
   currentPrice: number;
   liveMarketCapCr: number;
   latestSalesCr: number;
@@ -1312,6 +1380,8 @@ export interface SqglpFutureCandidateRow {
   totalChecks: number;
   checks: SqglpFutureCheckItem[];
   failedCheckLabels: string[];
+  guardTags: SqglpFutureGuardTag[];
+  isStrongPick: boolean;
   tier: SqglpFutureTier;
   convictionScore: number;
   targetHorizonLabel: string;
@@ -1338,6 +1408,107 @@ export interface SqglpFutureScanResponse {
   generatedAt: string;
 }
 
+export type IpoIssueType = 'Pure OFS' | 'Fresh Issue' | 'Fresh + OFS';
 
+export type IpoStabilizationBadge =
+  | 'IPO STABILIZED (PASS)'
+  | 'WAIT 90 DAYS'
+  | 'BIG FAILURE RISK'
+  | 'BELOW -5% BASE';
 
+export interface IpoSqglpGateCheck {
+  label: string;
+  actualText: string;
+  targetText: string;
+  passed: boolean | null;
+}
+
+export interface IpoMultibaggerCandidate {
+  symbol: string;
+  companyName: string;
+  exchange: 'NSE' | 'BSE';
+  listingDate: string; // YYYY-MM-DD
+  daysListed: number;
+  tradingDaysListed: number;
+  issueType: IpoIssueType;
+  issuePrice: number;
+  freshPct: number;
+  ofsPct: number;
+  d1ClosePrice: number | null;
+  d1GainPct: number | null;
+  day90ClosePrice: number | null;
+  return90dVsD1ClosePct: number | null;
+  currentPrice: number | null;
+  cmpVsD1ClosePct: number | null;
+  cmpVs90dClosePct: number | null;
+  marketCapCr: number | null;
+  cfoToPat: number | null;
+  peRatio: number | null;
+  rocePct: number | null;
+  roePct: number | null;
+  debtToEquity: number | null;
+  ipoBadge: IpoStabilizationBadge;
+  badgeHint: string;
+  hypeTrapRisk: boolean;
+  hypeTrapReason: string | null;
+  alreadyRunFlag: boolean;
+  alreadyRunReason: string | null;
+  sqglpStatus: string;
+  sqglpPassedCount: number;
+  sqglpTotalChecks: number;
+  sqglpChecks: IpoSqglpGateCheck[];
+  isCandidate: boolean;
+}
+
+export interface IpoMultibaggerScanSummary {
+  universeScanned: number;
+  candidatesCount: number;
+  stabilizedCount: number;
+  wait90DaysCount: number;
+  bigFailureRiskCount: number;
+  hypeTrapCount: number;
+  asOfDate: string;
+}
+
+export interface IpoMultibaggerScanResponse {
+  summary: IpoMultibaggerScanSummary;
+  candidates: IpoMultibaggerCandidate[];
+  executionNote: string;
+  generatedAt: string;
+}
+
+export interface MultibaggerLongTermGateVerdict {
+  symbol: string;
+  exchange: 'NSE' | 'BSE';
+  recommendation: 'BUY' | 'WAIT' | 'AVOID';
+  /** Option A rule: true when recommendation is BUY or WAIT; false when AVOID */
+  passed: boolean;
+  rating: number;
+  actionLabel: string;
+  summary: string;
+  holdingWindow: string;
+  timeframe: string;
+  entryMin: number;
+  entryMax: number;
+  entryMid: number;
+  stopLoss: number;
+  trailedSlAfterT1: number;
+  target1: number;
+  target2: number;
+  riskReward: string;
+  levelsValid: boolean;
+  currentPrice: number;
+  hardSl25Price: number;
+  hardSl30Price: number;
+  suitabilityTag: string;
+  asOfDate: string;
+  error?: string;
+}
+
+export interface MultibaggerLongTermGateResponse {
+  results: Record<string, MultibaggerLongTermGateVerdict>;
+  checkedCount: number;
+  passedCount: number;
+  generatedAt: string;
+}
 

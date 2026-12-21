@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readJsonSafe, writeJsonAtomic } from './safeJsonStore.ts';
 import {
   NEWS_DESK_CONFIG,
   getIstClock,
@@ -77,6 +78,7 @@ const TERMINAL_STATUSES = new Set<NewsIntradayStatus>([
   'SL_HIT',
   'NOT_TRIGGERED',
   'MISSED_MOVE',
+  'MISSED_GAP_PAST_LIMIT',
   'OUT_OF_RANGE',
   'SL_TOUCHED_PRE_ENTRY',
   'TARGET_TOUCHED_PRE_ENTRY',
@@ -95,6 +97,7 @@ const LOCKED_OR_TERMINAL_STATUSES = new Set<NewsIntradayStatus>([
   'SL_HIT',
   'NOT_TRIGGERED',
   'MISSED_MOVE',
+  'MISSED_GAP_PAST_LIMIT',
   'OUT_OF_RANGE',
   'SL_TOUCHED_PRE_ENTRY',
   'TARGET_TOUCHED_PRE_ENTRY',
@@ -145,89 +148,80 @@ function hydrateNewsStoreFromDiskOnce(): void {
   if (storeHydrated) return;
   storeHydrated = true;
   if (!diskPersistenceEnabled) return;
-  try {
-    if (fs.existsSync(NEWS_V3_STORE_PATH)) {
-      const raw = fs.readFileSync(NEWS_V3_STORE_PATH, 'utf-8');
-      const parsed = JSON.parse(raw) as {
-        calls?: NewsIntradayCall[];
-        rejects?: NewsRejectRecord[];
-        waitItems?: NewsWaitItem[];
-        debugCounters?: NewsDebugCounterRecord[];
-        lastTickAtIso?: string | null;
-        lastTickStage?: string;
-        marketRegimeSnapshot?: NewsMarketRegimeSnapshot;
-        pipelineTelemetry?: Partial<NewsPipelineTelemetryState>;
-      };
-      if (Array.isArray(parsed.calls)) {
-        for (const c of parsed.calls) {
-          if (c && typeof c.id === 'string' && c.id) {
-            callsById.set(c.id, c);
-          }
+
+  type StoredNewsLedgerShape = {
+    calls?: NewsIntradayCall[];
+    rejects?: NewsRejectRecord[];
+    waitItems?: NewsWaitItem[];
+    debugCounters?: NewsDebugCounterRecord[];
+    lastTickAtIso?: string | null;
+    lastTickStage?: string;
+    marketRegimeSnapshot?: NewsMarketRegimeSnapshot;
+    pipelineTelemetry?: Partial<NewsPipelineTelemetryState>;
+  };
+
+  const parsed = readJsonSafe<StoredNewsLedgerShape | null>(NEWS_V3_STORE_PATH, null);
+  if (parsed && typeof parsed === 'object') {
+    if (Array.isArray(parsed.calls)) {
+      for (const c of parsed.calls) {
+        if (c && typeof c.id === 'string' && c.id) {
+          callsById.set(c.id, c);
         }
-      }
-      if (Array.isArray(parsed.rejects)) {
-        for (const r of parsed.rejects) {
-          if (r && typeof r.id === 'string' && r.id) {
-            rejectsById.set(r.id, r);
-          }
-        }
-      }
-      if (Array.isArray(parsed.waitItems)) {
-        for (const w of parsed.waitItems) {
-          if (w && typeof w.id === 'string' && w.id) {
-            waitItemsById.set(w.id, w);
-          }
-        }
-      }
-      if (Array.isArray(parsed.debugCounters)) {
-        for (const d of parsed.debugCounters) {
-          if (d && typeof d.tradeDate === 'string' && d.tradeDate) {
-            debugCountersByDate.set(d.tradeDate, d);
-          }
-        }
-      }
-      if (typeof parsed.lastTickAtIso === 'string') lastTickAtIso = parsed.lastTickAtIso;
-      if (typeof parsed.lastTickStage === 'string' && parsed.lastTickStage) {
-        lastTickStage = parsed.lastTickStage;
-      }
-      if (parsed.marketRegimeSnapshot && typeof parsed.marketRegimeSnapshot === 'object') {
-        marketRegimeSnapshot = { ...marketRegimeSnapshot, ...parsed.marketRegimeSnapshot };
-      }
-      if (parsed.pipelineTelemetry && typeof parsed.pipelineTelemetry === 'object') {
-        pipelineTelemetry = { ...createEmptyPipelineTelemetry(), ...parsed.pipelineTelemetry };
       }
     }
-  } catch {
-    // Ignore corrupted or unreadable primary cache; fall through to backup recovery
+    if (Array.isArray(parsed.rejects)) {
+      for (const r of parsed.rejects) {
+        if (r && typeof r.id === 'string' && r.id) {
+          rejectsById.set(r.id, r);
+        }
+      }
+    }
+    if (Array.isArray(parsed.waitItems)) {
+      for (const w of parsed.waitItems) {
+        if (w && typeof w.id === 'string' && w.id) {
+          waitItemsById.set(w.id, w);
+        }
+      }
+    }
+    if (Array.isArray(parsed.debugCounters)) {
+      for (const d of parsed.debugCounters) {
+        if (d && typeof d.tradeDate === 'string' && d.tradeDate) {
+          debugCountersByDate.set(d.tradeDate, d);
+        }
+      }
+    }
+    if (typeof parsed.lastTickAtIso === 'string') lastTickAtIso = parsed.lastTickAtIso;
+    if (typeof parsed.lastTickStage === 'string' && parsed.lastTickStage) {
+      lastTickStage = parsed.lastTickStage;
+    }
+    if (parsed.marketRegimeSnapshot && typeof parsed.marketRegimeSnapshot === 'object') {
+      marketRegimeSnapshot = { ...marketRegimeSnapshot, ...parsed.marketRegimeSnapshot };
+    }
+    if (parsed.pipelineTelemetry && typeof parsed.pipelineTelemetry === 'object') {
+      pipelineTelemetry = { ...createEmptyPipelineTelemetry(), ...parsed.pipelineTelemetry };
+    }
   }
 
   // Self-heal: recover any locked/terminal calls from .bak if primary ledger lost them on restart
-  try {
-    if (fs.existsSync(NEWS_V3_STORE_BACKUP_PATH)) {
-      const bakRaw = fs.readFileSync(NEWS_V3_STORE_BACKUP_PATH, 'utf-8');
-      const bakParsed = JSON.parse(bakRaw) as { calls?: NewsIntradayCall[] };
-      if (Array.isArray(bakParsed.calls)) {
-        for (const c of bakParsed.calls) {
-          if (
-            !c ||
-            typeof c.id !== 'string' ||
-            !c.id ||
-            !LOCKED_OR_TERMINAL_STATUSES.has(c.status) ||
-            typeof c.entry !== 'number' ||
-            typeof c.sl !== 'number' ||
-            typeof c.target !== 'number'
-          ) {
-            continue;
-          }
-          const existing = callsById.get(c.id);
-          if (!existing || existing.status === 'WATCHLIST' || existing.status === 'DRAFT') {
-            callsById.set(c.id, c);
-          }
-        }
+  const bakParsed = readJsonSafe<{ calls?: NewsIntradayCall[] } | null>(NEWS_V3_STORE_BACKUP_PATH, null);
+  if (bakParsed && Array.isArray(bakParsed.calls)) {
+    for (const c of bakParsed.calls) {
+      if (
+        !c ||
+        typeof c.id !== 'string' ||
+        !c.id ||
+        !LOCKED_OR_TERMINAL_STATUSES.has(c.status) ||
+        typeof c.entry !== 'number' ||
+        typeof c.sl !== 'number' ||
+        typeof c.target !== 'number'
+      ) {
+        continue;
+      }
+      const existing = callsById.get(c.id);
+      if (!existing || existing.status === 'WATCHLIST' || existing.status === 'DRAFT') {
+        callsById.set(c.id, c);
       }
     }
-  } catch {
-    // Best-effort backup recovery
   }
 }
 
@@ -268,13 +262,9 @@ export function flushNewsStoreToDisk(force = false): void {
   if (!force && !persistDirty) return;
   persistDirty = false;
   try {
-    const dir = path.dirname(NEWS_V3_STORE_PATH);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
     trimMapToLimit(rejectsById, MAX_STORED_REJECTS);
     trimMapToLimit(waitItemsById, MAX_STORED_WAIT_ITEMS);
-    const payload = JSON.stringify({
+    const snapshotPayload = {
       version: NEWS_DESK_CONFIG.SPEC_VERSION,
       updatedAt: new Date().toISOString(),
       lastTickAtIso,
@@ -285,19 +275,19 @@ export function flushNewsStoreToDisk(force = false): void {
       rejects: Array.from(rejectsById.values()),
       waitItems: Array.from(waitItemsById.values()),
       debugCounters: Array.from(debugCountersByDate.values()).slice(-30),
+    };
+    void writeJsonAtomic(NEWS_V3_STORE_PATH, snapshotPayload).catch((err) => {
+      console.error('[NewsStoreV3] Failed atomic primary write:', err);
     });
-    const tmpPath = `${NEWS_V3_STORE_PATH}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmpPath, payload, 'utf-8');
-    fs.renameSync(tmpPath, NEWS_V3_STORE_PATH);
 
     // Keep a secondary .bak whenever locked/terminal calls exist so restarts never wipe locked history
-    const hasLockedOrTerminal = Array.from(callsById.values()).some((c) =>
+    const hasLockedOrTerminal = snapshotPayload.calls.some((c) =>
       LOCKED_OR_TERMINAL_STATUSES.has(c.status)
     );
     if (hasLockedOrTerminal || !fs.existsSync(NEWS_V3_STORE_BACKUP_PATH)) {
-      const bakTmpPath = `${NEWS_V3_STORE_BACKUP_PATH}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-      fs.writeFileSync(bakTmpPath, payload, 'utf-8');
-      fs.renameSync(bakTmpPath, NEWS_V3_STORE_BACKUP_PATH);
+      void writeJsonAtomic(NEWS_V3_STORE_BACKUP_PATH, snapshotPayload).catch((err) => {
+        console.error('[NewsStoreV3] Failed atomic backup write:', err);
+      });
     }
   } catch {
     // Best-effort atomic disk snapshot

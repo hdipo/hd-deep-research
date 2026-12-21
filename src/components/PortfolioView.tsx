@@ -655,7 +655,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
                 [
                   ['all', `All (${holdings.length})`],
                   ['swing', `Swing (${holdings.filter((h) => h.purpose === 'swing').length})`],
-                  ['long_term', `Long Term (${holdings.filter((h) => h.purpose === 'long_term').length})`],
+                  ['long_term', `Long-Term (${holdings.filter((h) => h.purpose === 'long_term').length})`],
                   ['action', 'Action Needed'],
                 ] as const
               ).map(([key, label]) => (
@@ -919,7 +919,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
                     className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline min-h-[32px]"
                   >
                     <Search className="w-3.5 h-3.5" />
-                    <span>HD Check</span>
+                    <span>HD Research</span>
                   </button>
 
                   <div className="flex items-center gap-1.5">

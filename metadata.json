@@ -1,6 +1,6 @@
 {
   "name": "HD Deep Research",
-  "description": "HD Deep Research — Indian NSE/BSE stock research, Swing, Long Term, Intraday News Desk & Portfolio Advisor.",
+  "description": "HD Deep Research — Indian NSE/BSE stock research, Swing, Long Term, Multibagger, Events & Portfolio Advisor.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

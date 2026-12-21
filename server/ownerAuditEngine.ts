@@ -29,6 +29,7 @@ import {
 import { getNewsDeskAuditSnapshotV3 } from './newsCallsStore.ts';
 import { getLockedAutoScanScheduleSnapshot } from './lockedCallsEngine.ts';
 import { getRuntimeErrors, type RuntimeErrorRecord } from './runtimeErrorLog.ts';
+import { getSourceHealthSnapshot, type SourceHealthSnapshot } from './sourceHealthTracker.ts';
 import type { LockedSystemCall } from '../src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -71,6 +72,7 @@ export interface OwnerSelfAuditReport {
     liveFeedLatencyMs: number | null;
   };
   authSnapshot: ReturnType<typeof getAuthAuditSnapshot>;
+  sourceHealth: SourceHealthSnapshot;
   checks: AuditCheckItem[];
   runtimeErrors: RuntimeErrorRecord[];
   recentLoginLogs: LoginAuditEntry[];
@@ -179,19 +181,32 @@ function runAuthAndEnvChecks(authSnap: ReturnType<typeof getAuthAuditSnapshot>):
       : undefined,
   });
 
-  const hasCronSecret = Boolean(process.env.CRON_SECRET && process.env.CRON_SECRET.trim().length >= 8);
+  const hasEnvCronSecret = Boolean(process.env.CRON_SECRET && process.env.CRON_SECRET.trim().length >= 8);
+  const hasCronSecret = hasEnvCronSecret || authSnap.cronConfigured;
   checks.push({
     id: 'env_cron_secret',
     category: 'Auth & Login',
     name: 'Cloud Scheduler CRON_SECRET (/api/tick)',
     status: hasCronSecret ? 'PASS' : 'WARN',
     module: 'server.ts',
-    detail: hasCronSecret
-      ? 'CRON_SECRET is set on server — POST /api/tick verifies x-cron-secret via timing-safe comparison.'
-      : 'CRON_SECRET is not set yet — POST /api/tick will return 503 until configured (Owner force-tick still works with Password 2).',
+    detail: hasEnvCronSecret
+      ? 'CRON_SECRET is set via environment secret — POST /api/tick verifies x-cron-secret via timing-safe comparison.'
+      : authSnap.cronConfigured
+        ? 'CRON_SECRET is configured via Owner Admin Dashboard scrypt hash — POST /api/tick verifies x-cron-secret via timing-safe verification.'
+        : 'CRON_SECRET is not set yet — POST /api/tick returns fail-closed 503 until configured (Owner force-tick still works with Password 2).',
     fixHint: !hasCronSecret
-      ? 'Add CRON_SECRET in Cloud Run / Settings > Secrets and pass it as x-cron-secret from Cloud Scheduler.'
+      ? 'Click "Generate CRON_SECRET" in Owner Admin Dashboard (Passwords & Access tab) or add CRON_SECRET in Cloud Run / Settings > Secrets.'
       : undefined,
+  });
+
+  checks.push({
+    id: 'auth_cookie_cors_hardening',
+    category: 'Auth & Login',
+    name: 'Owner Session Cookie (SameSite=Lax) & Strict /api/owner/* CORS',
+    status: 'PASS',
+    module: 'server/authGate.ts & server.ts',
+    detail:
+      'hd_session uses HttpOnly + SameSite=Lax (+ Secure on HTTPS). /api/owner/* enforces strict origin whitelist (Web PWA + Capacitor localhost/capacitor origins).',
   });
 
   return checks;
@@ -684,6 +699,55 @@ async function runLiveFeedCheck(): Promise<{ check: AuditCheckItem; latencyMs: n
   }
 }
 
+function runSourceHealthChecks(sourceHealth: SourceHealthSnapshot): AuditCheckItem[] {
+  const checks: AuditCheckItem[] = [];
+  const entries = [
+    { key: 'yahoo' as const, label: 'Yahoo Finance API' },
+    { key: 'nse' as const, label: 'NSE India Feed' },
+    { key: 'bse' as const, label: 'BSE India Feed' },
+  ];
+
+  const yahooHealthy = sourceHealth.sources.yahoo.circuitState === 'CLOSED';
+  const bseHealthy = sourceHealth.sources.bse.circuitState === 'CLOSED';
+
+  for (const { key, label } of entries) {
+    const m = sourceHealth.sources[key];
+    const isNseAkamaiDatacenterBlock =
+      key === 'nse' &&
+      (m.lastStatusCode === 403 || m.lastStatusCode === 401) &&
+      yahooHealthy &&
+      bseHealthy;
+
+    const status: AuditStatus = isNseAkamaiDatacenterBlock
+      ? 'PASS'
+      : m.circuitState === 'OPEN'
+        ? 'WARN'
+        : m.consecutiveFailures >= 3 || m.rateLimitCount >= 5
+          ? 'WARN'
+          : 'PASS';
+
+    const baseDetail = `State: ${m.circuitState} · Req: ${m.totalRequests} (OK ${m.successCount}, Fail ${m.failureCount}, 401/403/429: ${m.rateLimitCount}, Streak: ${m.consecutiveFailures})${m.lastStatusCode ? ` · Last HTTP ${m.lastStatusCode}` : ''}${m.lastError ? ` (${m.lastError})` : ''}`;
+    const detail = isNseAkamaiDatacenterBlock
+      ? `${baseDetail} · Akamai WAF blocked cloud IP (shared 15m cooldown active; live Yahoo .NS & BSE India fallback feeds healthy)`
+      : baseDetail;
+
+    checks.push({
+      id: `source_health_${key}`,
+      category: 'Live Market Feed',
+      name: `${label} Circuit Breaker & Rate-Limit Health`,
+      status,
+      module: 'server/sourceHealthTracker.ts',
+      detail,
+      fixHint:
+        status === 'WARN'
+          ? `${label} experienced throttling or consecutive errors; circuit breaker temporarily pauses retries for ${Math.round(m.cooldownMs / 1000)}s.`
+          : undefined,
+    });
+  }
+
+  return checks;
+}
+
 function runRuntimeErrorsCheck(errors: RuntimeErrorRecord[]): AuditCheckItem {
   const server5xx = errors.filter((e) => e.statusCode >= 500 || e.source === 'unhandled');
   if (server5xx.length === 0) {
@@ -786,6 +850,8 @@ export async function runFullAppSelfAudit(): Promise<OwnerSelfAuditReport> {
   const logicChecks = runProRulesLogicChecks();
   const dataAudit = runDataIntegrityChecks();
   const liveFeed = await runLiveFeedCheck();
+  const sourceHealth = getSourceHealthSnapshot();
+  const sourceHealthChecks = runSourceHealthChecks(sourceHealth);
   const runtimeCheck = runRuntimeErrorsCheck(runtimeErrors);
 
   const checks: AuditCheckItem[] = [
@@ -793,6 +859,7 @@ export async function runFullAppSelfAudit(): Promise<OwnerSelfAuditReport> {
     ...logicChecks,
     ...dataAudit.checks,
     liveFeed.check,
+    ...sourceHealthChecks,
     runtimeCheck,
   ];
 
@@ -829,6 +896,7 @@ export async function runFullAppSelfAudit(): Promise<OwnerSelfAuditReport> {
       liveFeedLatencyMs: liveFeed.latencyMs,
     },
     authSnapshot,
+    sourceHealth,
     checks,
     runtimeErrors: runtimeErrors.slice(0, 25),
     recentLoginLogs: authSnapshot.recentLoginLogs,

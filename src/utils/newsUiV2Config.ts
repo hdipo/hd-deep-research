@@ -143,6 +143,13 @@ export function getNewsUiV2StatusStyle(status: NewsIntradayStatus): UiV2StatusSt
         badgeClasses:
           'bg-slate-100 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
       };
+    case 'MISSED_GAP_PAST_LIMIT':
+      return {
+        label: 'GAP PAST LIMIT',
+        semanticColor: 'yellow',
+        badgeClasses:
+          'bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900',
+      };
     case 'MISSED_MOVE':
       return {
         label: 'MISSED',

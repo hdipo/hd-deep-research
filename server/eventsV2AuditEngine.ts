@@ -1,5 +1,7 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { normalizeUnadjustedExchangeBars } from './priceConsistencyGuard.ts';
+import { trackedFetch } from './sourceHealthTracker.ts';
+import { fetchNseJson, getNseSessionCookie } from './nseSession.ts';
 
 /**
  * Isolated All-India Corporate Events AI & Market Audit Engine (V2)
@@ -107,11 +109,15 @@ export async function resolveYahooEquitySymbol(
 
   try {
     const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(clean)}&quotesCount=8&newsCount=0`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': BROWSER_HEADERS['User-Agent'], Accept: 'application/json' },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return null;
+    const res = await trackedFetch(
+      'yahoo',
+      url,
+      {
+        headers: { 'User-Agent': BROWSER_HEADERS['User-Agent'], Accept: 'application/json' },
+      },
+      { timeoutMs: 5000 }
+    );
+    if (!res || !res.ok) return null;
     const json = (await res.json()) as {
       quotes?: Array<{ symbol?: string; quoteType?: string }>;
     };
@@ -357,11 +363,15 @@ export function alignSeriesToCmpScale(
 async function fetchYahooDailyCloses(yahooSymbol: string, range = '4mo'): Promise<number[]> {
   try {
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=${range}`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': BROWSER_HEADERS['User-Agent'], Accept: 'application/json' },
-      signal: AbortSignal.timeout(6500),
-    });
-    if (!res.ok) return [];
+    const res = await trackedFetch(
+      'yahoo',
+      url,
+      {
+        headers: { 'User-Agent': BROWSER_HEADERS['User-Agent'], Accept: 'application/json' },
+      },
+      { timeoutMs: 6500 }
+    );
+    if (!res || !res.ok) return [];
     const json = (await res.json()) as {
       chart?: {
         result?: Array<{
@@ -477,11 +487,8 @@ export async function resolveBseScripCode(symbol: string): Promise<string | null
 
   try {
     const url = `https://api.bseindia.com/BseIndiaAPI/api/PeerSmartSearch/w?Type=SS&text=${encodeURIComponent(clean)}`;
-    const res = await fetch(url, {
-      headers: BSE_HEADERS,
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return null;
+    const res = await trackedFetch('bse', url, { headers: BSE_HEADERS }, { timeoutMs: 5000 });
+    if (!res || !res.ok) return null;
     const raw = await res.text();
     // Look for exact strong symbol match first: liclick('500530',...) ... <strong>BOSCHLTD</strong>
     const exactRegex = new RegExp(
@@ -526,29 +533,37 @@ export async function fetchBseFullStockV2Data(params: {
   const tDates = formatDmySlash(now);
 
   const [headerRes, tradingRes, comRes, delivCsvRes] = await Promise.all([
-    fetch(
+    trackedFetch(
+      'bse',
       `https://api.bseindia.com/BseIndiaAPI/api/getScripHeaderData/w?Debtflag=&scripcode=${encodeURIComponent(scripCode)}&seriesid=`,
-      { headers: BSE_HEADERS, signal: AbortSignal.timeout(6000) }
+      { headers: BSE_HEADERS },
+      { timeoutMs: 6000 }
     )
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => (r && r.ok ? r.json() : null))
       .catch(() => null),
-    fetch(
+    trackedFetch(
+      'bse',
       `https://api.bseindia.com/BseIndiaAPI/api/StockTrading/w?flag=&quotetype=EQ&scripcode=${encodeURIComponent(scripCode)}`,
-      { headers: BSE_HEADERS, signal: AbortSignal.timeout(6000) }
+      { headers: BSE_HEADERS },
+      { timeoutMs: 6000 }
     )
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => (r && r.ok ? r.json() : null))
       .catch(() => null),
-    fetch(
+    trackedFetch(
+      'bse',
       `https://api.bseindia.com/BseIndiaAPI/api/ComHeadernew/w?quotetype=EQ&scripcode=${encodeURIComponent(scripCode)}&seriesid=`,
-      { headers: BSE_HEADERS, signal: AbortSignal.timeout(6000) }
+      { headers: BSE_HEADERS },
+      { timeoutMs: 6000 }
     )
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => (r && r.ok ? r.json() : null))
       .catch(() => null),
-    fetch(
+    trackedFetch(
+      'bse',
       `https://api.bseindia.com/BseIndiaAPI/api/StockPriceCSVDownload/w?pageType=0&rbType=D&Scode=${encodeURIComponent(scripCode)}&FDates=${encodeURIComponent(fDates)}&TDates=${encodeURIComponent(tDates)}`,
-      { headers: BSE_HEADERS, signal: AbortSignal.timeout(7000) }
+      { headers: BSE_HEADERS },
+      { timeoutMs: 7000 }
     )
-      .then((r) => (r.ok ? r.text() : ''))
+      .then((r) => (r && r.ok ? r.text() : ''))
       .catch(() => ''),
   ]);
 
@@ -801,13 +816,10 @@ export async function fetchEventV2AsmGsmSet(): Promise<Set<string>> {
   }
   const symbols = new Set<string>();
   try {
-    const home = await fetch('https://www.nseindia.com/', {
-      headers: { 'User-Agent': BROWSER_HEADERS['User-Agent'], Accept: 'text/html' },
-      signal: AbortSignal.timeout(3000),
+    const cookie = await getNseSessionCookie({
+      timeoutMs: 3000,
+      userAgent: BROWSER_HEADERS['User-Agent'],
     });
-    const setCookies =
-      typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : [];
-    const cookie = setCookies.map((c) => c.split(';')[0]).filter(Boolean).join('; ');
     if (cookie) {
       const urls = [
         'https://www.nseindia.com/api/reportASM?index=longterm',
@@ -816,21 +828,12 @@ export async function fetchEventV2AsmGsmSet(): Promise<Set<string>> {
       ];
       await Promise.all(
         urls.map(async (url) => {
-          try {
-            const res = await fetch(url, {
-              headers: { ...BROWSER_HEADERS, Referer: 'https://www.nseindia.com/', Cookie: cookie },
-              signal: AbortSignal.timeout(3500),
-            });
-            if (!res.ok) return;
-            const json = (await res.json()) as {
-              data?: Array<{ symbol?: string; SYMBOL?: string }>;
-            };
-            for (const row of json?.data || []) {
-              const sym = String(row.symbol || row.SYMBOL || '').trim().toUpperCase();
-              if (sym) symbols.add(sym);
-            }
-          } catch {
-            // non-fatal
+          const json = await fetchNseJson<{
+            data?: Array<{ symbol?: string; SYMBOL?: string }>;
+          }>(url, { timeoutMs: 3500, userAgent: BROWSER_HEADERS['User-Agent'] });
+          for (const row of json?.data || []) {
+            const sym = String(row.symbol || row.SYMBOL || '').trim().toUpperCase();
+            if (sym) symbols.add(sym);
           }
         })
       );
@@ -1162,11 +1165,15 @@ async function fetchYahooDailyCloseSeries(
 ): Promise<{ series: DailyClosePoint[]; splits: SplitAdjustmentEvent[] }> {
   try {
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=1y&events=split`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': BROWSER_HEADERS['User-Agent'], Accept: 'application/json' },
-      signal: AbortSignal.timeout(6500),
-    });
-    if (!res.ok) return { series: [], splits: [] };
+    const res = await trackedFetch(
+      'yahoo',
+      url,
+      {
+        headers: { 'User-Agent': BROWSER_HEADERS['User-Agent'], Accept: 'application/json' },
+      },
+      { timeoutMs: 6500 }
+    );
+    if (!res || !res.ok) return { series: [], splits: [] };
     const json = (await res.json()) as {
       chart?: {
         result?: Array<{
@@ -1245,11 +1252,8 @@ async function fetchBseHistoricalCloseSeries(scripCode: string): Promise<DailyCl
     const now = new Date();
     const fromDate = new Date(now.getTime() - 260 * 24 * 60 * 60 * 1000);
     const url = `https://api.bseindia.com/BseIndiaAPI/api/StockPriceCSVDownload/w?pageType=0&rbType=D&Scode=${encodeURIComponent(scripCode)}&FDates=${encodeURIComponent(formatDmySlash(fromDate))}&TDates=${encodeURIComponent(formatDmySlash(now))}`;
-    const res = await fetch(url, {
-      headers: BSE_HEADERS,
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!res.ok) return [];
+    const res = await trackedFetch('bse', url, { headers: BSE_HEADERS }, { timeoutMs: 7000 });
+    if (!res || !res.ok) return [];
     const csv = await res.text();
     if (!csv.includes('Close Price')) return [];
 
@@ -1393,11 +1397,8 @@ async function detectBseEventMilestoneDates(params: {
   const fetchPage = async (pageNo: number): Promise<BseAnnRow[]> => {
     try {
       const url = `https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w?pageno=${pageNo}&strCat=-1&strPrevDate=${prevStr}&strScrip=${encodeURIComponent(params.scripCode)}&strSearch=P&strToDate=${toStr}&strType=C`;
-      const res = await fetch(url, {
-        headers: BSE_HEADERS,
-        signal: AbortSignal.timeout(6500),
-      });
-      if (!res.ok) return [];
+      const res = await trackedFetch('bse', url, { headers: BSE_HEADERS }, { timeoutMs: 6500 });
+      if (!res || !res.ok) return [];
       const json = (await res.json()) as { Table?: BseAnnRow[] };
       return Array.isArray(json?.Table) ? json.Table : [];
     } catch {

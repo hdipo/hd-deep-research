@@ -929,9 +929,47 @@ export function downloadDeepReportPdf(report: StockDeepReport): void {
     { label: 'R:R Ratio', value: report.riskReward },
   ]);
 
-  pdf.addSectionTitle('Price & Action Levels');
+  const activeHorizonKey = report.selectedPurpose || (report.bestFitSection === 'long_term' ? 'long_term' : 'short_term');
+  const isLongReport = activeHorizonKey === 'long_term';
+  const safeSuitabilityLabel =
+    report.suitabilityTag ||
+    (report.bestFitSection === 'long_term'
+      ? 'Long-Term (6M-5Y)'
+      : report.bestFitSection === 'avoid'
+        ? 'Avoid / Wait'
+        : 'Short-Term (15D-3M)');
+
+  if (report.positionAudit) {
+    const pa = report.positionAudit;
+    const pnlSign = pa.pnlRs >= 0 ? '+' : '';
+    const paPurposeLabel = pa.purpose === 'long_term' ? 'LONG-TERM (6M-5Y)' : 'SHORT-TERM (15D-3M)';
+    const paSlLabel = pa.purpose === 'long_term' ? 'Positional SL' : 'Strict SL';
+    pdf.addSectionTitle(`Personal Position Advisory (${pa.actionTitle})`);
+    pdf.addKeyValues([
+      ['Action Verdict', `${pa.actionTitle} (${paPurposeLabel})`],
+      ['Buy Price / Qty', `${fmtPdfPrice(pa.buyPrice, report.currency)} x ${pa.quantity} shares (Buy Date: ${pa.buyDate})`],
+      ['Invested / Current', `${fmtPdfPrice(pa.investedValue, report.currency)} -> ${fmtPdfPrice(pa.currentValue, report.currency)}`],
+      ['Unrealized P&L', `${pnlSign}${fmtPdfPrice(pa.pnlRs, report.currency)} (${pnlSign}${pa.pnlPct.toFixed(2)}%)`],
+      ['Holding & Tax', `${pa.holdingDays} days | ${pa.taxStatus}`],
+      [
+        'Active Levels',
+        `${paSlLabel} ${fmtPdfPrice(pa.activeStopLoss, report.currency)} | Trailed SL ${fmtPdfPrice(pa.trailedStopLoss, report.currency)} | T1 ${fmtPdfPrice(pa.target1, report.currency)} | T2 ${fmtPdfPrice(pa.target2, report.currency)}`,
+      ],
+      ...(pa.averagePlan
+        ? [
+            [
+              'Averaging Plan',
+              `Zone ${fmtPdfPrice(pa.averagePlan.averageBuyZoneMin, report.currency)}-${fmtPdfPrice(pa.averagePlan.averageBuyZoneMax, report.currency)} | Add +${pa.averagePlan.suggestedAddQty} qty | New Avg ${fmtPdfPrice(pa.averagePlan.projectedNewAvgPrice, report.currency)} | Common SL ${fmtPdfPrice(pa.averagePlan.commonStopLoss, report.currency)}`,
+            ] as [string, string],
+          ]
+        : []),
+    ]);
+    pdf.addParagraph('Position Action Note', pa.actionDetail);
+  }
+
+  pdf.addSectionTitle(`Price & Action Levels (${isLongReport ? 'Long-Term 6M-5Y' : 'Short-Term 15D-3M'})`);
   pdf.addKeyValues([
-    ['Suitability', report.suitabilityTag || report.bestFitSection],
+    ['Suitability', safeSuitabilityLabel],
     ['Action Signal', report.actionLabel || report.verdict],
     [
       'Live / Prev Close',
@@ -947,21 +985,26 @@ export function downloadDeepReportPdf(report: StockDeepReport): void {
       'Entry Zone',
       `${fmtPdfPrice(report.entryMin, report.currency)} - ${fmtPdfPrice(report.entryMax, report.currency)}`,
     ],
-    ['Strict Stoploss', fmtPdfPrice(report.stopLoss, report.currency)],
-    ['Target 1 (30%)', fmtPdfPrice(report.target1, report.currency)],
-    ['Target 2 (70%)', `${fmtPdfPrice(report.target2, report.currency)} | Holding: ${report.holdingWindow}`],
+    [isLongReport ? 'Positional SL' : 'Strict Stoploss', fmtPdfPrice(report.stopLoss, report.currency)],
+    [isLongReport ? 'Target 1 (Book 30%)' : 'Target 1 (Book 50%)', fmtPdfPrice(report.target1, report.currency)],
+    [
+      isLongReport ? 'Target 2 (Core 70%)' : 'Target 2 (Book 50%)',
+      `${fmtPdfPrice(report.target2, report.currency)} | Holding: ${report.holdingWindow}`,
+    ],
   ]);
 
   if (report.shortTermAnalysis && report.longTermAnalysis) {
-    pdf.addSectionTitle('Independent Horizon Analysis');
+    const stHold = report.shortTermAnalysis.holdingWindow || report.shortTermAnalysis.timeframe;
+    const ltHold = report.longTermAnalysis.holdingWindow || report.longTermAnalysis.timeframe;
+    pdf.addSectionTitle('Independent 2-Horizon Plans (Short-Term vs Long-Term)');
     pdf.addKeyValues([
       [
-        `Short-Term (${report.shortTermAnalysis.timeframe})`,
-        `${report.shortTermAnalysis.rating.toFixed(1)}/10 | ${report.shortTermAnalysis.recommendation} | ${report.shortTermAnalysis.actionLabel} | Entry ${fmtPdfPrice(report.shortTermAnalysis.entryMin, report.currency)}-${fmtPdfPrice(report.shortTermAnalysis.entryMax, report.currency)} | SL ${fmtPdfPrice(report.shortTermAnalysis.stopLoss, report.currency)} | T1 ${fmtPdfPrice(report.shortTermAnalysis.target1, report.currency)} | T2 ${fmtPdfPrice(report.shortTermAnalysis.target2, report.currency)}`,
+        `Short-Term (15D-3M | ${stHold})`,
+        `${report.shortTermAnalysis.rating.toFixed(1)}/10 | ${report.shortTermAnalysis.recommendation} | ${report.shortTermAnalysis.actionLabel} | Entry ${fmtPdfPrice(report.shortTermAnalysis.entryMin, report.currency)}-${fmtPdfPrice(report.shortTermAnalysis.entryMax, report.currency)} | Strict SL ${fmtPdfPrice(report.shortTermAnalysis.stopLoss, report.currency)} | T1 (50%) ${fmtPdfPrice(report.shortTermAnalysis.target1, report.currency)} | T2 (50%) ${fmtPdfPrice(report.shortTermAnalysis.target2, report.currency)} | R:R ${report.shortTermAnalysis.riskReward}`,
       ],
       [
-        `Long-Term (${report.longTermAnalysis.timeframe})`,
-        `${report.longTermAnalysis.rating.toFixed(1)}/10 | ${report.longTermAnalysis.recommendation} | ${report.longTermAnalysis.actionLabel} | Entry ${fmtPdfPrice(report.longTermAnalysis.entryMin, report.currency)}-${fmtPdfPrice(report.longTermAnalysis.entryMax, report.currency)} | SL ${fmtPdfPrice(report.longTermAnalysis.stopLoss, report.currency)} | T1 ${fmtPdfPrice(report.longTermAnalysis.target1, report.currency)} | T2 ${fmtPdfPrice(report.longTermAnalysis.target2, report.currency)}`,
+        `Long-Term (6M-5Y | ${ltHold})`,
+        `${report.longTermAnalysis.rating.toFixed(1)}/10 | ${report.longTermAnalysis.recommendation} | ${report.longTermAnalysis.actionLabel} | Entry ${fmtPdfPrice(report.longTermAnalysis.entryMin, report.currency)}-${fmtPdfPrice(report.longTermAnalysis.entryMax, report.currency)} | Positional SL ${fmtPdfPrice(report.longTermAnalysis.stopLoss, report.currency)} | T1 (30%) ${fmtPdfPrice(report.longTermAnalysis.target1, report.currency)} | T2 (Core 70%) ${fmtPdfPrice(report.longTermAnalysis.target2, report.currency)} | R:R ${report.longTermAnalysis.riskReward}`,
       ],
     ]);
   }

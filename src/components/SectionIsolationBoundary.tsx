@@ -1,5 +1,6 @@
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
+import { isChunkLoadError, triggerGuardedChunkReload } from '../utils/lazyWithRetry';
 
 interface SectionIsolationBoundaryProps {
   sectionName: string;
@@ -9,6 +10,7 @@ interface SectionIsolationBoundaryProps {
 interface SectionIsolationBoundaryState {
   hasError: boolean;
   errorMessage: string;
+  isChunkError: boolean;
   autoHealCount: number;
   recovering: boolean;
 }
@@ -26,23 +28,39 @@ export class SectionIsolationBoundary extends React.Component<
 
   constructor(props: SectionIsolationBoundaryProps) {
     super(props);
-    this.state = { hasError: false, errorMessage: '', autoHealCount: 0, recovering: false };
+    this.state = {
+      hasError: false,
+      errorMessage: '',
+      isChunkError: false,
+      autoHealCount: 0,
+      recovering: false,
+    };
   }
 
   static getDerivedStateFromError(error: Error): Partial<SectionIsolationBoundaryState> {
     return {
       hasError: true,
       errorMessage: error?.message || 'Section reload needed.',
+      isChunkError: isChunkLoadError(error),
     };
   }
 
-  override componentDidCatch() {
+  override componentDidCatch(error: Error) {
+    if (isChunkLoadError(error)) {
+      if (triggerGuardedChunkReload()) {
+        this.setState({ recovering: true });
+        return;
+      }
+      return;
+    }
+
     if (this.state.autoHealCount < 1) {
       this.setState({ recovering: true });
       this.autoHealTimer = window.setTimeout(() => {
         this.setState((prev) => ({
           hasError: false,
           errorMessage: '',
+          isChunkError: false,
           recovering: false,
           autoHealCount: prev.autoHealCount + 1,
         }));
@@ -61,7 +79,17 @@ export class SectionIsolationBoundary extends React.Component<
   }
 
   private handleReset = () => {
-    this.setState({ hasError: false, errorMessage: '', autoHealCount: 0, recovering: false });
+    if (this.state.isChunkError) {
+      window.location.reload();
+      return;
+    }
+    this.setState({
+      hasError: false,
+      errorMessage: '',
+      isChunkError: false,
+      autoHealCount: 0,
+      recovering: false,
+    });
   };
 
   override render() {
@@ -71,7 +99,9 @@ export class SectionIsolationBoundary extends React.Component<
           <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A26] p-6 text-center">
               <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                Auto-healing {this.props.sectionName}...
+                {this.state.isChunkError
+                  ? `Refreshing ${this.props.sectionName}...`
+                  : `Auto-healing ${this.props.sectionName}...`}
               </p>
             </div>
           </div>
@@ -84,7 +114,9 @@ export class SectionIsolationBoundary extends React.Component<
               {this.props.sectionName} section temporarily paused
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Is section me temporary dikkat aayi thi, baaki poora app bilkul theek chal raha hai.
+              {this.state.isChunkError
+                ? 'App update ke baad latest module load karne ke liye ek quick refresh zaroori hai.'
+                : 'Is section me temporary dikkat aayi thi, baaki poora app bilkul theek chal raha hai.'}
             </p>
             {this.state.errorMessage && (
               <p className="text-xs font-mono text-slate-500 dark:text-slate-400 break-words">
@@ -97,7 +129,11 @@ export class SectionIsolationBoundary extends React.Component<
               className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium transition-colors"
             >
               <RefreshCw className="w-4 h-4" />
-              <span>Retry {this.props.sectionName}</span>
+              <span>
+                {this.state.isChunkError
+                  ? `Reload ${this.props.sectionName}`
+                  : `Retry ${this.props.sectionName}`}
+              </span>
             </button>
           </div>
         </div>

@@ -152,7 +152,7 @@ export const AppMenuDrawer: React.FC<AppMenuDrawerProps> = ({
         type="button"
         aria-label="Close menu"
         onClick={onClose}
-        className="fixed inset-0 bg-slate-900/40 dark:bg-black/60 backdrop-blur-[2px] touch-none"
+        className="fixed inset-0 bg-slate-900/50 dark:bg-black/70 md:backdrop-blur-[2px] touch-none"
       />
 
       {/* Slide-over Panel (Left Side) */}

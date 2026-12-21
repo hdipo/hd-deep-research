@@ -9,6 +9,8 @@ import {
   parseIstDateTimeToUtcMs,
   resolveNewsTradeDate,
 } from './newsDeskConfig.ts';
+import { trackedFetch } from './sourceHealthTracker.ts';
+import { fetchNseJson } from './nseSession.ts';
 import {
   extractYahooSplitEvents,
   findStructuralRegimeStartIndex,
@@ -70,6 +72,7 @@ import {
 } from './newsAiFilter.ts';
 import type {
   NewsIntradayCall,
+  NewsIntradayStatus,
   NewsMarketRegimeSnapshot,
   NewsScoreBreakdown,
   NewsVerifiedCategory,
@@ -420,59 +423,50 @@ async function fetchYahooChartRaw(
     yahooSymbol
   )}?range=${encodeURIComponent(range)}&interval=${encodeURIComponent(interval)}${eventsParam}`;
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const res = await fetch(url, {
+  try {
+    const res = await trackedFetch(
+      'yahoo',
+      url,
+      {
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/3.1)' },
-        signal: AbortSignal.timeout(7000),
-      });
-      if (res.status === 429 || res.status >= 500) {
-        if (attempt === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 450));
-          continue;
-        }
-        return null;
-      }
-      if (!res.ok) return null;
-      const json = (await res.json()) as {
-        chart?: {
-          result?: Array<{
-            meta?: Record<string, unknown>;
-            timestamp?: number[];
-            events?: { splits?: Record<string, unknown> };
-            indicators?: {
-              quote?: Array<{
-                open?: Array<number | null>;
-                high?: Array<number | null>;
-                low?: Array<number | null>;
-                close?: Array<number | null>;
-                volume?: Array<number | null>;
-              }>;
-            };
-          }>;
-        };
+      },
+      { timeoutMs: 7000, retries: 1 }
+    );
+    if (!res || !res.ok) return null;
+    const json = (await res.json()) as {
+      chart?: {
+        result?: Array<{
+          meta?: Record<string, unknown>;
+          timestamp?: number[];
+          events?: { splits?: Record<string, unknown> };
+          indicators?: {
+            quote?: Array<{
+              open?: Array<number | null>;
+              high?: Array<number | null>;
+              low?: Array<number | null>;
+              close?: Array<number | null>;
+              volume?: Array<number | null>;
+            }>;
+          };
+        }>;
       };
-      const r = json.chart?.result?.[0];
-      if (!r) return null;
-      const parsed: YahooChartParsed = {
-        meta: r.meta,
-        timestamp: r.timestamp,
-        splits: extractYahooSplitEvents(r.events?.splits),
-        quote: r.indicators?.quote?.[0],
-      };
-      yahooChartCache.set(cacheKey, { expiresAtMs: Date.now() + 30_000, data: parsed });
-      if (yahooChartCache.size > 250) {
-        const firstKey = yahooChartCache.keys().next().value;
-        if (firstKey) yahooChartCache.delete(firstKey);
-      }
-      return parsed;
-    } catch {
-      if (attempt === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 350));
-        continue;
-      }
-      return null;
+    };
+    const r = json.chart?.result?.[0];
+    if (!r) return null;
+    const parsed: YahooChartParsed = {
+      meta: r.meta,
+      timestamp: r.timestamp,
+      splits: extractYahooSplitEvents(r.events?.splits),
+      quote: r.indicators?.quote?.[0],
+    };
+    yahooChartCache.set(cacheKey, { expiresAtMs: Date.now() + 30_000, data: parsed });
+    if (yahooChartCache.size > 250) {
+      const firstKey = yahooChartCache.keys().next().value;
+      if (firstKey) yahooChartCache.delete(firstKey);
     }
+    return parsed;
+  } catch {
+    return null;
   }
   return null;
 }
@@ -526,36 +520,7 @@ async function fetchNseLiveIndicesSnapshot(): Promise<{
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
   const sectoralDelta = new Map<string, number>();
   try {
-    let cookieHeader = '';
-    try {
-      const home = await fetch('https://www.nseindia.com', {
-        headers: { 'User-Agent': ua, Accept: 'text/html' },
-        signal: AbortSignal.timeout(3000),
-      });
-      if (home.ok) {
-        const rawCookies =
-          typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : [];
-        cookieHeader = rawCookies
-          .map((c) => c.split(';')[0])
-          .filter(Boolean)
-          .join('; ');
-      }
-    } catch {
-      // Proceed best-effort if NSE homepage timed out
-    }
-
-    const res = await fetch('https://www.nseindia.com/api/allIndices', {
-      headers: {
-        'User-Agent': ua,
-        Accept: 'application/json,text/plain,*/*',
-        'Accept-Language': 'en-IN,en;q=0.9',
-        Referer: 'https://www.nseindia.com/',
-        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
-      },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!res.ok) return { niftyGapPct: null, indiaVix: null, sectoralDelta };
-    const json = (await res.json()) as {
+    const json = await fetchNseJson<{
       data?: Array<{
         index?: string;
         percentChange?: number;
@@ -563,7 +528,8 @@ async function fetchNseLiveIndicesSnapshot(): Promise<{
         open?: number;
         previousClose?: number;
       }>;
-    };
+    }>('https://www.nseindia.com/api/allIndices', { timeoutMs: 4500 });
+    if (!json) return { niftyGapPct: null, indiaVix: null, sectoralDelta };
     let niftyGapPct: number | null = null;
     let indiaVix: number | null = null;
 
@@ -1021,34 +987,19 @@ async function fetchLive5mBars(symbol: string): Promise<Intraday5mIntervalBar[]>
 async function fetchOfficialNseCorporateFilings(nowUtcMs: number): Promise<InjectedNewsItem[]> {
   const out: InjectedNewsItem[] = [];
   const nifty500Map = getOfficialNifty500Map();
-  const ua =
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
   try {
-    const home = await fetch('https://www.nseindia.com', {
-      headers: { 'User-Agent': ua, Accept: 'text/html' },
-      signal: AbortSignal.timeout(3500),
+    const rows = await fetchNseJson<
+      Array<{
+        symbol?: string;
+        sm_name?: string;
+        desc?: string;
+        attchmntText?: string;
+        attchmntFile?: string;
+        an_dt?: string;
+      }>
+    >('https://www.nseindia.com/api/corporate-announcements?index=equities', {
+      timeoutMs: 4500,
     });
-    if (!home.ok) return out;
-    const rawCookies = typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : [];
-    const cookieHeader = rawCookies.map((c) => c.split(';')[0]).join('; ');
-    const res = await fetch('https://www.nseindia.com/api/corporate-announcements?index=equities', {
-      headers: {
-        'User-Agent': ua,
-        Accept: 'application/json',
-        Referer: 'https://www.nseindia.com/',
-        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
-      },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!res.ok) return out;
-    const rows = (await res.json()) as Array<{
-      symbol?: string;
-      sm_name?: string;
-      desc?: string;
-      attchmntText?: string;
-      attchmntFile?: string;
-      an_dt?: string;
-    }>;
     if (!Array.isArray(rows)) return out;
     for (const row of rows.slice(0, 150)) {
       const sym = normalizeNewsSymbol(String(row.symbol || ''));
@@ -1091,16 +1042,20 @@ async function fetchOfficialBseCorporateFilings(nowUtcMs: number): Promise<Injec
     [1, 2, 3, 4, 5].map(async (pageNo) => {
       try {
         const url = `https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w?pageno=${pageNo}&strCat=-1&strPrevDate=${prevYmd}&strScrip=&strSearch=P&strToDate=${todayYmd}&strType=C&subcategory=-1`;
-        const res = await fetch(url, {
-          headers: {
-            'User-Agent': ua,
-            Accept: 'application/json, text/plain, */*',
-            Referer: 'https://www.bseindia.com/',
-            Origin: 'https://www.bseindia.com',
+        const res = await trackedFetch(
+          'bse',
+          url,
+          {
+            headers: {
+              'User-Agent': ua,
+              Accept: 'application/json, text/plain, */*',
+              Referer: 'https://www.bseindia.com/',
+              Origin: 'https://www.bseindia.com',
+            },
           },
-          signal: AbortSignal.timeout(5500),
-        });
-        if (!res.ok) return [];
+          { timeoutMs: 5500 }
+        );
+        if (!res || !res.ok) return [];
         const text = await res.text();
         if (!text.trim().startsWith('{')) return [];
         const parsed = JSON.parse(text) as {
@@ -3544,28 +3499,90 @@ export async function runNewsTickV3(params: NewsTickParams = {}): Promise<NewsTi
 
   for (const call of openCalls) {
     if (call.status === 'PENDING') {
-      upsertNewsCallV3({
-        ...call,
-        status: 'OUT_OF_RANGE',
-        statusReason: 'Audit 16:05: SL-Limit Entry Window (09:20–11:30 IST) me trigger nahi hua.',
-        exitTime: nowIso,
-        outcome: null,
-        updatedAt: nowIso,
-      });
-      recordWaitItemV2({
-        tradeDate: call.tradeDate,
-        symbol: call.symbol,
-        companyName: call.companyName,
-        side: call.side,
-        news: call.newsTitle,
-        newsSource: call.newsSource,
-        newsTime: call.newsTime,
-        filterTime: call.filterTime,
-        stage: 'ENTRY_WINDOW',
-        rawReason: 'Audit 16:05: SL-Limit Entry Window (09:20–11:30 IST) me trigger nahi hua.',
-        score: call.score,
-        nowUtcMs,
-      });
+      const bars5m = await resolve5mBarsForSymbol(call.symbol, params.injected5mBars);
+      const quote = await resolveQuoteForSymbol(call.symbol, params.injectedQuotes);
+      const entryAudit =
+        bars5m.length > 0 || quote
+          ? evaluateSingleShotEntry0920V32({
+              call,
+              nowUtcMs: parseIstDateTimeToUtcMs(tradeDate, 11, 31),
+              interval5mBars: bars5m,
+              ltp: quote?.ltp,
+              dayHigh: quote?.dayHigh,
+              dayLow: quote?.dayLow,
+              prevClose: quote?.prevClose,
+            })
+          : null;
+
+      if (entryAudit && entryAudit.status === 'TRIGGERED') {
+        const triggeredCall: NewsIntradayCall = {
+          ...call,
+          status: 'TRIGGERED',
+          entry: entryAudit.entry ?? call.entry,
+          sl: entryAudit.sl ?? call.sl,
+          target: entryAudit.target ?? call.target,
+          risk: entryAudit.risk ?? call.risk,
+          rr: entryAudit.rr ?? call.rr,
+          triggeredAt: entryAudit.triggeredAt ?? nowIso,
+          triggerPrice: entryAudit.triggerPrice ?? call.entry,
+          updatedAt: nowIso,
+        };
+        const exitPrice =
+          quote?.ltp ?? (bars5m.length > 0 ? bars5m[bars5m.length - 1].close : triggeredCall.entry);
+        const exitStep = evaluateIntradayExecutionStepV3({
+          call: triggeredCall,
+          nowUtcMs: parseIstDateTimeToUtcMs(tradeDate, 15, 16),
+          interval5mBars: bars5m,
+          ltp: exitPrice,
+        });
+        upsertNewsCallV3({
+          ...triggeredCall,
+          status: exitStep.status,
+          statusReason: exitStep.statusReason ?? triggeredCall.statusReason,
+          exitTime: exitStep.exitTime ?? nowIso,
+          exitPrice: exitStep.exitPrice ?? exitPrice ?? null,
+          grossR: exitStep.grossR ?? null,
+          netR: exitStep.netR ?? null,
+          outcome: exitStep.outcome ?? null,
+          updatedAt: nowIso,
+        });
+      } else {
+        const finalStatus: NewsIntradayStatus =
+          entryAudit &&
+          (entryAudit.status === 'MISSED_GAP_PAST_LIMIT' ||
+            entryAudit.status === 'SL_TOUCHED_PRE_ENTRY' ||
+            entryAudit.status === 'TARGET_TOUCHED_PRE_ENTRY' ||
+            entryAudit.status === 'CIRCUIT_AT_ENTRY' ||
+            entryAudit.status === 'RR_FAILED_AT_ENTRY')
+            ? entryAudit.status
+            : 'OUT_OF_RANGE';
+        const finalReason =
+          entryAudit?.statusReason ||
+          'Audit 16:05: SL-Limit Entry Window (09:20–11:30 IST) me trigger nahi hua.';
+        upsertNewsCallV3({
+          ...call,
+          status: finalStatus,
+          statusReason: finalReason,
+          exitTime: entryAudit?.exitTime ?? nowIso,
+          exitPrice: entryAudit?.exitPrice ?? null,
+          outcome: null,
+          updatedAt: nowIso,
+        });
+        recordWaitItemV2({
+          tradeDate: call.tradeDate,
+          symbol: call.symbol,
+          companyName: call.companyName,
+          side: call.side,
+          news: call.newsTitle,
+          newsSource: call.newsSource,
+          newsTime: call.newsTime,
+          filterTime: call.filterTime,
+          stage: 'ENTRY_WINDOW',
+          rawReason: finalReason,
+          score: call.score,
+          nowUtcMs,
+        });
+      }
       summary.auditClosed += 1;
     } else if (call.status === 'TRIGGERED') {
       const bars5m = await resolve5mBarsForSymbol(call.symbol, params.injected5mBars);

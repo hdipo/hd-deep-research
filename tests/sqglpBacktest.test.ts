@@ -4,6 +4,7 @@ import {
   DEFAULT_SQGLP_FILTERS,
   evaluateSqglpFuturePicks,
   evaluateSqglpPointInTime,
+  getDynamicMinFreshFiscalYear,
   loadSqglpHistoricalUniverse,
   sanitizeSqglpFilters,
   type SqglpAnnualSnapshot,
@@ -166,11 +167,11 @@ test('evaluateSqglpFuturePicks enforces FY25+ freshness, scales live Market Cap 
     snapshotLivePrice: 400,
     snapshotAsOf: '2026-12-11',
     annuals: [
-      makeAnnual({ fiscalYear: 2022, salesCr: 300, patCr: 40, cfoCr: 45 }),
-      makeAnnual({ fiscalYear: 2023, salesCr: 420, patCr: 62, cfoCr: 65 }),
-      makeAnnual({ fiscalYear: 2024, salesCr: 580, patCr: 92, cfoCr: 95 }),
-      makeAnnual({ fiscalYear: 2025, salesCr: 800, patCr: 135, cfoCr: 140 }),
-      // 3Y PAT CAGR (2022->2025) = 50%; Live MCap 4400 / PAT 135 = PE 32.6 -> PEG 0.65 (< 1.2)
+      makeAnnual({ fiscalYear: 2022, salesCr: 300, patCr: 40, cfoCr: 45, adjClose: 180 }),
+      makeAnnual({ fiscalYear: 2023, salesCr: 420, patCr: 62, cfoCr: 65, adjClose: 220 }),
+      makeAnnual({ fiscalYear: 2024, salesCr: 580, patCr: 92, cfoCr: 95, adjClose: 290 }),
+      makeAnnual({ fiscalYear: 2025, salesCr: 800, patCr: 135, cfoCr: 140, adjClose: 380 }),
+      // 3Y PAT CAGR (2022->2025) = 50%; Live MCap 4400 / PAT 135 = PE 32.6 -> PEG 0.65 (< 1.2), Move 380->440 = +15.8%
     ],
   };
 
@@ -223,26 +224,131 @@ test('evaluateSqglpFuturePicks enforces FY25+ freshness, scales live Market Cap 
   assert.ok(res.watchlist[0].failedCheckLabels[0].includes('Promoter Holding'));
 });
 
-test('Real audited 146-stock NSE/BSE dataset returns live Future Strong Picks & Watchlist on default SQGLP', () => {
+test('Real audited Smallcap 250 + Microcap 250 dataset returns live Future Strong Picks & Watchlist on default SQGLP', () => {
   const universe = loadSqglpHistoricalUniverse();
-  assert.ok(universe.length >= 140, `Expected >=140 real Indian stocks, got ${universe.length}`);
+  assert.ok(universe.length >= 450, `Expected >=450 real Smallcap+Microcap stocks, got ${universe.length}`);
 
   const res = evaluateSqglpFuturePicks(universe, DEFAULT_SQGLP_FILTERS, {
-    todayIso: '2026-12-11',
+    todayIso: '2026-12-18',
   });
 
-  assert.ok(res.summary.freshFinancialsCount >= 135, 'Expected >=135 stocks with fresh FY25/26 filings');
-  assert.ok(res.strongPicks.length >= 2, `Expected >=2 live Strong Picks, got ${res.strongPicks.length}`);
-  assert.ok(res.watchlist.length >= 8, `Expected >=8 live Watchlist near-misses, got ${res.watchlist.length}`);
+  assert.ok(res.summary.freshFinancialsCount >= 440, 'Expected >=440 stocks with fresh FY25/26 filings');
+  assert.ok(res.strongPicks.length >= 3, `Expected >=3 live Strong Picks, got ${res.strongPicks.length}`);
+  assert.ok(res.watchlist.length >= 15, `Expected >=15 live Watchlist near-misses, got ${res.watchlist.length}`);
 
   for (const p of res.strongPicks) {
+    assert.equal(p.isStrongPick, true);
     assert.equal(p.checksPassedCount, 11);
+    assert.equal(p.guardTags.length, 0);
     assert.ok(p.liveMarketCapCr >= 500 && p.liveMarketCapCr <= 15000);
+    assert.ok(p.cumCfoToPat3Yr !== null && p.cumCfoToPat3Yr >= 0.8);
+    assert.ok(p.livePeRatio !== null && p.livePeRatio > 0 && p.livePeRatio < 35);
     assert.ok(p.livePegRatio !== null && p.livePegRatio > 0 && p.livePegRatio < 1.2);
+    assert.ok(p.moveSinceFirstPassPct === null || p.moveSinceFirstPassPct <= 200);
     assert.ok(
       typeof p.passedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.passedDate),
       `Expected valid passedDate on ${p.symbol}, got ${p.passedDate}`
     );
   }
+});
+
+test('SQGLP Future Picks enforces Late-Entry (>+200%), Hard CFO/PAT (>=0.8x), and P/E (<35x) Watchlist guards', () => {
+  // 1. Late-Entry 3x+ stock: 1st passed in FY2024 at 100, now CMP is 360 (+260% > +200%) -> moved to Watchlist
+  const lateRunner: SqglpStockHistory = {
+    symbol: 'RUN3X',
+    companyName: 'Run ThreeX Ltd',
+    exchange: 'NSE',
+    sector: 'Industrials',
+    currentMcapCr: 3600,
+    snapshotLivePrice: 360,
+    snapshotAsOf: '2026-12-18',
+    annuals: [
+      makeAnnual({ fiscalYear: 2021, salesCr: 200, patCr: 30, cfoCr: 35, adjClose: 45, marketCapCr: 450 }),
+      makeAnnual({ fiscalYear: 2022, salesCr: 280, patCr: 48, cfoCr: 52, adjClose: 60, marketCapCr: 600 }),
+      makeAnnual({ fiscalYear: 2023, salesCr: 400, patCr: 75, cfoCr: 80, adjClose: 80, marketCapCr: 800 }),
+      // Passed first in FY2024 at adjClose=100, marketCapCr=1000
+      makeAnnual({ fiscalYear: 2024, salesCr: 560, patCr: 115, cfoCr: 120, adjClose: 100, marketCapCr: 1000 }),
+      makeAnnual({ fiscalYear: 2025, salesCr: 780, patCr: 170, cfoCr: 175, adjClose: 220, marketCapCr: 2200 }),
+      makeAnnual({ fiscalYear: 2026, salesCr: 1050, patCr: 240, cfoCr: 250, adjClose: 360, marketCapCr: 3600 }),
+    ],
+  };
+
+  // 2. High P/E (>= 35x) even though PEG < 1.2x (PAT CAGR 60%, PE 40x -> PEG 0.67x)
+  const highPeStock: SqglpStockHistory = {
+    symbol: 'RICHPE',
+    companyName: 'Rich Valuation Ltd',
+    exchange: 'NSE',
+    sector: 'Consumer',
+    currentMcapCr: 4000,
+    snapshotLivePrice: 500,
+    snapshotAsOf: '2026-12-18',
+    annuals: [
+      makeAnnual({ fiscalYear: 2023, salesCr: 200, patCr: 25, cfoCr: 28, adjClose: 200, marketCapCr: 1600 }),
+      makeAnnual({ fiscalYear: 2024, salesCr: 290, patCr: 42, cfoCr: 45, adjClose: 260, marketCapCr: 2100 }),
+      makeAnnual({ fiscalYear: 2025, salesCr: 410, patCr: 68, cfoCr: 72, adjClose: 360, marketCapCr: 2900 }),
+      makeAnnual({ fiscalYear: 2026, salesCr: 590, patCr: 100, cfoCr: 110, adjClose: 500, marketCapCr: 4000 }),
+    ],
+  };
+
+  // 3. Cash Flow Risk (CFO/PAT < 0.8x) vs Boundary Pass (CFO/PAT === 0.80x)
+  const cfoRiskStock: SqglpStockHistory = {
+    symbol: 'LOWCFOFUT',
+    companyName: 'Weak Cashflow Ltd',
+    exchange: 'NSE',
+    sector: 'Engineering',
+    currentMcapCr: 2000,
+    snapshotLivePrice: 200,
+    snapshotAsOf: '2026-12-18',
+    annuals: [
+      makeAnnual({ fiscalYear: 2023, salesCr: 300, patCr: 40, cfoCr: 20, adjClose: 100, marketCapCr: 1000 }),
+      makeAnnual({ fiscalYear: 2024, salesCr: 410, patCr: 65, cfoCr: 35, adjClose: 130, marketCapCr: 1300 }),
+      makeAnnual({ fiscalYear: 2025, salesCr: 560, patCr: 95, cfoCr: 55, adjClose: 160, marketCapCr: 1600 }),
+      makeAnnual({ fiscalYear: 2026, salesCr: 760, patCr: 140, cfoCr: 90, adjClose: 200, marketCapCr: 2000 }),
+    ],
+  };
+
+  const cfoExactBoundaryStock: SqglpStockHistory = {
+    symbol: 'EXACT08',
+    companyName: 'Exact Cashflow Boundary Ltd',
+    exchange: 'NSE',
+    sector: 'Engineering',
+    currentMcapCr: 2000,
+    snapshotLivePrice: 200,
+    snapshotAsOf: '2026-12-18',
+    annuals: [
+      makeAnnual({ fiscalYear: 2023, salesCr: 300, patCr: 40, cfoCr: 32, adjClose: 120, marketCapCr: 1200 }),
+      makeAnnual({ fiscalYear: 2024, salesCr: 410, patCr: 65, cfoCr: 52, adjClose: 140, marketCapCr: 1400 }),
+      makeAnnual({ fiscalYear: 2025, salesCr: 560, patCr: 95, cfoCr: 76, adjClose: 170, marketCapCr: 1700 }),
+      makeAnnual({ fiscalYear: 2026, salesCr: 760, patCr: 140, cfoCr: 112, adjClose: 200, marketCapCr: 2000 }),
+    ],
+  };
+
+  const res = evaluateSqglpFuturePicks(
+    [lateRunner, highPeStock, cfoRiskStock, cfoExactBoundaryStock],
+    DEFAULT_SQGLP_FILTERS,
+    { todayIso: '2026-12-18' }
+  );
+
+  // Only EXACT08 (CFO/PAT === 0.80, PE 14.3, Move +66.7%) passes Strong Picks
+  assert.deepEqual(
+    res.strongPicks.map((r) => r.symbol),
+    ['EXACT08']
+  );
+
+  const byWatchSym = new Map(res.watchlist.map((r) => [r.symbol, r]));
+  assert.ok(byWatchSym.get('RUN3X')?.guardTags.includes('WAIT / LATE ENTRY (Already Run 3x+)'));
+  assert.equal(byWatchSym.get('RUN3X')?.isStrongPick, false);
+  assert.ok(byWatchSym.get('RICHPE')?.guardTags.includes('HIGH P/E (Wait for Dip)'));
+  assert.equal(byWatchSym.get('RICHPE')?.isStrongPick, false);
+  assert.ok(byWatchSym.get('LOWCFOFUT')?.guardTags.includes('CASH FLOW RISK'));
+  assert.equal(byWatchSym.get('LOWCFOFUT')?.isStrongPick, false);
+});
+
+test('getDynamicMinFreshFiscalYear rolls forward automatically every June cycle with zero code changes', () => {
+  assert.equal(getDynamicMinFreshFiscalYear('2026-12-18'), 2025);
+  assert.equal(getDynamicMinFreshFiscalYear('2027-05-15'), 2025);
+  assert.equal(getDynamicMinFreshFiscalYear('2027-06-01'), 2026);
+  assert.equal(getDynamicMinFreshFiscalYear('2028-07-20'), 2027);
+  assert.equal(getDynamicMinFreshFiscalYear('2029-03-10'), 2027);
 });
 

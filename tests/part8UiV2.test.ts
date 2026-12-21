@@ -77,7 +77,7 @@ test('8.4: NewsDeskUiV2 enforces min 14px text, min 44px buttons, dark mode, bot
   assert.ok(uiV2Source.includes('rounded-t-3xl'), 'Expected mobile bottom sheet styling');
 });
 
-test('8.5: AppUpdateBanner supports compact dismissible strip scoped ONLY to News tab when UI_V2_ENABLED is ON', () => {
+test('8.5: AppUpdateBanner supports compact dismissible strip and News tab is removed from App.tsx', () => {
   const bannerSource = fs.readFileSync(
     path.resolve(process.cwd(), 'src', 'components', 'AppUpdateBanner.tsx'),
     'utf-8'
@@ -89,9 +89,10 @@ test('8.5: AppUpdateBanner supports compact dismissible strip scoped ONLY to New
     bannerSource.includes('Dismiss APK banner'),
     'Expected dismissible APK banner button in compact strip'
   );
-  assert.ok(
-    appSource.includes("compactStrip={activeTab === 'news_desk' && isUiV2Enabled()}"),
-    'Expected compactStrip gated strictly to News tab + UI_V2_ENABLED'
+  assert.equal(
+    appSource.includes("id: 'news_desk'") || appSource.includes('<NewsDeskView'),
+    false,
+    'Expected News tab and NewsDeskView completely removed from App.tsx'
   );
 });
 

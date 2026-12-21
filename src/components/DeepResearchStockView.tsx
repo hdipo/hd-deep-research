@@ -22,11 +22,13 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DeepResearchMode,
+  DeepResearchPurpose,
+  PositionAuditSummary,
   ResearchLanguage,
   PortfolioPurpose,
   StockDeepReport,
   SwingMarket,
-  TradingSection,
   UserAppSettings,
 } from '../types';
 import { RemoteAppConfig } from '../config/appConfig';
@@ -54,13 +56,22 @@ interface DeepResearchStockViewProps {
   }) => void;
 }
 
-const SECTION_LABELS: Record<TradingSection | 'avoid', string> = {
-  swing: 'Swing',
-  short_term: 'Swing',
-  long_term: 'Long Term',
-  mtf: 'Swing',
+const SECTION_LABELS: Record<DeepResearchPurpose | 'avoid', string> = {
+  short_term: 'Short-Term',
+  long_term: 'Long-Term',
   avoid: 'Avoid / Wait',
 };
+
+function formatSectionLabel(section: string | undefined): string {
+  if (section === 'long_term') return SECTION_LABELS.long_term;
+  if (section === 'avoid') return SECTION_LABELS.avoid;
+  return SECTION_LABELS.short_term;
+}
+
+const PURPOSE_OPTIONS: Array<{ id: DeepResearchPurpose; label: string }> = [
+  { id: 'short_term', label: 'Short-Term (15D–3M)' },
+  { id: 'long_term', label: 'Long-Term (6M–5Y)' },
+];
 
 const QUICK_SYMBOLS = ['TATASTEEL', 'TRENT', 'BEL', 'HAL', 'HDFCBANK'];
 
@@ -141,31 +152,50 @@ function downloadDeepReportFile(report: StockDeepReport) {
     `Stock       : ${report.companyName} (${report.exchange}:${report.symbol})`,
     `Sector      : ${report.sector}`,
     `Data Date   : ${report.asOfDate}`,
-    `Suitability : ${report.suitabilityTag || SECTION_LABELS[report.bestFitSection]}`,
+    `Suitability : ${report.suitabilityTag || formatSectionLabel(report.bestFitSection)}`,
     `Action      : ${report.actionLabel || report.verdict}`,
     `HD Rating   : ${report.hdRating.toFixed(1)} / 10 (${report.verdict})`,
     ...(report.dataIntegrity?.isStale && report.dataIntegrity.staleWarning
       ? [`Stale Alert : ${report.dataIntegrity.staleWarning}`]
       : []),
+    ...(report.positionAudit
+      ? [
+          ``,
+          `PERSONAL POSITION ADVISORY (${report.positionAudit.actionTitle})`,
+          `--------------------------------------`,
+          `Mode/Purpose: EXISTING HOLDING · ${formatSectionLabel(report.positionAudit.purpose)}`,
+          `Position    : Buy ${formatPrice(report.positionAudit.buyPrice, report.currency)} × ${report.positionAudit.quantity} qty (Date: ${report.positionAudit.buyDate})`,
+          `Invested    : ${formatPrice(report.positionAudit.investedValue, report.currency)} | Current: ${formatPrice(report.positionAudit.currentValue, report.currency)}`,
+          `P&L         : ${report.positionAudit.pnlRs >= 0 ? '+' : ''}${formatPrice(report.positionAudit.pnlRs, report.currency)} (${report.positionAudit.pnlPct >= 0 ? '+' : ''}${report.positionAudit.pnlPct.toFixed(2)}%)`,
+          `Tax Status  : ${report.positionAudit.holdingDays} days · ${report.positionAudit.taxStatus}`,
+          `Verdict     : ${report.positionAudit.actionTitle} — ${report.positionAudit.actionDetail}`,
+          `Levels      : ${report.positionAudit.purpose === 'long_term' ? 'Positional SL' : 'Strict SL'} ${formatPrice(report.positionAudit.activeStopLoss, report.currency)} | Trailed SL ${formatPrice(report.positionAudit.trailedStopLoss, report.currency)} | T1 ${formatPrice(report.positionAudit.target1, report.currency)} | T2 ${formatPrice(report.positionAudit.target2, report.currency)}`,
+          ...(report.positionAudit.averagePlan
+            ? [
+                `Avg Plan    : Buy Zone ${formatPrice(report.positionAudit.averagePlan.averageBuyZoneMin, report.currency)}–${formatPrice(report.positionAudit.averagePlan.averageBuyZoneMax, report.currency)} | Add +${report.positionAudit.averagePlan.suggestedAddQty} qty | New Avg ${formatPrice(report.positionAudit.averagePlan.projectedNewAvgPrice, report.currency)} | Common SL ${formatPrice(report.positionAudit.averagePlan.commonStopLoss, report.currency)}`,
+              ]
+            : []),
+        ]
+      : []),
     ``,
-    `PRICE & ACTION LEVELS`,
+    `PRICE & ACTION LEVELS (${formatSectionLabel(report.selectedPurpose || report.bestFitSection)})`,
     `--------------------------------------`,
     `Live Price  : ${formatPrice(report.currentPrice, report.currency)} (Prev Close ${formatPrice(report.prevClose, report.currency)})`,
     `Fair Value  : ${report.fairValue && report.fairValue > 0 ? formatPrice(report.fairValue, report.currency) : 'DATA NOT AVAILABLE'}`,
     `Entry Zone  : ${formatPrice(report.entryMin, report.currency)} – ${formatPrice(report.entryMax, report.currency)}`,
-    `Stoploss    : ${formatPrice(report.stopLoss, report.currency)}`,
-    `Target 1    : ${formatPrice(report.target1, report.currency)} (Book 30%)`,
-    `Target 2    : ${formatPrice(report.target2, report.currency)} · R:R ${report.riskReward}`,
+    `${(report.selectedPurpose || report.bestFitSection) === 'long_term' ? 'Positional SL' : 'Strict SL   '}: ${formatPrice(report.stopLoss, report.currency)}`,
+    `Target 1    : ${formatPrice(report.target1, report.currency)} (${(report.selectedPurpose || report.bestFitSection) === 'long_term' ? 'Book 30%' : 'Book 50%'})`,
+    `Target 2    : ${formatPrice(report.target2, report.currency)} (${(report.selectedPurpose || report.bestFitSection) === 'long_term' ? 'Core Hold 70%' : 'Book 50%'}) · R:R ${report.riskReward}`,
     `Holding     : ${report.holdingWindow}`,
     ...(report.shortTermAnalysis && report.longTermAnalysis
       ? [
           ``,
-          `INDEPENDENT HORIZON ANALYSIS`,
+          `INDEPENDENT 2-HORIZON PLANS`,
           `--------------------------------------`,
-          `Short-Term (${report.shortTermAnalysis.timeframe}): ${report.shortTermAnalysis.rating.toFixed(1)}/10 · ${report.shortTermAnalysis.recommendation} · ${report.shortTermAnalysis.actionLabel}`,
-          `  Entry ${formatPrice(report.shortTermAnalysis.entryMin, report.currency)}–${formatPrice(report.shortTermAnalysis.entryMax, report.currency)} | SL ${formatPrice(report.shortTermAnalysis.stopLoss, report.currency)} | T1 ${formatPrice(report.shortTermAnalysis.target1, report.currency)} | T2 ${formatPrice(report.shortTermAnalysis.target2, report.currency)} | R:R ${report.shortTermAnalysis.riskReward}`,
-          `Long-Term (${report.longTermAnalysis.timeframe}): ${report.longTermAnalysis.rating.toFixed(1)}/10 · ${report.longTermAnalysis.recommendation} · ${report.longTermAnalysis.actionLabel}`,
-          `  Entry ${formatPrice(report.longTermAnalysis.entryMin, report.currency)}–${formatPrice(report.longTermAnalysis.entryMax, report.currency)} | SL ${formatPrice(report.longTermAnalysis.stopLoss, report.currency)} | T1 ${formatPrice(report.longTermAnalysis.target1, report.currency)} | T2 ${formatPrice(report.longTermAnalysis.target2, report.currency)} | R:R ${report.longTermAnalysis.riskReward}`,
+          `Short-Term (15D–3M | Hold: ${report.shortTermAnalysis.holdingWindow || report.shortTermAnalysis.timeframe}): ${report.shortTermAnalysis.rating.toFixed(1)}/10 · ${report.shortTermAnalysis.recommendation} · ${report.shortTermAnalysis.actionLabel}`,
+          `  Entry ${formatPrice(report.shortTermAnalysis.entryMin, report.currency)}–${formatPrice(report.shortTermAnalysis.entryMax, report.currency)} | Strict SL ${formatPrice(report.shortTermAnalysis.stopLoss, report.currency)} | T1 (50%) ${formatPrice(report.shortTermAnalysis.target1, report.currency)} | T2 (50%) ${formatPrice(report.shortTermAnalysis.target2, report.currency)} | R:R ${report.shortTermAnalysis.riskReward}`,
+          `Long-Term (6M–5Y | Hold: ${report.longTermAnalysis.holdingWindow || report.longTermAnalysis.timeframe}): ${report.longTermAnalysis.rating.toFixed(1)}/10 · ${report.longTermAnalysis.recommendation} · ${report.longTermAnalysis.actionLabel}`,
+          `  Entry ${formatPrice(report.longTermAnalysis.entryMin, report.currency)}–${formatPrice(report.longTermAnalysis.entryMax, report.currency)} | Positional SL ${formatPrice(report.longTermAnalysis.stopLoss, report.currency)} | T1 (30%) ${formatPrice(report.longTermAnalysis.target1, report.currency)} | T2 (Core 70%) ${formatPrice(report.longTermAnalysis.target2, report.currency)} | R:R ${report.longTermAnalysis.riskReward}`,
         ]
       : []),
     ...(report.trendBreakdown
@@ -230,6 +260,155 @@ function downloadDeepReportFile(report: StockDeepReport) {
   URL.revokeObjectURL(url);
 }
 
+const PositionAuditBanner: React.FC<{
+  audit: PositionAuditSummary;
+  currency: '₹';
+  compact?: boolean;
+}> = ({ audit, currency, compact = false }) => {
+  const toneClasses =
+    audit.actionCode === 'EXIT_SL_OR_WEAK'
+      ? {
+          wrap: 'bg-red-50/90 dark:bg-red-950/35 border-red-200 dark:border-red-900/60',
+          badge: 'bg-red-600 text-white',
+          title: 'text-red-900 dark:text-red-200',
+        }
+      : audit.actionCode === 'BOOK_PROFIT'
+        ? {
+            wrap: 'bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-900/60',
+            badge: 'bg-emerald-600 text-white',
+            title: 'text-emerald-900 dark:text-emerald-200',
+          }
+        : audit.actionCode === 'AVERAGE_SUPPORT'
+          ? {
+              wrap: 'bg-blue-50/90 dark:bg-blue-950/35 border-blue-200 dark:border-blue-900/60',
+              badge: 'bg-blue-700 text-white',
+              title: 'text-blue-950 dark:text-blue-200',
+            }
+          : audit.actionCode === 'HOLD_NO_AVERAGE'
+            ? {
+                wrap: 'bg-amber-50/90 dark:bg-amber-950/35 border-amber-200 dark:border-amber-900/60',
+                badge: 'bg-amber-600 text-white',
+                title: 'text-amber-950 dark:text-amber-200',
+              }
+            : {
+                wrap: 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-200/80 dark:border-emerald-900/50',
+                badge: 'bg-emerald-700 text-white',
+                title: 'text-emerald-950 dark:text-emerald-200',
+              };
+
+  const pnlPositive = audit.pnlRs >= 0;
+  const pnlSign = pnlPositive ? '+' : '';
+
+  return (
+    <div className={`rounded-xl border ${toneClasses.wrap} ${compact ? 'p-3' : 'p-3.5'} space-y-2`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[10.5px] font-extrabold tracking-wide uppercase ${toneClasses.badge}`}
+          >
+            {audit.actionTitle}
+          </span>
+          <span className="inline-flex items-center rounded-md bg-white/80 dark:bg-[#0B0F17]/80 border border-slate-200/70 dark:border-slate-700/70 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:text-slate-300">
+            My Holding · {formatSectionLabel(audit.purpose)}
+          </span>
+        </div>
+
+        <div
+          className={`text-xs font-extrabold tabular-nums ${
+            pnlPositive ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
+          }`}
+        >
+          {pnlSign}
+          {formatPrice(Math.abs(audit.pnlRs), currency)} ({pnlSign}
+          {audit.pnlPct.toFixed(1)}%)
+        </div>
+      </div>
+
+      {/* 1-Line P&L & Tax Strip */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+        <span>
+          Inv <strong>{formatPrice(audit.investedValue, currency)}</strong>
+        </span>
+        <span className="text-slate-300 dark:text-slate-600">·</span>
+        <span>
+          Curr <strong>{formatPrice(audit.currentValue, currency)}</strong>
+        </span>
+        <span className="text-slate-300 dark:text-slate-600">·</span>
+        <span>
+          Avg {formatPrice(audit.buyPrice, currency)} × {audit.quantity}
+        </span>
+        <span className="text-slate-300 dark:text-slate-600">·</span>
+        <span className="font-semibold text-slate-700 dark:text-slate-200">
+          {audit.holdingDays}d · {audit.taxStatus}
+        </span>
+      </div>
+
+      <p className={`text-xs leading-relaxed font-medium ${toneClasses.title}`}>
+        {audit.actionDetail}
+      </p>
+
+      {audit.averagePlan && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1 text-[11px] tabular-nums">
+          <div className="rounded-lg bg-white/80 dark:bg-[#0B0F17]/80 border border-blue-200/70 dark:border-blue-900/50 px-2 py-1">
+            <div className="text-[10px] text-slate-500 dark:text-slate-400">Avg Buy Zone</div>
+            <div className="font-bold text-blue-700 dark:text-blue-400">
+              {fmtCompactPrice(audit.averagePlan.averageBuyZoneMin, currency)}–
+              {fmtCompactPrice(audit.averagePlan.averageBuyZoneMax, currency)}
+            </div>
+          </div>
+          <div className="rounded-lg bg-white/80 dark:bg-[#0B0F17]/80 border border-blue-200/70 dark:border-blue-900/50 px-2 py-1">
+            <div className="text-[10px] text-slate-500 dark:text-slate-400">Add Qty (50%)</div>
+            <div className="font-bold text-slate-900 dark:text-white">
+              +{audit.averagePlan.suggestedAddQty} shares
+            </div>
+          </div>
+          <div className="rounded-lg bg-white/80 dark:bg-[#0B0F17]/80 border border-blue-200/70 dark:border-blue-900/50 px-2 py-1">
+            <div className="text-[10px] text-slate-500 dark:text-slate-400">New Avg Price</div>
+            <div className="font-bold text-emerald-700 dark:text-emerald-400">
+              {formatPrice(audit.averagePlan.projectedNewAvgPrice, currency)}
+            </div>
+          </div>
+          <div className="rounded-lg bg-white/80 dark:bg-[#0B0F17]/80 border border-blue-200/70 dark:border-blue-900/50 px-2 py-1">
+            <div className="text-[10px] text-slate-500 dark:text-slate-400">Common SL</div>
+            <div className="font-bold text-red-600 dark:text-red-400">
+              {formatPrice(audit.averagePlan.commonStopLoss, currency)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(audit.actionCode === 'HOLD_TREND' || audit.actionCode === 'BOOK_PROFIT') && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+          <span>
+            {audit.purpose === 'long_term' ? 'Positional SL:' : 'Strict SL:'}{' '}
+            <strong className="text-red-600 dark:text-red-400">
+              {formatPrice(audit.activeStopLoss, currency)}
+            </strong>
+          </span>
+          <span>
+            Trailed SL:{' '}
+            <strong className="text-amber-700 dark:text-amber-400">
+              {formatPrice(audit.trailedStopLoss, currency)}
+            </strong>
+          </span>
+          <span>
+            T1:{' '}
+            <strong className="text-emerald-700 dark:text-emerald-400">
+              {formatPrice(audit.target1, currency)}
+            </strong>
+          </span>
+          <span>
+            T2:{' '}
+            <strong className="text-emerald-700 dark:text-emerald-400">
+              {formatPrice(audit.target2, currency)}
+            </strong>
+          </span>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
   reports,
   pendingSymbol,
@@ -243,6 +422,12 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
   const [query, setQuery] = useState('');
   const market: SwingMarket = 'NSE';
   const [language, setLanguage] = useState<ResearchLanguage>(userSettings?.language || 'hinglish');
+  const [researchMode, setResearchMode] = useState<DeepResearchMode>('FRESH_RESEARCH');
+  const [selectedPurpose, setSelectedPurpose] = useState<DeepResearchPurpose>('short_term');
+  const [holdingBuyPrice, setHoldingBuyPrice] = useState('');
+  const [holdingQty, setHoldingQty] = useState('');
+  const [holdingBuyDate, setHoldingBuyDate] = useState(() => getIstDateIso());
+  const [wantToAverage, setWantToAverage] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeReportId, setActiveReportId] = useState<string | null>(reports[0]?.id || null);
@@ -257,7 +442,15 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [autoCorrectedNote, setAutoCorrectedNote] = useState<string | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const suppressNextSearchRef = useRef(false);
+
+  const dismissKeyboard = () => {
+    searchInputRef.current?.blur();
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  };
 
   useEffect(() => {
     if (userSettings?.language) setLanguage(userSettings.language);
@@ -333,6 +526,16 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
     const clean = targetQuery.trim();
     if (!clean || isLoading) return;
 
+    if (researchMode === 'EXISTING_HOLDING') {
+      const bp = Number(holdingBuyPrice);
+      const qty = Number(holdingQty);
+      if (!Number.isFinite(bp) || bp <= 0 || !Number.isFinite(qty) || qty <= 0) {
+        setError('My Holding mode me Buy Price (₹) aur Qty (> 0) zaroor dalen.');
+        return;
+      }
+    }
+
+    dismissKeyboard();
     setDropdownOpen(false);
     setHighlightedIndex(-1);
     setIsLoading(true);
@@ -343,14 +546,25 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
 
     try {
       const apiBase = resolveBackendApiBase(remoteConfig?.apiBaseUrl);
+      const payload: Record<string, unknown> = {
+        query: clean,
+        market,
+        language,
+        mode: researchMode,
+        purpose: selectedPurpose,
+      };
+      if (researchMode === 'EXISTING_HOLDING') {
+        payload.holding = {
+          buyPrice: Number(holdingBuyPrice),
+          quantity: Math.max(1, Math.round(Number(holdingQty))),
+          buyDate: holdingBuyDate || getIstDateIso(),
+          wantToAverage,
+        };
+      }
       const res = await authFetch(`${apiBase}/api/stocks/deep-research`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: clean,
-          market,
-          language,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json();
@@ -413,6 +627,10 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
         ? item.bseCode
         : item.symbol;
     suppressNextSearchRef.current = true;
+    dismissKeyboard();
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(dismissKeyboard);
+    }
     setQuery(chosen);
     setDropdownOpen(false);
     setHighlightedIndex(-1);
@@ -430,6 +648,7 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
     } else if (e.key === 'Escape') {
       setDropdownOpen(false);
       setHighlightedIndex(-1);
+      dismissKeyboard();
     } else if (e.key === 'Enter' && highlightedIndex >= 0 && suggestions[highlightedIndex]) {
       e.preventDefault();
       handleSelectSuggestion(suggestions[highlightedIndex]);
@@ -438,6 +657,7 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    dismissKeyboard();
     if (highlightedIndex >= 0 && dropdownOpen && suggestions[highlightedIndex]) {
       handleSelectSuggestion(suggestions[highlightedIndex]);
       return;
@@ -445,18 +665,19 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
     void runDeepResearch(query);
   };
 
-  const handleAddPortfolioClick = (report: StockDeepReport, purpose: PortfolioPurpose) => {
+  const handleAddPortfolioClick = (report: StockDeepReport, horizon: DeepResearchPurpose) => {
     const todayIso = getIstDateIso();
+    const mappedPurpose: PortfolioPurpose = horizon === 'long_term' ? 'long_term' : 'swing';
     onAddToPortfolio({
       symbol: report.symbol,
       companyName: report.companyName,
       market: report.market,
       entryPrice: report.currentPrice,
-      purpose,
+      purpose: mappedPurpose,
       buyDate: todayIso,
     });
     setAddedFeedback(
-      `Opened ${report.symbol} in Portfolio (${purpose === 'long_term' ? 'Long Term' : 'Swing'})`
+      `Opened ${report.symbol} in Portfolio (${horizon === 'long_term' ? 'Long-Term' : 'Short-Term'})`
     );
     setTimeout(() => setAddedFeedback(null), 2600);
   };
@@ -493,13 +714,13 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white font-display">
-              HD Check
+              HD Research
             </h1>
             <button
               type="button"
               onClick={() => setRulesModalOpen(true)}
-              aria-label="HD Check Selection Rules"
-              title="HD Check Rules"
+              aria-label="HD Research Selection Rules"
+              title="HD Research Rules"
               className="w-7 h-7 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:border-blue-300 dark:hover:border-blue-700 text-slate-500 dark:text-slate-400 hover:text-blue-700 dark:hover:text-blue-400 flex items-center justify-center transition-colors shrink-0"
             >
               <Info className="w-4 h-4" />
@@ -516,7 +737,9 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
             <div ref={searchBoxRef} className="relative flex-1">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                ref={searchInputRef}
                 type="text"
+                enterKeyHint="search"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -655,12 +878,12 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
               {isLoading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Checking...</span>
+                  <span>Researching...</span>
                 </>
               ) : (
                 <>
                   <Search className="w-4 h-4" />
-                  <span>Run Check</span>
+                  <span>Run Research</span>
                 </>
               )}
             </button>
@@ -669,6 +892,104 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
           {autoCorrectedNote && (
             <div className="text-[11.5px] font-medium text-emerald-700 dark:text-emerald-400">
               {autoCorrectedNote}
+            </div>
+          )}
+
+          {/* Slim Mode Toggle + Purpose Pills Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-[#0B0F17] p-0.5 border border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setResearchMode('FRESH_RESEARCH');
+                  setError(null);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-colors ${
+                  researchMode === 'FRESH_RESEARCH'
+                    ? 'bg-white dark:bg-[#131A26] text-blue-700 dark:text-blue-400 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                New Buy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setResearchMode('EXISTING_HOLDING');
+                  setError(null);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-colors ${
+                  researchMode === 'EXISTING_HOLDING'
+                    ? 'bg-white dark:bg-[#131A26] text-blue-700 dark:text-blue-400 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                My Holding
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              {PURPOSE_OPTIONS.map((opt) => {
+                const active = selectedPurpose === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSelectedPurpose(opt.id)}
+                    className={`px-2.5 py-1 rounded-xl text-[11.5px] font-semibold border transition-colors ${
+                      active
+                        ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300'
+                        : 'bg-slate-50 dark:bg-[#0B0F17] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Collapsible 1-Row Holding Strip (Visible ONLY when My Holding is active) */}
+          {researchMode === 'EXISTING_HOLDING' && (
+            <div className="grid grid-cols-2 sm:grid-cols-[1fr_0.8fr_1fr_auto] gap-2 items-center rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 p-2">
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                value={holdingBuyPrice}
+                onChange={(e) => setHoldingBuyPrice(e.target.value)}
+                placeholder="Buy Price ₹"
+                aria-label="Buy Price in Rupees"
+                className="w-full min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 tabular-nums"
+              />
+              <input
+                type="number"
+                inputMode="numeric"
+                step="1"
+                min="1"
+                value={holdingQty}
+                onChange={(e) => setHoldingQty(e.target.value)}
+                placeholder="Qty"
+                aria-label="Holding Quantity"
+                className="w-full min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 tabular-nums"
+              />
+              <input
+                type="date"
+                value={holdingBuyDate}
+                onChange={(e) => setHoldingBuyDate(e.target.value)}
+                aria-label="Buy Date"
+                className="w-full min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 tabular-nums"
+              />
+              <label className="inline-flex items-center gap-1.5 px-2 min-h-[36px] text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={wantToAverage}
+                  onChange={(e) => setWantToAverage(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                />
+                <span>Want to Average</span>
+              </label>
             </div>
           )}
 
@@ -717,10 +1038,40 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
       )}
 
       {/* FRONT COMPACT SQUARE-STYLE COLOR-CODED CARD — Click Stock for Full Inside Report */}
-      {!isLoading && activeReport && (
+      {!isLoading && activeReport && (() => {
+        const activePlan = activeReport.sectionPlans?.[selectedPurpose];
+        const activeHorizon =
+          selectedPurpose === 'long_term'
+            ? activeReport.longTermAnalysis
+            : activeReport.shortTermAnalysis;
+        const cardEntryMin = activePlan?.entryMin ?? activeHorizon?.entryMin ?? activeReport.entryMin;
+        const cardEntryMax = activePlan?.entryMax ?? activeHorizon?.entryMax ?? activeReport.entryMax;
+        const cardStopLoss = activePlan?.stopLoss ?? activeHorizon?.stopLoss ?? activeReport.stopLoss;
+        const cardTarget1 = activePlan?.target1 ?? activeHorizon?.target1 ?? activeReport.target1;
+        const cardTarget2 = activePlan?.target2 ?? activeHorizon?.target2 ?? activeReport.target2;
+        const cardRiskReward = activePlan?.riskReward ?? activeHorizon?.riskReward ?? activeReport.riskReward;
+        const cardHoldingWindow =
+          activePlan?.holdingWindow ||
+          activeHorizon?.holdingWindow ||
+          activeHorizon?.timeframe ||
+          activeReport.holdingWindow;
+        const cardLevelsValid =
+          activePlan ? activePlan.levelsValid !== false : activeReport.levelsValid !== false;
+        const isLongSelected = selectedPurpose === 'long_term';
+
+        return (
         <article
           className="rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 hover:border-blue-400/80 dark:hover:border-blue-700 transition-all p-4 sm:p-5 space-y-3.5 shadow-2xs"
         >
+          {/* Personal Position Action Banner + 1-Line P&L/Tax Strip (Only when My Holding active) */}
+          {activeReport.positionAudit && (
+            <PositionAuditBanner
+              audit={activeReport.positionAudit}
+              currency={activeReport.currency}
+              compact
+            />
+          )}
+
           {/* Clickable Header — Tap Stock Name / Header for Full Separated Inside Report */}
           <button
             type="button"
@@ -816,7 +1167,7 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
                 <div className="flex items-center gap-2.5">
                   <span className="font-semibold text-slate-700 dark:text-slate-200">
                     <strong className="text-blue-700 dark:text-blue-400">
-                      {activeReport.suitabilityTag || SECTION_LABELS[activeReport.bestFitSection]}
+                      {activeReport.suitabilityTag || formatSectionLabel(activeReport.bestFitSection)}
                     </strong>
                   </span>
                   {activeReport.technicalSummary && (
@@ -827,29 +1178,74 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
                 </div>
               </div>
 
-              {(activeReport.actionLabel || (activeReport.shortTermAnalysis && activeReport.longTermAnalysis)) && (
+              {activeReport.actionLabel && (
                 <div className="pt-1 border-t border-blue-200/60 dark:border-blue-900/40 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  {activeReport.actionLabel && (
-                    <span
-                      className={`font-bold ${
-                        activeReport.buySignalAllowed === false
-                          ? 'text-amber-700 dark:text-amber-300'
-                          : 'text-emerald-700 dark:text-emerald-400'
-                      }`}
-                    >
-                      Action: {activeReport.actionLabel}
-                    </span>
-                  )}
-                  {activeReport.shortTermAnalysis && activeReport.longTermAnalysis && (
-                    <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-                      ST: {activeReport.shortTermAnalysis.rating.toFixed(1)}/10 ({activeReport.shortTermAnalysis.recommendation}) · LT:{' '}
-                      {activeReport.longTermAnalysis.rating.toFixed(1)}/10 ({activeReport.longTermAnalysis.recommendation})
-                    </span>
-                  )}
+                  <span
+                    className={`font-bold ${
+                      activeReport.buySignalAllowed === false
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    Action: {activeHorizon?.actionLabel || activeReport.actionLabel}
+                  </span>
+                  <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                    Hold: {cardHoldingWindow}
+                  </span>
                 </div>
               )}
             </div>
           </button>
+
+          {/* Side-by-Side Short-Term vs Long-Term Horizon Selector Badges */}
+          {activeReport.shortTermAnalysis && activeReport.longTermAnalysis && (
+            <div className="grid grid-cols-2 gap-2">
+              {[activeReport.shortTermAnalysis, activeReport.longTermAnalysis].map((h) => {
+                const isSelected = selectedPurpose === h.horizon;
+                const holdText =
+                  h.holdingWindow ||
+                  activeReport.sectionPlans?.[h.horizon]?.holdingWindow ||
+                  (h.horizon === 'long_term' ? '6M–5Y' : '15D–3M');
+                return (
+                  <button
+                    key={h.horizon}
+                    type="button"
+                    onClick={() => setSelectedPurpose(h.horizon)}
+                    className={`rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                      isSelected
+                        ? 'bg-blue-50/80 dark:bg-blue-950/35 border-blue-400 dark:border-blue-600'
+                        : 'bg-slate-50/80 dark:bg-[#0B0F17] border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                        {h.horizon === 'long_term' ? 'Long-Term' : 'Short-Term'}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+                          h.recommendation === 'BUY'
+                            ? 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300'
+                            : h.recommendation === 'WAIT'
+                              ? 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300'
+                              : 'bg-red-100 dark:bg-red-950/80 text-red-700 dark:text-red-300'
+                        }`}
+                      >
+                        {h.recommendation}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-baseline justify-between gap-1 text-[11px] tabular-nums">
+                      <span className={`font-extrabold ${ratingColorClass(h.rating)}`}>
+                        {h.rating.toFixed(1)}/10
+                      </span>
+                      <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                        {holdText}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {activeReport.dataIntegrity?.isStale && activeReport.dataIntegrity.staleWarning && (
             <div className="rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900/60 px-3 py-2 flex items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
@@ -860,74 +1256,77 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
             </div>
           )}
 
-          {(activeReport.bestFitSection === 'avoid' || activeReport.levelsValid === false) && (
+          {(activeReport.bestFitSection === 'avoid' || !cardLevelsValid) && (
             <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 px-3 py-2 flex items-start gap-2 text-xs text-red-700 dark:text-red-300">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <span>
-                <strong>{activeReport.levelsValid === false ? 'Invalid Levels — No Buy:' : 'Avoid:'}</strong>{' '}
-                {activeReport.entryRule}
+                <strong>{!cardLevelsValid ? 'Invalid Levels — No Buy:' : 'Avoid:'}</strong>{' '}
+                {activeHorizon?.summary || activeReport.entryRule}
               </span>
             </div>
           )}
 
-          {/* Row 3: Compact Color-Coded 2x2 Levels Grid (Matching Swing Square Style) */}
+          {/* Row 3: Compact Color-Coded 2x2 Levels Grid (Synced to selected Short-Term / Long-Term pill) */}
           <div
             className={`rounded-xl bg-slate-50/90 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 grid grid-cols-2 divide-x divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden ${
-              activeReport.bestFitSection === 'avoid' || activeReport.levelsValid === false ? 'opacity-70' : ''
+              activeReport.bestFitSection === 'avoid' || !cardLevelsValid ? 'opacity-70' : ''
             }`}
           >
             <div className="px-2.5 py-2">
-              <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-                Entry Zone
+              <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between gap-1">
+                <span>Entry Zone</span>
+                <span className="text-[10px] font-semibold text-blue-700 dark:text-blue-400">
+                  {SECTION_LABELS[selectedPurpose]}
+                </span>
               </div>
               <div className="mt-0.5 text-[12.5px] font-bold text-blue-700 dark:text-blue-400 tabular-nums whitespace-nowrap">
-                {activeReport.entryMin === activeReport.entryMax
-                  ? formatPrice(activeReport.entryMin, activeReport.currency)
-                  : `${fmtCompactPrice(activeReport.entryMin, activeReport.currency)}–${fmtCompactPrice(activeReport.entryMax, activeReport.currency)}`}
+                {cardEntryMin === cardEntryMax
+                  ? formatPrice(cardEntryMin, activeReport.currency)
+                  : `${fmtCompactPrice(cardEntryMin, activeReport.currency)}–${fmtCompactPrice(cardEntryMax, activeReport.currency)}`}
               </div>
             </div>
 
             <div className="px-2.5 py-2">
               <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-                Strict Stoploss
+                {isLongSelected ? 'Positional SL' : 'Strict Stoploss'}
               </div>
               <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums whitespace-nowrap">
                 <span className="text-[12.5px] font-bold text-red-600 dark:text-red-400">
-                  {formatPrice(activeReport.stopLoss, activeReport.currency)}
+                  {formatPrice(cardStopLoss, activeReport.currency)}
                 </span>
                 <span className="text-[10.5px] font-semibold text-red-500/85 dark:text-red-400/80">
-                  {pctDiff((activeReport.entryMin + activeReport.entryMax) / 2, activeReport.stopLoss)}
+                  {pctDiff((cardEntryMin + cardEntryMax) / 2, cardStopLoss)}
                 </span>
               </div>
             </div>
 
             <div className="px-2.5 py-2">
               <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-                Target 1 (30%)
+                {isLongSelected ? 'Target 1 (30%)' : 'Target 1 (50%)'}
               </div>
               <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums whitespace-nowrap">
                 <span className="text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400">
-                  {formatPrice(activeReport.target1, activeReport.currency)}
+                  {formatPrice(cardTarget1, activeReport.currency)}
                 </span>
                 <span className="text-[10.5px] font-semibold text-emerald-600/85 dark:text-emerald-400/80">
-                  {pctDiff((activeReport.entryMin + activeReport.entryMax) / 2, activeReport.target1)}
+                  {pctDiff((cardEntryMin + cardEntryMax) / 2, cardTarget1)}
                 </span>
               </div>
             </div>
 
             <div className="px-2.5 py-2">
               <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between gap-1">
-                <span>Target 2</span>
-                <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                  R:R {activeReport.riskReward}
+                <span>{isLongSelected ? 'Target 2 (Core)' : 'Target 2'}</span>
+                <span className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                  {cardHoldingWindow} · {cardRiskReward}
                 </span>
               </div>
               <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums whitespace-nowrap">
                 <span className="text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400">
-                  {formatPrice(activeReport.target2, activeReport.currency)}
+                  {formatPrice(cardTarget2, activeReport.currency)}
                 </span>
                 <span className="text-[10.5px] font-semibold text-emerald-600/85 dark:text-emerald-400/80">
-                  {pctDiff((activeReport.entryMin + activeReport.entryMax) / 2, activeReport.target2)}
+                  {pctDiff((cardEntryMin + cardEntryMax) / 2, cardTarget2)}
                 </span>
               </div>
             </div>
@@ -980,7 +1379,7 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
             </button>
 
             <div className="flex items-center gap-1.5">
-              {(['swing', 'long_term'] as PortfolioPurpose[]).map((purposeKey) => (
+              {(['short_term', 'long_term'] as DeepResearchPurpose[]).map((purposeKey) => (
                 <button
                   key={purposeKey}
                   type="button"
@@ -988,7 +1387,7 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
                   className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>{purposeKey === 'long_term' ? 'Long' : 'Swing'}</span>
+                  <span>{purposeKey === 'long_term' ? 'Long-Term' : 'Short-Term'}</span>
                 </button>
               ))}
             </div>
@@ -1001,7 +1400,8 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
             </div>
           )}
         </article>
-      )}
+        );
+      })()}
 
       {/* INSIDE FULL DEEP RESEARCH MODAL (Opens when clicking the stock card) */}
       {detailOpen && activeReport && (
@@ -1015,7 +1415,7 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
             type="button"
             aria-label="Close full report"
             onClick={() => setDetailOpen(false)}
-            className="fixed inset-0 bg-slate-900/55 dark:bg-black/70 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-slate-900/60 dark:bg-black/75 md:backdrop-blur-[2px]"
           />
 
           <div className="relative z-10 w-full max-w-4xl max-h-[92vh] rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#131A26] border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
@@ -1073,6 +1473,14 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
 
             {/* Scrollable Deep Report Body */}
             <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
+              {/* Personal Position Action Banner + 1-Line P&L/Tax Strip (Only when My Holding active) */}
+              {activeReport.positionAudit && (
+                <PositionAuditBanner
+                  audit={activeReport.positionAudit}
+                  currency={activeReport.currency}
+                />
+              )}
+
               {/* Executive Summary & Trap Alert */}
               <section className="space-y-3">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -1130,18 +1538,36 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {[activeReport.shortTermAnalysis, activeReport.longTermAnalysis].map((h) => (
+                    {[activeReport.shortTermAnalysis, activeReport.longTermAnalysis].map((h) => {
+                      const isPurposeHighlighted = h.horizon === selectedPurpose;
+                      const isLongHorizon = h.horizon === 'long_term';
+                      const exactHold =
+                        h.holdingWindow ||
+                        activeReport.sectionPlans?.[h.horizon]?.holdingWindow ||
+                        h.timeframe;
+                      return (
                       <div
                         key={h.horizon}
-                        className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-2.5"
+                        className={`rounded-xl p-3.5 space-y-2.5 border transition-colors ${
+                          isPurposeHighlighted
+                            ? 'bg-blue-50/40 dark:bg-blue-950/20 border-blue-300 dark:border-blue-800'
+                            : 'bg-slate-50 dark:bg-[#0B0F17] border-slate-200/80 dark:border-slate-800'
+                        }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <div className="text-xs font-bold text-slate-900 dark:text-white">
-                              {h.label}
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                {h.label}
+                              </span>
+                              {isPurposeHighlighted && (
+                                <span className="rounded bg-blue-100 dark:bg-blue-950/70 px-1.5 py-0.5 text-[9.5px] font-bold text-blue-700 dark:text-blue-300 uppercase">
+                                  Selected
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {h.timeframe}
+                              {h.timeframe} · Est. Hold: <strong className="text-slate-700 dark:text-slate-200">{exactHold}</strong>
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
@@ -1174,19 +1600,25 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
                             </span>
                           </div>
                           <div className="rounded-lg bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2 py-1.5">
-                            <span className="text-slate-400 block font-sans text-[10px]">Strict SL</span>
+                            <span className="text-slate-400 block font-sans text-[10px]">
+                              {isLongHorizon ? 'Positional SL' : 'Strict SL'}
+                            </span>
                             <span className="font-bold text-red-600 dark:text-red-400">
                               {formatPrice(h.stopLoss, activeReport.currency)}
                             </span>
                           </div>
                           <div className="rounded-lg bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2 py-1.5">
-                            <span className="text-slate-400 block font-sans text-[10px]">Target 1 (30%)</span>
+                            <span className="text-slate-400 block font-sans text-[10px]">
+                              {isLongHorizon ? 'Target 1 (30%)' : 'Target 1 (50%)'}
+                            </span>
                             <span className="font-bold text-emerald-700 dark:text-emerald-400">
                               {formatPrice(h.target1, activeReport.currency)}
                             </span>
                           </div>
                           <div className="rounded-lg bg-white dark:bg-[#131A26] border border-slate-200/70 dark:border-slate-800 px-2 py-1.5">
-                            <span className="text-slate-400 block font-sans text-[10px]">T2 · R:R {h.riskReward}</span>
+                            <span className="text-slate-400 block font-sans text-[10px]">
+                              {isLongHorizon ? `T2 (Core 70%) · ${h.riskReward}` : `T2 (50%) · ${h.riskReward}`}
+                            </span>
                             <span className="font-bold text-emerald-700 dark:text-emerald-400">
                               {formatPrice(h.target2, activeReport.currency)}
                             </span>
@@ -1197,7 +1629,8 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
                           {h.summary}
                         </p>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               )}
@@ -1538,6 +1971,44 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
                 />
               )}
 
+              {/* Fast Parallel News Headlines (when available) */}
+              {activeReport.recentNews && activeReport.recentNews.length > 0 && (
+                <section className="space-y-2.5 pt-4 border-t border-slate-100 dark:border-slate-800/80">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Recent News &amp; Sentiment
+                  </h3>
+                  <div className="space-y-2">
+                    {activeReport.recentNews.slice(0, 4).map((news, idx) => (
+                      <div
+                        key={`${news.title}-${idx}`}
+                        className="rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200/70 dark:border-slate-800 px-3 py-2 flex items-start justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                            {news.title}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {news.date}
+                            {news.summary ? ` · ${news.summary}` : ''}
+                          </div>
+                        </div>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase shrink-0 ${
+                            news.sentiment === 'Negative'
+                              ? 'bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300'
+                              : news.sentiment === 'Positive'
+                                ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300'
+                                : 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {news.sentiment}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
               {/* Verified Sources */}
               {activeReport.sources && activeReport.sources.length > 0 && (
                 <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
@@ -1569,12 +2040,12 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
                   type="button"
                   onClick={() => {
                     setDetailOpen(false);
-                    handleAddPortfolioClick(activeReport, 'swing');
+                    handleAddPortfolioClick(activeReport, 'short_term');
                   }}
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Add Swing</span>
+                  <span>Add Short-Term</span>
                 </button>
                 <button
                   type="button"
@@ -1585,7 +2056,7 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A26] text-slate-800 dark:text-slate-100 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Add Long Term</span>
+                  <span>Add Long-Term</span>
                 </button>
               </div>
 
@@ -1666,7 +2137,7 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {SECTION_LABELS[rep.bestFitSection]} · {rep.asOfDate}
+                        {formatSectionLabel(rep.bestFitSection)} · {rep.asOfDate}
                       </div>
                     </button>
 
@@ -1686,12 +2157,12 @@ export const DeepResearchStockView: React.FC<DeepResearchStockViewProps> = ({
         </section>
       )}
 
-      {/* Color-Coded HD Check Rules Info Modal */}
+      {/* Color-Coded HD Research Rules Info Modal */}
       <SectionRulesModal
         open={rulesModalOpen}
         onClose={() => setRulesModalOpen(false)}
         section="deep_research"
-        title="HD Check Parameters"
+        title="HD Research Parameters"
         subtitle="Har stock ko 8 strict technical, valuation aur safety checks par verify kiya jata hai."
         highlights={[
           { label: 'Coverage', value: 'NSE & BSE', tone: 'blue' },

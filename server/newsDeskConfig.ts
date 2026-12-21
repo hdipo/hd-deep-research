@@ -539,39 +539,26 @@ export function maybeRefreshNseFnoSymbolsInBackground(): void {
   if (dynamicNseFnoInFlight) return;
   dynamicNseFnoInFlight = (async () => {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
-      try {
-        const res = await fetch(
-          'https://www.nseindia.com/api/equity-stockIndices?index=SECURITIES%20IN%20F%26O',
-          {
-            signal: controller.signal,
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-              Accept: 'application/json',
-              Referer: 'https://www.nseindia.com/',
-            },
-          }
-        );
-        if (!res.ok) return null;
-        const json = (await res.json()) as { data?: Array<{ symbol?: string }> };
-        const rows = Array.isArray(json?.data) ? json.data : [];
-        const parsed = new Set<string>();
-        for (const r of rows) {
-          const sym = String(r?.symbol || '').trim().toUpperCase();
-          if (sym && !sym.includes(' ') && sym.length <= 24) {
-            parsed.add(sym);
-          }
+      const { fetchNseJson } = await import('./nseSession.ts');
+      const json = await fetchNseJson<{ data?: Array<{ symbol?: string }> }>(
+        'https://www.nseindia.com/api/equity-stockIndices?index=SECURITIES%20IN%20F%26O',
+        { timeoutMs: 5000 }
+      );
+      if (!json) return null;
+      const rows = Array.isArray(json?.data) ? json.data : [];
+      const parsed = new Set<string>();
+      for (const r of rows) {
+        const sym = String(r?.symbol || '').trim().toUpperCase();
+        if (sym && !sym.includes(' ') && sym.length <= 24) {
+          parsed.add(sym);
         }
-        if (parsed.size >= 120) {
-          dynamicNseFnoSymbols = parsed;
-          dynamicNseFnoFetchedAtMs = Date.now();
-          return parsed;
-        }
-        return null;
-      } finally {
-        clearTimeout(timer);
       }
+      if (parsed.size >= 120) {
+        dynamicNseFnoSymbols = parsed;
+        dynamicNseFnoFetchedAtMs = Date.now();
+        return parsed;
+      }
+      return null;
     } catch {
       return null;
     } finally {

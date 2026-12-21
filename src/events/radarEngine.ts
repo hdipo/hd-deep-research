@@ -17,6 +17,7 @@ import {
 } from './engine';
 import { DEFAULT_STRATEGY_CONFIG, EVENT_STORAGE_KEY_V2 } from './dataset';
 import type {
+  ClosedSavedEventLedgerEntry,
   EvaluatedRadarItem,
   FutureRadarItem,
   ParsedBulkImportResult,
@@ -25,6 +26,7 @@ import type {
 } from './radarTypes';
 
 export const EVENT_FUTURE_RADAR_STORAGE_KEY_V3 = 'event_future_radar_v3';
+export const EVENT_RADAR_SAVED_LEDGER_STORAGE_KEY = 'event_radar_closed_saved_ledger_v1';
 export const EVENT_CLOSED_RETENTION_DAYS = 90;
 
 function round2(n: number): number {
@@ -1652,8 +1654,8 @@ export function archiveAndPruneClosedRadarItems(
       };
     }
 
-    // Keep all EXITED (Closed) items for 90 calendar days from close date, then prune
-    if (nextItem.lifecycle === 'EXITED') {
+    // Keep all EXITED (Closed) items for 90 calendar days from close date, UNLESS savedToHistory is locked (permanent)
+    if (nextItem.lifecycle === 'EXITED' && !nextItem.savedToHistory) {
       const closeDateIso =
         nextItem.actualExitDate || nextItem.record.recordOrExDate || nextItem.createdAt;
       if (closeDateIso && /^\d{4}-\d{2}-\d{2}$/.test(closeDateIso)) {
@@ -1783,6 +1785,258 @@ export function loadPersistedFutureRadarState(): PersistedFutureRadarStateV3 {
 export function savePersistedFutureRadarState(state: PersistedFutureRadarStateV3): void {
   try {
     localStorage.setItem(EVENT_FUTURE_RADAR_STORAGE_KEY_V3, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/** True ONLY for genuinely actionable BUY / READY setups (all rules pass + within valid entry window) */
+export function isActionableBuySetup(entry: EvaluatedRadarItem): boolean {
+  return entry.item.lifecycle === 'WATCHLIST' && entry.evaluated.status === 'PASS';
+}
+
+/** True for filtered-out / skipped / pending-verify / entry-closed WATCHLIST events */
+export function isFilteredOrSkippedSetup(entry: EvaluatedRadarItem): boolean {
+  return (
+    entry.item.lifecycle === 'WATCHLIST' &&
+    (entry.evaluated.status === 'SKIP' || entry.evaluated.status === 'PENDING_VERIFICATION')
+  );
+}
+
+/** Main Live view filter: hides ALL AVOID, SKIP, PENDING_VERIFICATION, ENTRY CLOSED, PRE_WATCHLIST, and EXITED */
+export function filterActionableMainViewItems(entries: EvaluatedRadarItem[]): EvaluatedRadarItem[] {
+  return entries.filter((e) => e.item.lifecycle === 'BOUGHT' || isActionableBuySetup(e));
+}
+
+/** Build or refresh a persistent Closed / Saved ledger entry from an EvaluatedRadarItem */
+export function buildClosedSavedLedgerEntry(
+  entry: EvaluatedRadarItem,
+  prev?: ClosedSavedEventLedgerEntry | null,
+  nowIso: string = new Date().toISOString()
+): ClosedSavedEventLedgerEntry {
+  const { item, evaluated } = entry;
+  const { record } = item;
+  const isExited = item.lifecycle === 'EXITED';
+
+  const entryPrice = round2(
+    (isExited || item.lifecycle === 'BOUGHT') &&
+      typeof item.actualBuyPrice === 'number' &&
+      item.actualBuyPrice > 0
+      ? item.actualBuyPrice
+      : typeof item.savedEntryPrice === 'number' && item.savedEntryPrice > 0
+        ? item.savedEntryPrice
+        : prev && prev.entryPrice > 0
+          ? prev.entryPrice
+          : entry.effectiveEntryPrice
+  );
+
+  const entryDate =
+    (isExited || item.lifecycle === 'BOUGHT') && item.actualBuyDate
+      ? item.actualBuyDate
+      : item.savedDate ||
+        prev?.entryDate ||
+        item.passedDate ||
+        entry.effectiveBuyDate ||
+        getTodayIso();
+
+  const quantity = Math.max(
+    1,
+    Math.floor(
+      (isExited || item.lifecycle === 'BOUGHT') &&
+        typeof item.actualQuantity === 'number' &&
+        item.actualQuantity > 0
+        ? item.actualQuantity
+        : typeof item.savedQuantity === 'number' && item.savedQuantity > 0
+          ? item.savedQuantity
+          : prev && prev.quantity > 0
+            ? prev.quantity
+            : entry.effectiveQuantity || 1
+    )
+  );
+
+  const targetPrice = round2(
+    item.savedTargetPrice && item.savedTargetPrice > 0
+      ? item.savedTargetPrice
+      : evaluated.targetPrice > 0
+        ? evaluated.targetPrice
+        : prev?.targetPrice ?? 0
+  );
+  const stopLossPrice = round2(
+    item.savedStopLossPrice && item.savedStopLossPrice > 0
+      ? item.savedStopLossPrice
+      : evaluated.stopLossPrice > 0
+        ? evaluated.stopLossPrice
+        : prev?.stopLossPrice ?? round2(entryPrice * 0.94)
+  );
+
+  const liveCmp =
+    typeof item.liveCmp === 'number' && item.liveCmp > 0
+      ? round2(item.liveCmp)
+      : round2(record.entryPrice);
+
+  const exitPrice = isExited
+    ? round2(
+        typeof item.actualExitPrice === 'number' && item.actualExitPrice > 0
+          ? item.actualExitPrice
+          : liveCmp > 0
+            ? liveCmp
+            : entryPrice
+      )
+    : liveCmp > 0
+      ? liveCmp
+      : prev?.exitPrice ?? entryPrice;
+
+  const exitDate = isExited
+    ? item.actualExitDate || record.recordOrExDate || entry.effectiveSellDate
+    : prev?.exitDate ?? null;
+
+  const slBreached = stopLossPrice > 0 && exitPrice <= stopLossPrice;
+  const targetReached = !slBreached && targetPrice > 0 && exitPrice >= targetPrice;
+
+  let exitReason: string;
+  if (isExited) {
+    if (item.exitReason) {
+      exitReason = item.exitReason;
+    } else if (item.autoClosedPastEvent) {
+      exitReason = `Auto-Closed on Ex-Date (${record.recordOrExDate})`;
+    } else if (slBreached || item.slHitAt) {
+      exitReason = `SL Exit @ ${formatPrice(exitPrice)}`;
+    } else if (targetReached || item.targetHitAt) {
+      exitReason = `Target Exit @ ${formatPrice(exitPrice)}`;
+    } else {
+      exitReason = `Exited Trade @ ${formatPrice(exitPrice)}`;
+    }
+  } else if (item.slHitAt || slBreached) {
+    exitReason = `SL Hit (${formatPrice(stopLossPrice)}) — Tracking`;
+  } else if (item.targetHitAt || targetReached) {
+    exitReason = `Target Hit (${formatPrice(targetPrice)}) — Tracking`;
+  } else if (evaluated.status === 'SKIP') {
+    exitReason = evaluated.rejectionTags[0]
+      ? `Closed / Filtered (${evaluated.rejectionTags[0]})`
+      : `Entry Window Closed · T-1 ${entry.effectiveSellDate}`;
+  } else {
+    exitReason = `Saved BUY · T-1 Exit ${entry.effectiveSellDate}`;
+  }
+
+  let netPnlInr: number;
+  let netPnlPct: number;
+  if (
+    isExited &&
+    typeof item.realizedNetPnl === 'number' &&
+    typeof item.realizedNetRoiPct === 'number'
+  ) {
+    netPnlInr = round2(item.realizedNetPnl);
+    netPnlPct = round2(item.realizedNetRoiPct);
+  } else {
+    const realized = computeRealizedExitOutcome({
+      buyPrice: entryPrice,
+      sellPrice: exitPrice,
+      quantity,
+    });
+    netPnlInr = realized.netPnl;
+    netPnlPct = realized.netRoiPct;
+  }
+
+  const snapshot: FutureRadarItem = {
+    ...item,
+    savedToHistory: item.savedToHistory || Boolean(prev),
+    savedAt: item.savedAt || prev?.savedAt || (item.savedToHistory ? nowIso : undefined),
+    savedDate: item.savedDate || prev?.entryDate || entryDate,
+    savedEntryPrice: item.savedEntryPrice ?? prev?.entryPrice ?? entryPrice,
+    savedTargetPrice: targetPrice,
+    savedStopLossPrice: stopLossPrice,
+    savedQuantity: quantity,
+    exitReason,
+  };
+
+  return {
+    id: item.id,
+    symbol: record.symbol,
+    stockName: record.stockName,
+    exchange: record.exchange,
+    eventType: record.eventType,
+    recordOrExDate: record.recordOrExDate,
+    tMinus1ExitDate: entry.effectiveSellDate,
+    status: isExited ? 'EXITED' : 'SAVED_ACTIVE',
+    entryPrice,
+    entryDate,
+    quantity,
+    targetPrice,
+    stopLossPrice,
+    exitPrice,
+    exitDate,
+    exitReason,
+    netPnlInr,
+    netPnlPct,
+    latestCmp: liveCmp,
+    latestCmpUpdatedAt: item.liveCmpUpdatedAt || prev?.latestCmpUpdatedAt,
+    savedAt: prev?.savedAt || item.savedAt || nowIso,
+    updatedAt: nowIso,
+    itemSnapshot: snapshot,
+  };
+}
+
+export function mergeClosedSavedLedgerEntries(
+  localEntries: ClosedSavedEventLedgerEntry[],
+  remoteEntries: ClosedSavedEventLedgerEntry[]
+): ClosedSavedEventLedgerEntry[] {
+  const byId = new Map<string, ClosedSavedEventLedgerEntry>();
+  const apply = (entry: ClosedSavedEventLedgerEntry) => {
+    if (!entry || !entry.id || !entry.itemSnapshot?.record) return;
+    const prev = byId.get(entry.id);
+    if (!prev) {
+      byId.set(entry.id, entry);
+      return;
+    }
+    // Prefer EXITED over SAVED_ACTIVE; otherwise prefer newest updatedAt
+    if (entry.status === 'EXITED' && prev.status !== 'EXITED') {
+      byId.set(entry.id, {
+        ...entry,
+        savedAt: prev.savedAt || entry.savedAt,
+      });
+      return;
+    }
+    if (prev.status === 'EXITED' && entry.status !== 'EXITED') {
+      return;
+    }
+    const prevMs = Date.parse(prev.updatedAt || prev.savedAt || '') || 0;
+    const nextMs = Date.parse(entry.updatedAt || entry.savedAt || '') || 0;
+    if (nextMs >= prevMs) {
+      byId.set(entry.id, {
+        ...entry,
+        savedAt: prev.savedAt || entry.savedAt,
+      });
+    }
+  };
+
+  for (const e of remoteEntries) apply(e);
+  for (const e of localEntries) apply(e);
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const aKey = a.exitDate || a.updatedAt || a.savedAt || '';
+    const bKey = b.exitDate || b.updatedAt || b.savedAt || '';
+    return bKey.localeCompare(aKey);
+  });
+}
+
+export function loadPersistedClosedSavedLedger(): ClosedSavedEventLedgerEntry[] {
+  try {
+    const raw = localStorage.getItem(EVENT_RADAR_SAVED_LEDGER_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is ClosedSavedEventLedgerEntry =>
+        Boolean(x && typeof x === 'object' && typeof (x as ClosedSavedEventLedgerEntry).id === 'string' && (x as ClosedSavedEventLedgerEntry).itemSnapshot?.record)
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function savePersistedClosedSavedLedger(entries: ClosedSavedEventLedgerEntry[]): void {
+  try {
+    localStorage.setItem(EVENT_RADAR_SAVED_LEDGER_STORAGE_KEY, JSON.stringify(entries));
   } catch {
     // Ignore storage quota errors
   }

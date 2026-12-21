@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type express from 'express';
+import { readJsonSafe, writeJsonAtomic } from './safeJsonStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -82,6 +82,9 @@ interface StoredAuthRecord {
   normalPasswordVersion: number;
   normalUpdatedAt?: string;
   normalLastUsedAt?: string;
+  cronSalt?: string;
+  cronHash?: string;
+  cronUpdatedAt?: string;
   lockEnabled: boolean;
   lockMessage: string;
   globalUserVersion: number;
@@ -117,6 +120,10 @@ function getEnvNormalPassword(): string {
   return (process.env.APP_USER_PASSWORD || '').trim();
 }
 
+function getEnvCronSecret(): string {
+  return (process.env.CRON_SECRET || '').trim();
+}
+
 function defaultStore(): StoredAuthRecord {
   const now = new Date().toISOString();
   return {
@@ -135,13 +142,14 @@ function defaultStore(): StoredAuthRecord {
 
 function readStoredAuth(): StoredAuthRecord | null {
   try {
-    if (!fs.existsSync(AUTH_STORE_PATH)) return null;
-    const raw = fs.readFileSync(AUTH_STORE_PATH, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<StoredAuthRecord> & {
-      salt?: string;
-      hash?: string;
-      tokenVersion?: number;
-    };
+    const parsed = readJsonSafe<
+      (Partial<StoredAuthRecord> & {
+        salt?: string;
+        hash?: string;
+        tokenVersion?: number;
+      }) | null
+    >(AUTH_STORE_PATH, null);
+    if (!parsed || typeof parsed !== 'object') return null;
 
     const ownerSalt =
       typeof parsed.ownerSalt === 'string' && parsed.ownerSalt.length >= 16
@@ -169,6 +177,15 @@ function readStoredAuth(): StoredAuthRecord | null {
     const normalHash =
       typeof parsed.normalHash === 'string' && parsed.normalHash.length >= 64
         ? parsed.normalHash
+        : undefined;
+
+    const cronSalt =
+      typeof parsed.cronSalt === 'string' && parsed.cronSalt.length >= 16
+        ? parsed.cronSalt
+        : undefined;
+    const cronHash =
+      typeof parsed.cronHash === 'string' && parsed.cronHash.length >= 64
+        ? parsed.cronHash
         : undefined;
 
     const rawKeys = Array.isArray(parsed.userKeys) ? parsed.userKeys : [];
@@ -228,6 +245,10 @@ function readStoredAuth(): StoredAuthRecord | null {
         typeof parsed.normalUpdatedAt === 'string' ? parsed.normalUpdatedAt : undefined,
       normalLastUsedAt:
         typeof parsed.normalLastUsedAt === 'string' ? parsed.normalLastUsedAt : undefined,
+      cronSalt,
+      cronHash,
+      cronUpdatedAt:
+        typeof parsed.cronUpdatedAt === 'string' ? parsed.cronUpdatedAt : undefined,
       lockEnabled: typeof parsed.lockEnabled === 'boolean' ? parsed.lockEnabled : true,
       lockMessage:
         typeof parsed.lockMessage === 'string' && parsed.lockMessage.trim()
@@ -250,13 +271,8 @@ function getOrCreateStore(): StoredAuthRecord {
   return readStoredAuth() || defaultStore();
 }
 
-function writeStoredAuth(record: StoredAuthRecord): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  const tmpPath = `${AUTH_STORE_PATH}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(record, null, 2), { mode: 0o600 });
-  fs.renameSync(tmpPath, AUTH_STORE_PATH);
+async function writeStoredAuth(record: StoredAuthRecord): Promise<void> {
+  await writeJsonAtomic(AUTH_STORE_PATH, record, { mode: 0o600 });
 }
 
 function hashPasswordScrypt(password: string, saltHex?: string): { salt: string; hash: string } {
@@ -291,6 +307,52 @@ function isOwnerConfigured(): boolean {
 function isNormalPasswordConfigured(store: StoredAuthRecord): boolean {
   if (getEnvNormalPassword()) return true;
   return Boolean(store.normalSalt && store.normalHash);
+}
+
+function isCronSecretConfiguredInStore(store: StoredAuthRecord): boolean {
+  if (getEnvCronSecret()) return true;
+  return Boolean(store.cronSalt && store.cronHash);
+}
+
+/**
+ * Verifies Cloud Scheduler /api/tick x-cron-secret against either:
+ * 1) CRON_SECRET environment secret (Settings > Secrets / Cloud Run)
+ * 2) Owner-generated CRON_SECRET hash stored in data/app-auth.json
+ * Fails closed with HTTP 503 if neither is configured.
+ */
+export function verifyOwnerCronSecretRequest(
+  headerSecretRaw: string | string[] | undefined
+): { ok: true } | { ok: false; status: 503 | 401; error: string } {
+  const envSecret = getEnvCronSecret();
+  const headerSecret = (
+    Array.isArray(headerSecretRaw) ? headerSecretRaw[0] : String(headerSecretRaw || '')
+  ).trim();
+
+  if (envSecret) {
+    if (!headerSecret) {
+      return { ok: false, status: 401, error: 'Unauthorized tick request.' };
+    }
+    if (!constantTimeCompareString(headerSecret, envSecret)) {
+      return { ok: false, status: 401, error: 'Unauthorized tick request.' };
+    }
+    return { ok: true };
+  }
+
+  const store = getOrCreateStore();
+  if (!store.cronSalt || !store.cronHash) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'CRON_SECRET is not configured on server.',
+    };
+  }
+  if (!headerSecret) {
+    return { ok: false, status: 401, error: 'Unauthorized tick request.' };
+  }
+  if (!verifyScryptHash(headerSecret, store.cronSalt, store.cronHash)) {
+    return { ok: false, status: 401, error: 'Unauthorized tick request.' };
+  }
+  return { ok: true };
 }
 
 function verifyOwnerPassword(inputPassword: string): boolean {
@@ -495,6 +557,68 @@ function isHttpsRequest(req: express.Request): boolean {
   return proto === 'https';
 }
 
+const CAPACITOR_ALLOWED_ORIGINS = new Set([
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+]);
+
+/**
+ * Strict CORS/Origin whitelist covering Capacitor Android APK origins and
+ * Web PWA origins (same host or explicitly listed in ALLOWED_CORS_ORIGINS / APP_URL).
+ */
+export function isAllowedOwnerOrigin(
+  origin: string | undefined,
+  hostHeader?: string | undefined,
+  extraAllowedCsv: string | undefined = process.env.ALLOWED_CORS_ORIGINS || process.env.APP_URL
+): boolean {
+  if (!origin || typeof origin !== 'string') return false;
+  const trimmed = origin.trim();
+  if (!trimmed || trimmed === 'null') return false;
+
+  if (CAPACITOR_ALLOWED_ORIGINS.has(trimmed)) {
+    return true;
+  }
+
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(trimmed);
+  } catch {
+    return false;
+  }
+
+  if (parsedOrigin.protocol !== 'https:' && parsedOrigin.protocol !== 'http:') {
+    return false;
+  }
+
+  const normalizedOrigin = parsedOrigin.origin.toLowerCase();
+  if (extraAllowedCsv) {
+    const extras = extraAllowedCsv
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const entry of extras) {
+      try {
+        if (new URL(entry).origin.toLowerCase() === normalizedOrigin) {
+          return true;
+        }
+      } catch {
+        // ignore invalid configured entry
+      }
+    }
+  }
+
+  const cleanHost = String(hostHeader || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (cleanHost && parsedOrigin.host.toLowerCase() === cleanHost) {
+    return true;
+  }
+
+  return false;
+}
+
 function setSessionCookie(req: express.Request, res: express.Response, token: string): void {
   const https = isHttpsRequest(req);
   const attrs = [
@@ -502,7 +626,8 @@ function setSessionCookie(req: express.Request, res: express.Response, token: st
     'Path=/',
     `Max-Age=${TOKEN_TTL_SECONDS}`,
     'HttpOnly',
-    ...(https ? ['Secure', 'SameSite=None', 'Partitioned'] : ['SameSite=Lax']),
+    'SameSite=Lax',
+    ...(https ? ['Secure'] : []),
   ];
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -514,7 +639,8 @@ function clearSessionCookie(req: express.Request, res: express.Response): void {
     'Path=/',
     'Max-Age=0',
     'HttpOnly',
-    ...(https ? ['Secure', 'SameSite=None', 'Partitioned'] : ['SameSite=Lax']),
+    'SameSite=Lax',
+    ...(https ? ['Secure'] : []),
   ];
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -534,22 +660,15 @@ function verifyCsrfForCookieMutation(req: express.Request): boolean {
   const method = req.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
 
+  const origin = req.headers.origin;
+  const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+  if (typeof origin === 'string' && origin) {
+    return isAllowedOwnerOrigin(origin, hostHeader);
+  }
+
   const customHeader = String(req.headers['x-requested-with'] || '').trim();
   if (customHeader === 'HDResearch') return true;
 
-  const origin = req.headers.origin;
-  const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  if (typeof origin === 'string' && origin && hostHeader) {
-    try {
-      const originHost = new URL(origin).host.toLowerCase();
-      if (originHost === hostHeader) return true;
-    } catch {
-      return false;
-    }
-  }
   return false;
 }
 
@@ -571,11 +690,11 @@ function maskClientKey(clientKey: string): string {
   return `client-${shortHash}`;
 }
 
-function appendLoginAudit(
+async function appendLoginAudit(
   store: StoredAuthRecord,
   entry: Omit<LoginAuditEntry, 'id' | 'at' | 'clientMask'>,
   clientKey: string
-): void {
+): Promise<void> {
   const nowIso = new Date().toISOString();
   const nextEntry: LoginAuditEntry = {
     id: `lg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
@@ -588,7 +707,7 @@ function appendLoginAudit(
   };
   store.loginAuditLogs = [nextEntry, ...(store.loginAuditLogs || [])].slice(0, MAX_LOGIN_AUDIT_LOGS);
   store.updatedAt = nowIso;
-  writeStoredAuth(store);
+  await writeStoredAuth(store);
 }
 
 function checkRateLimit(clientKey: string): { allowed: boolean; retryAfterSec: number } {
@@ -680,6 +799,8 @@ function buildLoginSummary(logs: LoginAuditEntry[]) {
 function serializeOwnerSettings(store: StoredAuthRecord) {
   const normalEnvManaged = Boolean(getEnvNormalPassword());
   const normalConfigured = isNormalPasswordConfigured(store);
+  const cronEnvManaged = Boolean(getEnvCronSecret());
+  const cronConfigured = isCronSecretConfiguredInStore(store);
   const logs = store.loginAuditLogs || [];
   return {
     envManaged: Boolean(getEnvPassword()),
@@ -693,6 +814,11 @@ function serializeOwnerSettings(store: StoredAuthRecord) {
       active: normalConfigured ? store.normalActive : false,
       updatedAt: store.normalUpdatedAt || null,
       lastUsedAt: store.normalLastUsedAt || null,
+    },
+    cronSecret: {
+      configured: cronConfigured,
+      envManaged: cronEnvManaged,
+      updatedAt: store.cronUpdatedAt || null,
     },
     activeKeysCount: store.userKeys.filter((k) => k.active).length,
     userKeys: store.userKeys.map((k) => ({
@@ -717,6 +843,8 @@ export function getAuthAuditSnapshot() {
   const ownerConfigured = isOwnerConfigured();
   const normalEnvManaged = Boolean(getEnvNormalPassword());
   const normalConfigured = isNormalPasswordConfigured(store);
+  const cronEnvManaged = Boolean(getEnvCronSecret());
+  const cronConfigured = isCronSecretConfiguredInStore(store);
   const logs = store.loginAuditLogs || [];
   const summary = buildLoginSummary(logs);
 
@@ -726,6 +854,9 @@ export function getAuthAuditSnapshot() {
     normalConfigured,
     normalEnvManaged,
     normalActive: normalConfigured ? store.normalActive : false,
+    cronConfigured,
+    cronEnvManaged,
+    cronUpdatedAt: store.cronUpdatedAt || null,
     lockEnabled: store.lockEnabled,
     sessionTtlHours: 24,
     sessionSecretPersisted: Boolean(process.env.SESSION_SECRET?.trim()),
@@ -742,6 +873,13 @@ function requireOwnerSession(
   req: express.Request,
   res: express.Response
 ): VerifiedTokenPayload | null {
+  const origin = req.headers.origin;
+  const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+  if (typeof origin === 'string' && origin && !isAllowedOwnerOrigin(origin, hostHeader)) {
+    res.status(403).json({ error: 'Origin not allowed for owner endpoint.' });
+    return null;
+  }
+
   const { token, source } = extractSessionToken(req);
   if (source === 'cookie' && !verifyCsrfForCookieMutation(req)) {
     res.status(403).json({ error: 'Invalid request origin.' });
@@ -800,7 +938,7 @@ export function mountAuthGate(app: express.Express): void {
   });
 
   // 2. First-Run One-Time Setup: Claim Owner Password (Password 2) + optional Normal App Password (Password 1)
-  app.post('/api/auth/setup', (req, res) => {
+  app.post('/api/auth/setup', async (req, res) => {
     if (getEnvPassword()) {
       res.status(409).json({
         error: 'Owner password pehle se server me set hai. Seedha us password se login karein.',
@@ -874,7 +1012,7 @@ export function mountAuthGate(app: express.Express): void {
       updatedAt: nowIso,
     };
 
-    appendLoginAudit(
+    await appendLoginAudit(
       nextStore,
       {
         outcome: 'success',
@@ -904,7 +1042,7 @@ export function mountAuthGate(app: express.Express): void {
   //    - Password 2 (Owner Master Password) -> Owner role + Owner Admin Dashboard
   //    - Password 1 (Normal App Password) -> Normal User role (24h once-a-day session)
   //    - Extra Owner-created User Keys -> Normal User role (24h once-a-day session)
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     const envManaged = Boolean(getEnvPassword());
     if (!isOwnerConfigured()) {
       res.status(409).json({
@@ -917,7 +1055,7 @@ export function mountAuthGate(app: express.Express): void {
     const store = getOrCreateStore();
     const rate = checkRateLimit(clientKey);
     if (!rate.allowed) {
-      appendLoginAudit(
+      await appendLoginAudit(
         store,
         {
           outcome: 'rate_limited',
@@ -939,7 +1077,7 @@ export function mountAuthGate(app: express.Express): void {
 
     if (!rawPassword || rawPassword.length > 128) {
       recordFailedAttempt(clientKey);
-      appendLoginAudit(
+      await appendLoginAudit(
         store,
         {
           outcome: 'wrong_password',
@@ -958,7 +1096,7 @@ export function mountAuthGate(app: express.Express): void {
       clearRateLimit(clientKey);
       const nowIso = new Date().toISOString();
       store.ownerLastLoginAt = nowIso;
-      appendLoginAudit(
+      await appendLoginAudit(
         store,
         {
           outcome: 'success',
@@ -985,7 +1123,7 @@ export function mountAuthGate(app: express.Express): void {
 
     if (ownerOnly) {
       recordFailedAttempt(clientKey);
-      appendLoginAudit(
+      await appendLoginAudit(
         store,
         {
           outcome: 'owner_only_denied',
@@ -1003,7 +1141,7 @@ export function mountAuthGate(app: express.Express): void {
     const normalMatch = verifyPrimaryNormalPassword(rawPassword, store);
     if (normalMatch.pausedReason) {
       recordFailedAttempt(clientKey);
-      appendLoginAudit(
+      await appendLoginAudit(
         store,
         {
           outcome: 'paused',
@@ -1021,7 +1159,7 @@ export function mountAuthGate(app: express.Express): void {
       clearRateLimit(clientKey);
       const nowIso = new Date().toISOString();
       store.normalLastUsedAt = nowIso;
-      appendLoginAudit(
+      await appendLoginAudit(
         store,
         {
           outcome: 'success',
@@ -1050,7 +1188,7 @@ export function mountAuthGate(app: express.Express): void {
     const match = findMatchingUserKey(rawPassword, store);
     if (match.expiredOrPausedReason) {
       recordFailedAttempt(clientKey);
-      appendLoginAudit(
+      await appendLoginAudit(
         store,
         {
           outcome: match.expiredOrPausedReason.includes('expire') ? 'expired' : 'paused',
@@ -1068,7 +1206,7 @@ export function mountAuthGate(app: express.Express): void {
       clearRateLimit(clientKey);
       const nowIso = new Date().toISOString();
       match.key.lastUsedAt = nowIso;
-      appendLoginAudit(
+      await appendLoginAudit(
         store,
         {
           outcome: 'success',
@@ -1094,7 +1232,7 @@ export function mountAuthGate(app: express.Express): void {
     }
 
     recordFailedAttempt(clientKey);
-    appendLoginAudit(
+    await appendLoginAudit(
       store,
       {
         outcome: 'wrong_password',
@@ -1163,7 +1301,7 @@ export function mountAuthGate(app: express.Express): void {
   });
 
   // Toggle App Lock ON/OFF or update custom Lock Screen Message
-  app.post('/api/owner/settings', (req, res) => {
+  app.post('/api/owner/settings', async (req, res) => {
     const body = (req.body || {}) as { lockEnabled?: unknown; lockMessage?: unknown };
     const store = getOrCreateStore();
 
@@ -1176,7 +1314,7 @@ export function mountAuthGate(app: express.Express): void {
         cleaned || 'Ye private research app hai. Access ke liye owner se password lein.';
     }
     store.updatedAt = new Date().toISOString();
-    writeStoredAuth(store);
+    await writeStoredAuth(store);
 
     res.json({
       ok: true,
@@ -1185,7 +1323,7 @@ export function mountAuthGate(app: express.Express): void {
   });
 
   // Set, change, pause/resume, or clear Primary Normal App Password (Password 1)
-  app.post('/api/owner/normal-password', (req, res) => {
+  app.post('/api/owner/normal-password', async (req, res) => {
     const body = (req.body || {}) as {
       action?: 'set' | 'toggle' | 'clear';
       password?: unknown;
@@ -1203,7 +1341,7 @@ export function mountAuthGate(app: express.Express): void {
         store.normalPasswordVersion += 1;
       }
       store.updatedAt = new Date().toISOString();
-      writeStoredAuth(store);
+      await writeStoredAuth(store);
       res.json({
         ok: true,
         message: store.normalActive
@@ -1227,7 +1365,7 @@ export function mountAuthGate(app: express.Express): void {
       store.normalActive = false;
       store.normalPasswordVersion += 1;
       store.updatedAt = new Date().toISOString();
-      writeStoredAuth(store);
+      await writeStoredAuth(store);
       res.json({
         ok: true,
         message: 'Normal App Password hata diya gaya.',
@@ -1274,11 +1412,63 @@ export function mountAuthGate(app: express.Express): void {
     store.normalPasswordVersion += 1;
     store.normalUpdatedAt = nowIso;
     store.updatedAt = nowIso;
-    writeStoredAuth(store);
+    await writeStoredAuth(store);
 
     res.json({
       ok: true,
       message: 'Normal App Password (Password 1) save ho gaya — din me 1 baar (24h) login chalega.',
+      ...serializeOwnerSettings(store),
+    });
+  });
+
+  // Generate / Rotate Owner-managed CRON_SECRET for POST /api/tick (returns plaintext once)
+  app.post('/api/owner/cron-secret/generate', async (_req, res) => {
+    if (getEnvCronSecret()) {
+      res.status(400).json({
+        error:
+          'CRON_SECRET abhi Settings > Secrets se set hai. Wahan se badlein ya remove karein.',
+      });
+      return;
+    }
+
+    const rawSecret = crypto.randomBytes(24).toString('base64url');
+    const { salt, hash } = hashPasswordScrypt(rawSecret);
+    const nowIso = new Date().toISOString();
+    const store = getOrCreateStore();
+    store.cronSalt = salt;
+    store.cronHash = hash;
+    store.cronUpdatedAt = nowIso;
+    store.updatedAt = nowIso;
+    await writeStoredAuth(store);
+
+    res.status(201).json({
+      ok: true,
+      generatedCronSecret: rawSecret,
+      message:
+        'Naya CRON_SECRET generate ho gaya. Ise copy karke Cloud Scheduler x-cron-secret header me daalein (ye dubara nahi dikhega).',
+      ...serializeOwnerSettings(store),
+    });
+  });
+
+  // Clear Owner-managed CRON_SECRET hash
+  app.post('/api/owner/cron-secret/clear', async (_req, res) => {
+    if (getEnvCronSecret()) {
+      res.status(400).json({
+        error: 'CRON_SECRET Settings > Secrets me set hai — use Settings > Secrets se hatayein.',
+      });
+      return;
+    }
+
+    const store = getOrCreateStore();
+    delete store.cronSalt;
+    delete store.cronHash;
+    delete store.cronUpdatedAt;
+    store.updatedAt = new Date().toISOString();
+    await writeStoredAuth(store);
+
+    res.json({
+      ok: true,
+      message: 'Owner-managed CRON_SECRET hata diya gaya.',
       ...serializeOwnerSettings(store),
     });
   });
@@ -1294,11 +1484,11 @@ export function mountAuthGate(app: express.Express): void {
   });
 
   // Clear Login Audit Logs (Owner-only)
-  app.post('/api/owner/login-logs/clear', (_req, res) => {
+  app.post('/api/owner/login-logs/clear', async (_req, res) => {
     const store = getOrCreateStore();
     store.loginAuditLogs = [];
     store.updatedAt = new Date().toISOString();
-    writeStoredAuth(store);
+    await writeStoredAuth(store);
     res.json({
       ok: true,
       ...serializeOwnerSettings(store),
@@ -1306,7 +1496,7 @@ export function mountAuthGate(app: express.Express): void {
   });
 
   // Create a new User Access Password (e.g. for a friend or shared guest key)
-  app.post('/api/owner/keys', (req, res) => {
+  app.post('/api/owner/keys', async (req, res) => {
     const body = (req.body || {}) as {
       label?: unknown;
       password?: unknown;
@@ -1374,7 +1564,7 @@ export function mountAuthGate(app: express.Express): void {
       expiresAt,
     });
     store.updatedAt = nowIso;
-    writeStoredAuth(store);
+    await writeStoredAuth(store);
 
     res.status(201).json({
       ok: true,
@@ -1383,7 +1573,7 @@ export function mountAuthGate(app: express.Express): void {
   });
 
   // Pause / Resume an existing User Access Key
-  app.post('/api/owner/keys/:id/toggle', (req, res) => {
+  app.post('/api/owner/keys/:id/toggle', async (req, res) => {
     const keyId = String(req.params.id || '').trim();
     const store = getOrCreateStore();
     const key = store.userKeys.find((k) => k.id === keyId);
@@ -1397,7 +1587,7 @@ export function mountAuthGate(app: express.Express): void {
       key.version += 1;
     }
     store.updatedAt = new Date().toISOString();
-    writeStoredAuth(store);
+    await writeStoredAuth(store);
 
     res.json({
       ok: true,
@@ -1406,7 +1596,7 @@ export function mountAuthGate(app: express.Express): void {
   });
 
   // Delete / Revoke a User Access Key permanently
-  app.delete('/api/owner/keys/:id', (req, res) => {
+  app.delete('/api/owner/keys/:id', async (req, res) => {
     const keyId = String(req.params.id || '').trim();
     const store = getOrCreateStore();
     const beforeLen = store.userKeys.length;
@@ -1416,7 +1606,7 @@ export function mountAuthGate(app: express.Express): void {
       return;
     }
     store.updatedAt = new Date().toISOString();
-    writeStoredAuth(store);
+    await writeStoredAuth(store);
 
     res.json({
       ok: true,
@@ -1425,11 +1615,11 @@ export function mountAuthGate(app: express.Express): void {
   });
 
   // Force Logout All Non-Owner Users Immediately (Normal App + All Extra Keys)
-  app.post('/api/owner/logout-all-users', (_req, res) => {
+  app.post('/api/owner/logout-all-users', async (_req, res) => {
     const store = getOrCreateStore();
     store.globalUserVersion += 1;
     store.updatedAt = new Date().toISOString();
-    writeStoredAuth(store);
+    await writeStoredAuth(store);
 
     res.json({
       ok: true,
@@ -1439,7 +1629,7 @@ export function mountAuthGate(app: express.Express): void {
   });
 
   // Change Owner Password (when not managed via APP_ACCESS_PASSWORD env secret)
-  app.post('/api/auth/change-password', (req, res) => {
+  app.post('/api/auth/change-password', async (req, res) => {
     if (getEnvPassword()) {
       res.status(400).json({
         error:
@@ -1479,7 +1669,7 @@ export function mountAuthGate(app: express.Express): void {
     store.ownerHash = hash;
     store.ownerTokenVersion += 1;
     store.updatedAt = new Date().toISOString();
-    writeStoredAuth(store);
+    await writeStoredAuth(store);
 
     const session = signSessionToken('owner', store);
     setSessionCookie(req, res, session.token);

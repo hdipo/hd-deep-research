@@ -8,9 +8,23 @@ import type {
   SqglpFilterParams,
   SqglpFutureCandidateRow,
   SqglpFutureCheckItem,
+  SqglpFutureGuardTag,
   SqglpFuturePassDateSource,
   SqglpFutureScanResponse,
 } from '../src/types.ts';
+import {
+  canAttemptSourceRequest,
+  recordSourceFailure,
+  recordSourceSuccess,
+} from './sourceHealthTracker.ts';
+import {
+  maybeRefreshSqglpUniverseInBackground,
+  mergeSqglpUniverseWithLiveCache,
+} from './sqglpLiveSync.ts';
+
+export const MAX_SQGLP_LIVE_PE_RATIO = 35;
+export const MAX_SQGLP_LATE_ENTRY_MOVE_PCT = 200;
+export const HARD_MIN_CFO_TO_PAT_3YR = 0.8;
 
 export const DEFAULT_SQGLP_FILTERS: SqglpFilterParams = {
   minMarketCapCr: 500,
@@ -70,7 +84,12 @@ const DATASET_PATH = path.resolve(__dirname, 'data', 'sqglp-pit-snapshots.json')
 const LIVE_PRICE_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const livePriceCache = new Map<string, { price: number; asOfIso: string; fetchedAtMs: number }>();
 
+let cachedBundledDataset: SqglpStockHistory[] | null = null;
 let cachedDataset: SqglpStockHistory[] | null = null;
+
+export function invalidateSqglpDatasetCache(): void {
+  cachedDataset = null;
+}
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -137,19 +156,26 @@ export function sanitizeSqglpFilters(input: unknown): SqglpFilterParams {
   };
 }
 
-export function loadSqglpHistoricalUniverse(): SqglpStockHistory[] {
-  if (cachedDataset) return cachedDataset;
+function loadBundledSqglpUniverse(): SqglpStockHistory[] {
+  if (cachedBundledDataset) return cachedBundledDataset;
   try {
     const raw = fs.readFileSync(DATASET_PATH, 'utf8');
     const parsed = JSON.parse(raw) as SqglpDatasetFile;
     if (Array.isArray(parsed.stocks)) {
-      cachedDataset = parsed.stocks;
-      return cachedDataset;
+      cachedBundledDataset = parsed.stocks;
+      return cachedBundledDataset;
     }
   } catch (err) {
     console.error('[SQGLP] Failed to read historical PIT dataset:', err);
   }
   return [];
+}
+
+export function loadSqglpHistoricalUniverse(): SqglpStockHistory[] {
+  if (cachedDataset) return cachedDataset;
+  const bundled = loadBundledSqglpUniverse();
+  cachedDataset = mergeSqglpUniverseWithLiveCache(bundled);
+  return cachedDataset;
 }
 
 function getTodayIstIso(now = new Date()): string {
@@ -204,19 +230,37 @@ async function fetchLiveYahooQuote(
     return { price: cached.price, asOfIso: cached.asOfIso };
   }
 
+  if (!canAttemptSourceRequest('yahoo')) return null;
+
   const suffix = exchange === 'BSE' ? '.BO' : '.NS';
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
     `${cleanSym}${suffix}`
   )}?interval=1d&range=5d`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2200);
+  const timer = setTimeout(() => controller.abort(), 2400);
+  const startedMs = Date.now();
   try {
     const res = await fetch(url, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'Mozilla/5.0' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HDDeepResearch/1.0)' },
     });
-    if (!res.ok) return null;
+    const latencyMs = Date.now() - startedMs;
+
+    if (res.status === 401 || res.status === 403 || res.status === 429) {
+      recordSourceFailure('yahoo', res.status, `HTTP ${res.status}`, latencyMs);
+      return null;
+    }
+    if (!res.ok) {
+      if (res.status === 404 || res.status === 400) {
+        recordSourceSuccess('yahoo', res.status, latencyMs);
+      } else {
+        recordSourceFailure('yahoo', res.status, `HTTP ${res.status}`, latencyMs);
+      }
+      return null;
+    }
+
+    recordSourceSuccess('yahoo', res.status, latencyMs);
     const json = (await res.json()) as {
       chart?: {
         result?: Array<{
@@ -248,7 +292,14 @@ async function fetchLiveYahooQuote(
     const rounded = round2(price);
     livePriceCache.set(cleanSym, { price: rounded, asOfIso, fetchedAtMs: Date.now() });
     return { price: rounded, asOfIso };
-  } catch {
+  } catch (err) {
+    const latencyMs = Date.now() - startedMs;
+    recordSourceFailure(
+      'yahoo',
+      null,
+      err instanceof Error ? err.message : 'Network/Timeout error',
+      latencyMs
+    );
     return null;
   } finally {
     clearTimeout(timer);
@@ -257,17 +308,19 @@ async function fetchLiveYahooQuote(
 
 async function fetchLivePricesBatch(
   stocks: Array<{ symbol: string; exchange: 'NSE' | 'BSE' }>,
-  maxTotalBudgetMs = 4500
+  maxTotalBudgetMs = 6500
 ): Promise<Map<string, { price: number; asOfIso: string }>> {
   const out = new Map<string, { price: number; asOfIso: string }>();
-  const CONCURRENCY = 16;
+  const targetStocks = stocks.slice(0, 80);
+  const CONCURRENCY = 8;
   const deadlineMs = Date.now() + maxTotalBudgetMs;
 
-  for (let i = 0; i < stocks.length; i += CONCURRENCY) {
+  for (let i = 0; i < targetStocks.length; i += CONCURRENCY) {
+    if (!canAttemptSourceRequest('yahoo')) break;
     const remainingMs = deadlineMs - Date.now();
-    if (remainingMs <= 150) break;
+    if (remainingMs <= 180) break;
 
-    const batch = stocks.slice(i, i + CONCURRENCY);
+    const batch = targetStocks.slice(i, i + CONCURRENCY);
     let batchTimer: ReturnType<typeof setTimeout> | null = null;
     try {
       const results = await Promise.race([
@@ -287,6 +340,10 @@ async function fetchLivePricesBatch(
       }
     } finally {
       if (batchTimer) clearTimeout(batchTimer);
+    }
+
+    if (i + CONCURRENCY < targetStocks.length && deadlineMs - Date.now() > 350) {
+      await new Promise((resolve) => setTimeout(resolve, 130));
     }
   }
   return out;
@@ -369,7 +426,7 @@ export function evaluateSqglpPointInTime(
       const cumPat3Yr = trailing3.reduce((sum, snap) => sum + snap.patCr, 0);
       if (cumPat3Yr <= 0) continue;
       const cumCfoToPat3Yr = cumCfo3Yr / cumPat3Yr;
-      if (cumCfoToPat3Yr <= filters.minCumCfoToPat3Yr) continue;
+      if (cumCfoToPat3Yr < filters.minCumCfoToPat3Yr) continue;
 
       const trailing5 = sorted.slice(Math.max(0, i - 4), i + 1);
       const profitableYears5Yr = trailing5.filter((snap) => snap.patCr > 0).length;
@@ -495,6 +552,7 @@ export async function runSqglpBacktestLive(
 ): Promise<SqglpBacktestResponse> {
   const filters = sanitizeSqglpFilters(rawInput);
   const universe = loadSqglpHistoricalUniverse();
+  maybeRefreshSqglpUniverseInBackground(loadBundledSqglpUniverse(), invalidateSqglpDatasetCache);
 
   // First pass without network to find qualified symbols so we only fetch live CMP for qualified stocks (ultra-fast!)
   const prelim = evaluateSqglpPointInTime(universe, filters);
@@ -510,7 +568,16 @@ export async function runSqglpBacktestLive(
   return evaluateSqglpPointInTime(universe, filters, { livePrices });
 }
 
-const MIN_FRESH_FISCAL_YEAR = 2025;
+/**
+ * Dynamically calculates the minimum fresh fiscal year from the current IST date so
+ * Future Picks automatically advance year-over-year (FY25 -> FY26 -> FY27...) with zero code edits.
+ */
+export function getDynamicMinFreshFiscalYear(todayIso: string): number {
+  const [yRaw, mRaw] = todayIso.split('-').map(Number);
+  const y = Number.isFinite(yRaw) && yRaw >= 2020 ? yRaw : new Date().getUTCFullYear();
+  const m = Number.isFinite(mRaw) && mRaw >= 1 && mRaw <= 12 ? mRaw : 1;
+  return m >= 6 ? y - 1 : y - 2;
+}
 
 interface FutureEvaluationInternal {
   response: SqglpFutureScanResponse;
@@ -528,7 +595,7 @@ function evaluateSqglpFuturePicksInternal(
 ): FutureEvaluationInternal {
   const todayIso = options?.todayIso || getTodayIstIso();
   const livePrices = options?.livePrices;
-  const minFreshFy = options?.minFreshFiscalYear ?? MIN_FRESH_FISCAL_YEAR;
+  const minFreshFy = options?.minFreshFiscalYear ?? getDynamicMinFreshFiscalYear(todayIso);
 
   const findFirstHistoricalPass = (
     sorted: SqglpAnnualSnapshot[]
@@ -559,7 +626,9 @@ function evaluateSqglpFuturePicksInternal(
 
       const cfo3 = t3.reduce((sum, s) => sum + s.cfoCr, 0);
       const pat3 = t3.reduce((sum, s) => sum + s.patCr, 0);
-      if (pat3 <= 0 || cfo3 / pat3 <= filters.minCumCfoToPat3Yr) continue;
+      if (pat3 <= 0 || cfo3 / pat3 < Math.max(filters.minCumCfoToPat3Yr, HARD_MIN_CFO_TO_PAT_3YR)) {
+        continue;
+      }
 
       const t5 = sorted.slice(Math.max(0, k - 4), k + 1);
       if (t5.length < filters.minProfitableYears5Yr) continue;
@@ -638,6 +707,8 @@ function evaluateSqglpFuturePicksInternal(
         ? livePeRatio / patCagr3Yr
         : null;
 
+    const effectiveMinCfoToPat = Math.max(filters.minCumCfoToPat3Yr, HARD_MIN_CFO_TO_PAT_3YR);
+
     const sizePassed =
       liveMarketCapCr >= filters.minMarketCapCr && liveMarketCapCr <= filters.maxMarketCapCr;
     const rocePassed = avgRoce3Yr > filters.minAvgRoce3Yr;
@@ -647,7 +718,7 @@ function evaluateSqglpFuturePicksInternal(
     const pledgePassed = cur.pledgedPct < filters.maxPledgedPct;
     const salesPassed = salesCagr3Yr !== null && salesCagr3Yr > filters.minSalesCagr3Yr;
     const patPassed = patCagr3Yr !== null && patCagr3Yr > filters.minPatCagr3Yr;
-    const cfoPassed = cumCfoToPat3Yr !== null && cumCfoToPat3Yr > filters.minCumCfoToPat3Yr;
+    const cfoPassed = cumCfoToPat3Yr !== null && cumCfoToPat3Yr >= effectiveMinCfoToPat;
     const profYrsPassed =
       trailing5.length >= filters.minProfitableYears5Yr &&
       profitableYears5Yr >= filters.minProfitableYears5Yr;
@@ -718,7 +789,7 @@ function evaluateSqglpFuturePicksInternal(
         key: 'cfoToPat',
         label: '3Y Cum CFO / PAT',
         actualText: cumCfoToPat3Yr !== null ? `${round2(cumCfoToPat3Yr).toFixed(2)}x` : 'N/A',
-        targetText: `> ${filters.minCumCfoToPat3Yr}x`,
+        targetText: `≥ ${effectiveMinCfoToPat}x`,
         passed: cfoPassed,
       },
       {
@@ -739,12 +810,34 @@ function evaluateSqglpFuturePicksInternal(
 
     const checksPassedCount = checks.filter((c) => c.passed).length;
 
-    // Collect symbols within reasonable proximity (>=8/11) for live quote refresh
+    // Collect symbols within reasonable proximity (>=8/11) for polite live quote refresh
     if (checksPassedCount >= 8) {
       liveRefreshSymbols.push({ symbol: stock.symbol, exchange: stock.exchange });
     }
 
-    const isStrongPick = checksPassedCount === checks.length;
+    const historicalPass = findFirstHistoricalPass(sorted);
+    const moveSinceFirstPassPct =
+      historicalPass && historicalPass.entryPrice !== null && historicalPass.entryPrice > 0
+        ? round1(((currentPrice - historicalPass.entryPrice) / historicalPass.entryPrice) * 100)
+        : null;
+
+    // Guard 1 (Late-Entry): Move since Historical 1st Pass Date > +200% (3x+)
+    const alreadyRun3x =
+      moveSinceFirstPassPct !== null && moveSinceFirstPassPct > MAX_SQGLP_LATE_ENTRY_MOVE_PCT;
+    // Guard 2 (Hard CFO/PAT): 3Y Cum CFO / PAT must be >= 0.8x (and >= filter threshold)
+    const hardCfoRisk = cumCfoToPat3Yr === null || cumCfoToPat3Yr < effectiveMinCfoToPat;
+    // Guard 3 (Valuation P/E Cap): Live P/E must be strictly < 35x
+    const peCapPassed =
+      livePeRatio !== null && Number.isFinite(livePeRatio) && livePeRatio > 0 && livePeRatio < MAX_SQGLP_LIVE_PE_RATIO;
+    const highPeBlocked = livePeRatio !== null && Number.isFinite(livePeRatio) && livePeRatio >= MAX_SQGLP_LIVE_PE_RATIO;
+
+    const guardTags: SqglpFutureGuardTag[] = [];
+    if (alreadyRun3x) guardTags.push('WAIT / LATE ENTRY (Already Run 3x+)');
+    if (hardCfoRisk) guardTags.push('CASH FLOW RISK');
+    if (highPeBlocked) guardTags.push('HIGH P/E (Wait for Dip)');
+
+    const isStrongPick =
+      checksPassedCount === checks.length && !alreadyRun3x && !hardCfoRisk && peCapPassed;
     const isWatchlist = !isStrongPick && sizePassed && checksPassedCount >= 9;
     if (!isStrongPick && !isWatchlist) continue;
 
@@ -766,8 +859,15 @@ function evaluateSqglpFuturePicksInternal(
     const failedCheckLabels = checks
       .filter((c) => !c.passed)
       .map((c) => `${c.label}: ${c.actualText} (need ${c.targetText})`);
+    if (highPeBlocked && livePeRatio !== null) {
+      failedCheckLabels.push(`Live P/E: ${round1(livePeRatio).toFixed(1)}x (need < ${MAX_SQGLP_LIVE_PE_RATIO}x)`);
+    }
+    if (alreadyRun3x && moveSinceFirstPassPct !== null) {
+      failedCheckLabels.push(
+        `Move Since 1st Pass: +${moveSinceFirstPassPct.toFixed(1)}% (need ≤ +${MAX_SQGLP_LATE_ENTRY_MOVE_PCT}%)`
+      );
+    }
 
-    const historicalPass = findFirstHistoricalPass(sorted);
     let passedDate: string | null = null;
     let passedDateSource: SqglpFuturePassDateSource = 'not_passed';
     let passedEntryPrice: number | null = null;
@@ -798,6 +898,7 @@ function evaluateSqglpFuturePicksInternal(
       passedDate,
       passedDateSource,
       passedEntryPrice,
+      moveSinceFirstPassPct,
       currentPrice: round2(currentPrice),
       liveMarketCapCr,
       latestSalesCr: round1(cur.salesCr),
@@ -817,7 +918,13 @@ function evaluateSqglpFuturePicksInternal(
       totalChecks: checks.length,
       checks,
       failedCheckLabels,
-      tier: isStrongPick ? 'Strong Future Pick (11/11)' : 'Watchlist (9-10/11)',
+      guardTags,
+      isStrongPick,
+      tier: isStrongPick
+        ? 'Strong Future Pick (11/11)'
+        : checksPassedCount === checks.length
+          ? 'Watchlist (Guard)'
+          : 'Watchlist (9-10/11)',
       convictionScore,
       targetHorizonLabel: '3–5 Yrs Compounding',
     };
@@ -880,7 +987,7 @@ function evaluateSqglpFuturePicksInternal(
       strongPicks,
       watchlist,
       methodologyNote:
-        'Live forward SQGLP screen on latest audited FY25/FY26 filings combined with live NSE/BSE prices and real-time Market Cap & PEG. Strong Picks pass all 11/11 rules; Watchlist highlights 9–10/11 near-misses inside your Size band for a 3–5 year horizon.',
+        'Live forward SQGLP screen across Nifty Smallcap 250 + Microcap 250 (~500 NSE equities) with CFO/PAT ≥ 0.8x, Live P/E < 35x, and Late-Entry (>+200% since 1st pass) guards.',
       generatedAt: new Date().toISOString(),
     },
   };
@@ -904,6 +1011,7 @@ export async function runSqglpFutureScanLive(
 ): Promise<SqglpFutureScanResponse> {
   const filters = sanitizeSqglpFilters(rawInput);
   const universe = loadSqglpHistoricalUniverse();
+  maybeRefreshSqglpUniverseInBackground(loadBundledSqglpUniverse(), invalidateSqglpDatasetCache);
 
   const prelim = evaluateSqglpFuturePicksInternal(universe, filters);
   if (options?.refreshLiveQuotes === false || prelim.liveRefreshSymbols.length === 0) {
