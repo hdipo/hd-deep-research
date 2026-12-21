@@ -84,6 +84,7 @@ import {
   evaluateLongTermGateBatch,
   type LongTermGateRequestItem,
 } from './server/longTermGate.ts';
+import { mountEtfDipRoutes } from './server/etfDipRoutes.ts';
 import type { NewsIntradayCall, PortfolioHolding } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -3052,6 +3053,9 @@ ${notes}`,
       res.status(500).json({ error: msg });
     }
   });
+
+  // Isolated ETF Dip Desk routes (/api/etf-dip/*)
+  mountEtfDipRoutes(app);
 
   // Deterministic Locked System Calls (Swing 1W–2M & Long Term 1Y+) with Live/Closed 3M Ledger
   app.get('/api/locked-calls', async (req, res) => {

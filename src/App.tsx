@@ -4,6 +4,7 @@ import {
   CalendarDays,
   Gem,
   Landmark,
+  Layers,
   Loader2,
   Menu,
   Moon,
@@ -42,6 +43,9 @@ const EventsView = lazyWithRetry(() =>
 const MultibaggerView = lazyWithRetry(() =>
   import('./components/MultibaggerView').then((m) => ({ default: m.MultibaggerView }))
 );
+const EtfDipDeskView = lazyWithRetry(() =>
+  import('./components/EtfDipDeskView').then((m) => ({ default: m.EtfDipDeskView }))
+);
 const AppMenuDrawer = lazyWithRetry(() =>
   import('./components/AppMenuDrawer').then((m) => ({ default: m.AppMenuDrawer }))
 );
@@ -76,6 +80,7 @@ const NAV_ITEMS: Array<{
   { id: 'multibagger', label: 'Multibagger', shortLabel: 'Multi', icon: Gem },
   { id: 'portfolio', label: 'Portfolio', shortLabel: 'Portfolio', icon: Briefcase },
   { id: 'events', label: 'Event', shortLabel: 'Event', icon: CalendarDays },
+  { id: 'etf_dip', label: 'ETF Dip Desk', shortLabel: 'ETF', icon: Layers },
 ];
 
 type AuthPhase = 'checking' | 'setup' | 'locked' | 'unlocked';
@@ -712,6 +717,10 @@ export default function App() {
                 onOpenDeepResearch={handleOpenDeepResearch}
               />
             </SectionIsolationBoundary>
+          ) : activeTab === 'etf_dip' ? (
+            <SectionIsolationBoundary key="sec_etf_dip" sectionName="ETF Dip Desk">
+              <EtfDipDeskView remoteConfig={remoteConfig} />
+            </SectionIsolationBoundary>
           ) : (
             <SectionIsolationBoundary key="sec_events" sectionName="Event">
               <EventsView
@@ -728,7 +737,7 @@ export default function App() {
         <div className="flex items-center gap-2.5">
           <span>HD Deep Research</span>
           <span aria-hidden="true">·</span>
-          <span>HD Research · Swing · Long Term · Multibagger · Portfolio · Event</span>
+          <span>HD Research · Swing · Long Term · Multibagger · Portfolio · Event · ETF Dip Desk</span>
         </div>
         <button
           type="button"
@@ -745,7 +754,7 @@ export default function App() {
         aria-label="Trading navigation"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-[#131A26] border-t border-slate-200 dark:border-slate-800 pb-safe"
       >
-        <div className="grid grid-cols-6 h-[62px]">
+        <div className="grid grid-cols-7 h-[62px]">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

@@ -8,7 +8,8 @@ export type NavTab =
   | 'long_term'
   | 'multibagger'
   | 'portfolio'
-  | 'events';
+  | 'events'
+  | 'etf_dip';
 
 export type ResearchLanguage = 'auto' | 'en' | 'hi' | 'hinglish';
 

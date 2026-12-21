@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "config": {
+    "baseAmount": 5000,
+    "dipIntervalPct": 5,
+    "breakoutPct": 5,
+    "multipliers": [1, 2, 1.75, 1.5, 1.25, 1]
+  },
+  "watchlist": [
+    {
+      "ticker": "SELECTIPO.NS",
+      "name": "Select IPO ETF",
+      "theme": "New-Age IPOs",
+      "ath": null,
+      "manualPrice": null,
+      "breakoutSeenAth": null
+    },
+    {
+      "ticker": "MODEFENCE.NS",
+      "name": "India Defence ETF",
+      "theme": "India Defence",
+      "ath": null,
+      "manualPrice": null,
+      "breakoutSeenAth": null
+    },
+    {
+      "ticker": "PSUBNKBEES.NS",
+      "name": "PSU Bank BeES",
+      "theme": "PSU Banking",
+      "ath": null,
+      "manualPrice": null,
+      "breakoutSeenAth": null
+    },
+    {
+      "ticker": "MAFANG.NS",
+      "name": "NYSE FANG+ ETF",
+      "theme": "US Big Tech / Global Hedge",
+      "ath": null,
+      "manualPrice": null,
+      "breakoutSeenAth": null
+    },
+    {
+      "ticker": "FINIETF.NS",
+      "name": "Financial Services ETF",
+      "theme": "Financial Services",
+      "ath": null,
+      "manualPrice": null,
+      "breakoutSeenAth": null
+    },
+    {
+      "ticker": "SML100CASE.NS",
+      "name": "Zerodha Nifty Smallcap 100 ETF",
+      "theme": "Nifty Smallcap 100",
+      "ath": null,
+      "manualPrice": null,
+      "breakoutSeenAth": null
+    },
+    {
+      "ticker": "JUNIORBEES.NS",
+      "name": "Nifty Next 50 BeES",
+      "theme": "Nifty Next 50",
+      "ath": null,
+      "manualPrice": null,
+      "breakoutSeenAth": null
+    },
+    {
+      "ticker": "ITBEES.NS",
+      "name": "IT BeES",
+      "theme": "Information Technology",
+      "ath": null,
+      "manualPrice": null,
+      "breakoutSeenAth": null
+    },
+    {
+      "ticker": "AUTOBEES.NS",
+      "name": "Auto BeES",
+      "theme": "Auto Sector",
+      "ath": null,
+      "manualPrice": null,
+      "breakoutSeenAth": null
+    },
+    {
+      "ticker": "CPSEETF.NS",
+      "name": "CPSE ETF",
+      "theme": "CPSE / PSU Basket",
+      "ath": null,
+      "manualPrice": null,
+      "breakoutSeenAth": null
+    },
+    {
+      "ticker": "METALIETF.NS",
+      "name": "ICICI Prudential Nifty Metal ETF",
+      "theme": "Metal Sector",
+      "ath": null,
+      "manualPrice": null,
+      "breakoutSeenAth": null
+    }
+  ],
+  "trades": [],
+  "updatedAt": "2026-12-21T04:38:00.000Z"
+}
